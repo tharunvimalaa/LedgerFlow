@@ -11,8 +11,11 @@ import org.springframework.dao.TransientDataAccessException;
  * Which failures a whole-transaction retry may fix (ADR-0007). Decided by PostgreSQL SQLState, not
  * only by Spring's exception type: Spring's default translation leaves {@code 55P03} (lock
  * timeout) as an {@code UncategorizedSQLException}.
+ *
+ * <p>{@link #classify} and {@link #sqlState} are public so that the HTTP API maps failures with
+ * the same rules as the sweep (Stage 1E.1).
  */
-final class TransientFailures {
+public final class TransientFailures {
 
     /** lock_not_available (lock_timeout), deadlock_detected, serialization_failure. */
     private static final Set<String> RETRYABLE_SQL_STATES = Set.of("55P03", "40P01", "40001");
@@ -37,7 +40,7 @@ final class TransientFailures {
     }
 
     /** The first PostgreSQL SQLState in the cause chain, or null. */
-    static String sqlState(Throwable failure) {
+    public static String sqlState(Throwable failure) {
         for (Throwable t = failure; t != null && t.getCause() != t; t = t.getCause()) {
             if (t instanceof SQLException sql && sql.getSQLState() != null) {
                 return sql.getSQLState();
@@ -50,7 +53,7 @@ final class TransientFailures {
      * Classifies a failure that has already gone through the bounded retries: a still-retryable
      * one therefore means the retries were exhausted.
      */
-    static ReconciliationService.FailureKind classify(Throwable failure) {
+    public static ReconciliationService.FailureKind classify(Throwable failure) {
         String state = sqlState(failure);
         if (isRetryable(failure)) {
             return ReconciliationService.FailureKind.RETRIES_EXHAUSTED;

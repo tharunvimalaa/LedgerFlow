@@ -5,6 +5,109 @@
 Subphases: 1A domain + persistence · 1B posting · 1C idempotency · 1D reconciliation ·
 1E APIs · 1F LedgerSim · 1G test suite and audit · 1H baseline benchmark.
 
+### 1E.1: REST API over the financial engine (2026-12-19), approved with one correction
+
+Committed locally after the review correction below; not pushed. No migration added: V1 to V5 are unchanged, and the runtime/migrator
+role separation is kept (the API runs as `ledgerflow_runtime`). There are no review mutations,
+refunds, Kafka, frontend or LedgerSim.
+
+**Plan as executed**
+1. Endpoints (`api/`):
+   - `POST /v1/invoices`, `GET /v1/invoices`, `GET /v1/invoices/{id}`, `GET /v1/invoices/{id}/timeline`
+   - `POST /v1/payment-events`, `GET /v1/payment-events/{id}`
+   - `GET /v1/exceptions`, `GET /v1/dashboard/summary`
+
+   Controllers call the existing services and queries only.
+2. Persistence additions, with no change to financial behaviour:
+   - `PaymentIntake.accept` returns a post-commit reconciliation failure as data.
+   - `InvoiceIssuanceService.Result.wakeFailure` does the same for the wake-up.
+   - keyset `page` methods on `InvoiceRepository` and `ReconciliationIssueRepository`
+   - snapshot read models: `ReadSnapshot`, `DashboardQuery`, `InvoiceTimelineQuery`, `PaymentEventQuery`
+   - `TransientFailures` is now public, so the API can classify errors.
+3. Contract (ADR-0009, `docs/api/openapi.yaml`, `docs/api/README.md` with curl examples):
+   - money as decimal strings; strict JSON; RFC 9457 errors
+   - tenant header (not authentication); bounded keyset pagination
+   - snapshot dashboard; loopback guard; 16 KiB body limit
+   - opt-in tenant seeding (`ledgerflow.demo.seed-tenants`)
+
+   ADR-0002's "bound amounts below 2^53" consequence is superseded.
+
+**Requirement → evidence**
+| Requirement | Where it is shown |
+|---|---|
+| 201 new / 200 identical replay / 409 conflict for invoices | `InvoiceApiIT`: create; replay with a string amount and with another offset; 4 conflict variants that change nothing |
+| 202 for accepted or legitimate duplicates, 409 with durable evidence for conflicts | `PaymentEventApiIT`: accepted, replay, duplicate delivery, payment-ref conflict (stored delivery, evidence and review item; its replay gives the same 409), event-id conflict |
+| immutable ingestion vs current reconciliation state | `PaymentEventApiIT`: an AWAITING payment later RECONCILED by invoice creation; the status GET keeps `ingestion` unchanged |
+| reconciliation failure after durable acceptance is not shown as a rollback | `FailureReportingApiIT`: with UPDATE on `payments` revoked, the response is 202 with `reconciliation.status=FAILED`, and the delivery, payment and receipt journal are committed with no allocation. A replay reconciles once. A wake-up failure is reported with the 201. `PaymentIntakeAcceptIT` does the same at service level with fault hooks |
+| validated DTOs, invalid inputs | `InvoiceApiIT` (28 invalid bodies, plus malformed, duplicate-key and trailing-token bodies), `PaymentEventApiIT` (13 invalid events, including `tenant_id` and unknown fields), `JsonContractTest` |
+| tenant scoping | header missing, invalid or unknown → 400; another tenant's ids → 404 on every GET; lists, dashboard and timeline isolated; a cursor is refused under another tenant (`ListingApiIT`, `TimelineApiIT`) |
+| deterministic cursor pagination, bounded sizes, filters | `ListingApiIT`: pages without gaps or repeats, including when rows are inserted between pages; status and reason filters across pages; cursor bound to endpoint, tenant and filters; limits 0, 201, `abc` and `1.5` refused; unknown or repeated parameters refused |
+| exact money, no JS precision loss | `Long.MAX_VALUE` and 2^53+1 round-trip as strings; review evidence `*_minor` members are strings; fractions and exponents rejected, not rounded (`InvoiceApiIT`, `JsonContractTest`, `EvidenceRenderingTest`) |
+| overflow-safe totals from one snapshot | `DashboardApiIT`: exact totals for mixed activity; 3 × `Long.MAX_VALUE` = `27670116110564327421`; under concurrent reconciliation, invoice allocated = payment applied = allocation total in every response |
+| structured errors without leaks | 500 with `error_id` and no SQL, privilege, role or password text; 503 with `Retry-After` after real lock timeouts; 404, 405, 406, 413 (declared and chunked) and 415 as problem+json (`FailureReportingApiIT`, `ApiSurfaceIT`) |
+| OpenAPI matches the implementation | `ApiSurfaceIT` compares the documented operations with Spring's handler mappings, and checks that each operation declares the tenant header and the 400/500/503 responses |
+| localhost only | `LoopbackGuard` (unit-tested); `ApiSurfaceIT`: `server.address=127.0.0.1`, and a connection to the host's non-loopback IPv4 address is refused |
+| explicit, non-destructive seeding | `DemoTenantSeederIT`: only the named tenants, no financial rows, idempotent; `ApiSurfaceIT`: no seeder and no tenants without the property |
+
+**Verification (actual results)**
+`./mvnw -B clean verify`, with no exclusions, run again after the review correction: **BUILD SUCCESS**, 3:01 min.
+(The run before the correction had 551 tests, also with 0 failures.)
+
+| module | tests | failures / errors / skipped |
+|---|---|---|
+| domain | 118 | 0 |
+| persistence unit | 5 | 0 |
+| persistence integration | 311 (+4 `PaymentIntakeAcceptIT`) | 0 |
+| api unit | 28 (`JsonContractTest` 27, `EvidenceRenderingTest` 1) | 0 |
+| api integration | 93 (`ApiHealthIT` 4, `InvoiceApiIT` 39, `PaymentEventApiIT` 21, `FailureReportingApiIT` 4, `ListingApiIT` 7, `DashboardApiIT` 4, `TimelineApiIT` 3, `ApiSurfaceIT` 5, `DemoTenantSeederIT` 2, `PostCommitLookupFailureApiIT` 4) | 0 |
+| **Total** | **555** | **0** |
+
+- Defects found and fixed during development:
+  - Jackson coerced `"source": 42` to a string; textual coercion from numbers and booleans is
+    now refused.
+  - The OpenAPI file had an unquoted `{id}` in a flow mapping, so it was invalid YAML;
+    `ApiSurfaceIT` found it.
+- After that run, only documentation changed, plus a comment in `application.yaml`.
+- The live `ledgerflow-postgres` container and volume were not touched. All tests use
+  Testcontainers.
+
+**Review correction: best-effort enrichment after a confirmed commit**
+The review found that `PaymentEventController` and `InvoiceController` read the payment or
+invoice again after a confirmed commit, so a failure of that read would have returned a 503 or
+500 for an outcome that was already durable. Now:
+- The reads are best effort and failures are caught. A failure is logged without its message.
+- The 201, 200 or 202, the `Location` header and `status_url` are always returned.
+- New response members say what is shown:
+  - `invoice_state`: CURRENT or AS_OF_ISSUANCE (the snapshot the issuance saw, so wake-up
+    allocations are not reflected)
+  - `payment_state`: CURRENT or UNAVAILABLE (`payment` is null)
+- Nothing is inferred. The failed-reconciliation `recovery` text no longer says the payment
+  "stays PENDING_EVALUATION": a failed attempt does not prove that, so it says the state is not
+  known from this attempt and points to `payment` or `status_url`.
+- The OpenAPI document, `docs/api/README.md` and ADR-0009 state that a lost response or an
+  uncertain commit is resolved by resubmitting the identical request.
+- Evidence: `PostCommitLookupFailureApiIT` (4). Spring `@MockitoSpyBean` makes the repository
+  lookup throw, and it checks:
+  - the 202 with an accepted, matched ingestion and `payment_state=UNAVAILABLE`, with a working
+    status URL that shows RECONCILED and the allocation
+  - a failed reconciliation and a failed lookup together: 202 FAILED, no claim about the
+    payment's state, then recovery by an idempotent replay
+  - the 201 with `invoice_state=AS_OF_ISSUANCE` that shows OPEN while the wake-up had actually
+    paid the invoice, and a 200 replay with the same marker
+  - healthy responses marked CURRENT
+
+**Known limitations**
+- No authentication, TLS or rate limiting. The tenant header is demo selection only (ADR-0009).
+- A rejected invoice conflict (409) leaves no durable evidence; payment conflicts do.
+- The recovery sweep has no endpoint.
+- The review queue is read-only.
+- An unfiltered `GET /v1/exceptions` has no dedicated `(tenant, created_at, id)` index. That is
+  acceptable at demo volume and should be measured in 1H.
+- The timeline finds deliveries by the payment's source-qualified reference.
+- The lock-timeout test waits about 15 s: three bounded attempts of 5 s.
+
+**Next: review gate for 1E.1.**
+
 ### 1E.0: database enforcement of business journals and separate roles (2026-12-19), approved
 
 Prerequisites for 1E only. No REST endpoints, no Kafka, no frontend. Committed locally after the

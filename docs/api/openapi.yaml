@@ -1,0 +1,717 @@
+openapi: 3.1.0
+info:
+  title: LedgerFlow API
+  version: 1.0.0-stage1e1
+  summary: Local, synthetic-data reconciliation engine prototype (Stage 1E.1).
+  description: |
+    **Local demo only.** The server listens on 127.0.0.1 and refuses to start on any other
+    address. There is **no authentication**: the `X-LedgerFlow-Tenant` header selects a demo
+    tenant and scopes every operation and query to it, but anyone who can reach the loopback port
+    can name any tenant. Never expose this API to a network, and never put real financial data in it.
+
+    **Money.** Amounts are integer minor units (cents for USD). In responses every amount is a
+    JSON **string** of a signed decimal integer (`"125000"` is 1,250.00 USD), so JavaScript
+    clients never lose precision above 2^53 - 1, and dashboard totals beyond the signed 64-bit
+    range stay exact. Requests accept a JSON integer or such a string; fractions, exponents,
+    leading zeros, `+`, whitespace and values outside the signed 64-bit range are rejected, never
+    rounded. Request amounts must be positive. Only `USD` exists. Counts and versions are JSON
+    numbers.
+
+    **Timestamps** are RFC 3339 strings. Requests need an explicit offset and at most microsecond
+    precision (finer input is rejected, never truncated) between 1970-01-01 and 9999-12-31.
+    Responses are UTC.
+
+    **Strict JSON.** Field names are snake_case. Unknown fields, duplicate keys, trailing content
+    and type coercions (a number for a string, a string or fraction for an integer) are rejected.
+    Bodies are limited to 16384 bytes. Unknown or repeated query parameters are rejected.
+
+    **Pagination** is keyset-based and deterministic: pass `next_cursor` back as `cursor` until it
+    is null. Cursors are opaque, bound to the tenant, endpoint and filters, and not secret.
+    Out-of-range limits are rejected, not clamped.
+
+    **Errors** are RFC 9457 problems (`application/problem+json`) with a stable `code`.
+
+    **Uncertain outcomes.** If a response is lost (timeout, connection reset, 5xx before any
+    body) the commit may or may not have happened. Do not guess: resubmit the identical request.
+    Both POST endpoints are idempotent, so the resubmission returns the original outcome (200 for
+    an invoice, a replayed 202 for a payment event) and never repeats a financial effect. A 409
+    for the same content cannot occur on resubmission; a 409 means the content really differs.
+
+    **Enrichment reads.** After a committed result, the server re-reads the current invoice or
+    payment to describe it. That read is best effort: if it fails, the 201/200/202 and the
+    status URL are still returned, with `invoice_state` or `payment_state` saying that the
+    state is unavailable or from an earlier snapshot. Absence of a state is never a statement
+    about the state; read the status URL or the resource.
+
+    **Rate limits:** none (loopback-only prototype).
+servers:
+  - url: http://127.0.0.1:8080
+    description: Local demo instance (loopback only)
+tags:
+  - name: invoices
+  - name: payment-events
+  - name: review-queue
+  - name: dashboard
+paths:
+  /v1/invoices:
+    post:
+      tags: [invoices]
+      operationId: issueInvoice
+      summary: Issue an invoice (idempotent)
+      description: |
+        The invoice identity, and therefore the idempotency key, is (tenant, `source`,
+        `external_ref`). An identical resubmission (same amount, `issued_at` and `due_at`; the
+        amount may be a number or a string, and timestamps may use any offset) returns 200 with
+        the original invoice and writes nothing. Different content under the same identity is a
+        409 that changes nothing. The invoice and its issuance journal commit together. Afterwards,
+        payments that were waiting for this invoice are reconciled (`wake_up`); a failure there
+        never undoes the committed invoice and is reported in `wake_up`. The response then
+        re-reads the invoice (best effort): `invoice_state` is CURRENT, or AS_OF_ISSUANCE when
+        that read failed and `invoice` is the earlier snapshot the issuance saw (any wake-up
+        allocations are not reflected). If the response is lost, resubmit the identical body.
+      parameters:
+        - $ref: '#/components/parameters/Tenant'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateInvoiceRequest'}
+      responses:
+        '201':
+          description: Created. `Location` names the new invoice.
+          headers:
+            Location: {schema: {type: string}, description: '/v1/invoices/{id}'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/IssueInvoiceResponse'}
+        '200':
+          description: Identical replay; nothing written. `Content-Location` names the invoice.
+          headers:
+            Content-Location: {schema: {type: string}}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/IssueInvoiceResponse'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '409':
+          description: INVOICE_CONFLICT. The identity exists with different content; nothing changed.
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Problem'
+                  - type: object
+                    properties:
+                      conflicting_fields:
+                        type: array
+                        items: {type: string, enum: [currency, amount_minor, issued_at, due_at]}
+                      existing_invoice: {$ref: '#/components/schemas/Invoice'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/Problem'}
+        '500': {$ref: '#/components/responses/InternalError'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+    get:
+      tags: [invoices]
+      operationId: listInvoices
+      summary: List invoices in id (creation) order
+      parameters:
+        - $ref: '#/components/parameters/Tenant'
+        - name: status
+          in: query
+          schema: {$ref: '#/components/schemas/InvoiceStatus'}
+        - $ref: '#/components/parameters/Cursor'
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 200, default: 50}
+      responses:
+        '200':
+          description: One page.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor, limit]
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/Invoice'}}
+                  next_cursor: {type: [string, 'null']}
+                  limit: {type: integer}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '500': {$ref: '#/components/responses/InternalError'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /v1/invoices/{id}:
+    get:
+      tags: [invoices]
+      operationId: getInvoice
+      summary: One invoice's current state
+      parameters:
+        - $ref: '#/components/parameters/Tenant'
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: The invoice.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Invoice'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/InternalError'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /v1/invoices/{id}/timeline:
+    get:
+      tags: [invoices]
+      operationId: getInvoiceTimeline
+      summary: Recorded history of one invoice
+      description: |
+        Issuance, every stored delivery of payments whose source-qualified reference names the
+        invoice, rejected event-id reuses, allocations and review items, in the order LedgerFlow
+        recorded them: (recorded_at, kind, entry_id). The invoice and the page come from one snapshot.
+      parameters:
+        - $ref: '#/components/parameters/Tenant'
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/Cursor'
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 500, default: 100}
+      responses:
+        '200':
+          description: The invoice and one page of its timeline.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TimelinePage'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/InternalError'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /v1/payment-events:
+    post:
+      tags: [payment-events]
+      operationId: submitPaymentEvent
+      summary: Submit a payment.received event (idempotent)
+      description: |
+        Two identities: the transport event (tenant, `source`, `event_id`) and the business
+        payment (tenant, `source`, `payment_ref`). Processing is two transactions:
+
+        1. **Ingestion** (immutable result, `ingestion`): the delivery, the payment and its
+           receipt journal commit together. An identical resubmission returns the original
+           result. The same payment under a new event id is a DUPLICATE_PAYMENT delivery with no
+           financial effect.
+        2. **Reconciliation** (`reconciliation`): exact matching against the invoice named by
+           `invoice_source` + `invoice_ref`. If it fails, the response is still 202 with
+           `reconciliation.status = FAILED`: the delivery is durable, but this attempt did not
+           complete. The payment's state is not inferred from the failure (a concurrent attempt
+           may have reconciled it); read `payment` or `status_url`. A resubmission of the same
+           event, or the recovery sweep, evaluates it again.
+
+        The response then reads the payment back (best effort): `payment_state` is CURRENT, or
+        UNAVAILABLE when that read failed, in which case `payment` is null and `status_url` is
+        the way to learn the state. If the response is lost, resubmit the identical event.
+
+        A reference without `invoice_source` is kept but never matched (review UNQUALIFIED_REFERENCE).
+      parameters:
+        - $ref: '#/components/parameters/Tenant'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PaymentEventRequest'}
+      responses:
+        '202':
+          description: Accepted delivery, identical replay or legitimate duplicate.
+          headers:
+            Location: {schema: {type: string}, description: '/v1/payment-events/{ingest_id}'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PaymentEventAccepted'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '409':
+          description: |
+            PAYMENT_CONFLICT (the payment ref exists with different business fields; this delivery
+            is stored with status CONFLICT, conflict evidence and a review item) or
+            EVENT_ID_CONFLICT (the event id was used for a different payload; the original
+            stands, this attempt is stored only as conflict evidence). No financial effect;
+            retrying the same conflicting body returns the same recorded conflict.
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Problem'
+                  - type: object
+                    properties:
+                      ingestion: {$ref: '#/components/schemas/Ingestion'}
+                      status_url: {type: string, description: PAYMENT_CONFLICT only}
+                      original_status_url: {type: string, description: EVENT_ID_CONFLICT only}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/Problem'}
+        '500': {$ref: '#/components/responses/InternalError'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /v1/payment-events/{id}:
+    get:
+      tags: [payment-events]
+      operationId: getPaymentEvent
+      summary: One stored delivery and its payment's current state
+      description: |
+        `ingestion` and `submitted` never change once stored. `payment`, `allocations` and
+        `open_review_items` are the current state at `as_of`, all from one snapshot.
+      parameters:
+        - $ref: '#/components/parameters/Tenant'
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: The delivery.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PaymentEventStatus'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/InternalError'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /v1/exceptions:
+    get:
+      tags: [review-queue]
+      operationId: listReviewItems
+      summary: The review queue, in opening order (created_at, id)
+      description: Read-only in this stage; review decisions come later.
+      parameters:
+        - $ref: '#/components/parameters/Tenant'
+        - name: reason
+          in: query
+          schema: {$ref: '#/components/schemas/ExceptionReason'}
+        - name: status
+          in: query
+          schema: {type: string, enum: [OPEN, RESOLVED]}
+        - $ref: '#/components/parameters/Cursor'
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 200, default: 50}
+      responses:
+        '200':
+          description: One page.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor, limit]
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/ReviewItem'}}
+                  next_cursor: {type: [string, 'null']}
+                  limit: {type: integer}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '500': {$ref: '#/components/responses/InternalError'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /v1/dashboard/summary:
+    get:
+      tags: [dashboard]
+      operationId: getDashboardSummary
+      summary: Derived per-tenant totals, as of one snapshot
+      description: |
+        Every figure is read from one REPEATABLE READ snapshot taken at `as_of`
+        (`consistency: SNAPSHOT`), so related figures always agree. Sums are computed by
+        PostgreSQL as `numeric` and returned as exact decimal strings, even beyond the signed
+        64-bit range. Amounts are never added across currencies. Figures are derived and may be
+        stale as soon as they are returned.
+      parameters:
+        - $ref: '#/components/parameters/Tenant'
+      responses:
+        '200':
+          description: The summary.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DashboardSummary'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '500': {$ref: '#/components/responses/InternalError'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+components:
+  parameters:
+    Tenant:
+      name: X-LedgerFlow-Tenant
+      in: header
+      required: true
+      description: |
+        Local demo tenant selection, **not authentication**. Must match ^[a-z0-9][a-z0-9-]{0,62}$
+        and name a tenant that already exists (seed it explicitly). Bodies never carry a tenant.
+      schema: {type: string, pattern: '^[a-z0-9][a-z0-9-]{0,62}$'}
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+    Cursor:
+      name: cursor
+      in: query
+      description: The previous page's `next_cursor`. Opaque; bound to tenant, endpoint and filters.
+      schema: {type: string, maxLength: 512}
+  responses:
+    Problem:
+      description: Error.
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+    BadRequest:
+      description: |
+        VALIDATION_FAILED (with `errors`), MALFORMED_REQUEST, INVALID_PARAMETER, INVALID_CURSOR,
+        TENANT_REQUIRED, INVALID_TENANT or UNKNOWN_TENANT. Nothing was written.
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+    NotFound:
+      description: NOT_FOUND. Also returned for another tenant's ids.
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+    TooLarge:
+      description: PAYLOAD_TOO_LARGE (body over 16384 bytes). Nothing was processed.
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+    InternalError:
+      description: INTERNAL_ERROR, with an `error_id` that the server log repeats. No internals are exposed.
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+    Unavailable:
+      description: |
+        SERVICE_UNAVAILABLE: a transient database condition (connection loss, or lock timeouts on
+        every bounded attempt). `Retry-After: 1`. Retrying the identical request is safe.
+      headers:
+        Retry-After: {schema: {type: string}}
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+  schemas:
+    MinorUnitsInput:
+      description: Positive integer minor units, as a JSON integer or a string of decimal digits.
+      oneOf:
+        - {type: integer, format: int64, minimum: 1, maximum: 9223372036854775807}
+        - {type: string, pattern: '^[1-9][0-9]{0,18}$'}
+    MinorUnits:
+      description: Signed integer minor units as a decimal string; may exceed 64 bits in totals.
+      type: string
+      pattern: '^-?(0|[1-9][0-9]*)$'
+      examples: ['125000']
+    Timestamp:
+      type: string
+      format: date-time
+      examples: ['2026-01-01T10:00:00.123456Z']
+    Currency: {type: string, enum: [USD]}
+    Source: {type: string, pattern: '^[a-z0-9][a-z0-9._-]{0,62}$'}
+    Reference: {type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$'}
+    InvoiceStatus: {type: string, enum: [OPEN, PARTIALLY_PAID, PAID]}
+    PaymentStatus: {type: string, enum: [UNAPPLIED, PARTIALLY_APPLIED, APPLIED]}
+    ReconciliationState: {type: string, enum: [PENDING_EVALUATION, AWAITING_INVOICE, RECONCILED, NEEDS_REVIEW]}
+    ExceptionReason:
+      type: string
+      enum: [MISSING_REFERENCE, UNQUALIFIED_REFERENCE, OVERPAYMENT, CONFLICTING_DUPLICATE, EVENT_ID_CONFLICT]
+    Problem:
+      type: object
+      required: [type, title, status, detail, code]
+      properties:
+        type: {type: string, examples: ['urn:ledgerflow:problem:validation-failed']}
+        title: {type: string}
+        status: {type: integer}
+        detail: {type: string}
+        instance: {type: string}
+        code:
+          type: string
+          enum: [VALIDATION_FAILED, MALFORMED_REQUEST, INVALID_PARAMETER, INVALID_CURSOR, TENANT_REQUIRED,
+                 INVALID_TENANT, UNKNOWN_TENANT, NOT_FOUND, METHOD_NOT_ALLOWED, NOT_ACCEPTABLE,
+                 PAYLOAD_TOO_LARGE, UNSUPPORTED_MEDIA_TYPE, INVOICE_CONFLICT, PAYMENT_CONFLICT,
+                 EVENT_ID_CONFLICT, SERVICE_UNAVAILABLE, INTERNAL_ERROR]
+        errors:
+          type: array
+          items:
+            type: object
+            required: [field, message]
+            properties:
+              field: {type: string, description: JSON field (snake_case) or parameter name}
+              message: {type: string}
+        error_id: {type: string, format: uuid}
+    CreateInvoiceRequest:
+      type: object
+      additionalProperties: false
+      required: [source, external_ref, amount_minor, currency, issued_at]
+      properties:
+        source: {$ref: '#/components/schemas/Source'}
+        external_ref: {$ref: '#/components/schemas/Reference'}
+        amount_minor: {$ref: '#/components/schemas/MinorUnitsInput'}
+        currency: {$ref: '#/components/schemas/Currency'}
+        issued_at: {$ref: '#/components/schemas/Timestamp'}
+        due_at:
+          allOf: [{$ref: '#/components/schemas/Timestamp'}]
+          description: Optional; not before issued_at.
+    Invoice:
+      type: object
+      properties:
+        id: {type: string, format: uuid}
+        source: {$ref: '#/components/schemas/Source'}
+        external_ref: {$ref: '#/components/schemas/Reference'}
+        currency: {$ref: '#/components/schemas/Currency'}
+        amount_minor: {$ref: '#/components/schemas/MinorUnits'}
+        allocated_minor: {$ref: '#/components/schemas/MinorUnits'}
+        outstanding_minor: {$ref: '#/components/schemas/MinorUnits'}
+        status: {$ref: '#/components/schemas/InvoiceStatus'}
+        issued_at: {$ref: '#/components/schemas/Timestamp'}
+        due_at: {type: [string, 'null'], format: date-time}
+        version: {type: integer}
+    IssueInvoiceResponse:
+      type: object
+      properties:
+        outcome: {type: string, enum: [CREATED, REPLAYED], description: What this request did (immutable).}
+        issuance_journal_id: {type: [string, 'null'], format: uuid, description: CREATED only}
+        invoice_state:
+          type: string
+          enum: [CURRENT, AS_OF_ISSUANCE]
+          description: |
+            CURRENT: `invoice` was re-read after the request and includes wake-up allocations.
+            AS_OF_ISSUANCE: the best-effort re-read failed; `invoice` is the snapshot the issuance
+            saw, and later allocations are not reflected. The outcome is committed either way.
+        invoice:
+          allOf: [{$ref: '#/components/schemas/Invoice'}]
+          description: As described by `invoice_state`.
+        wake_up:
+          type: object
+          properties:
+            status: {type: string, enum: [COMPLETED, COMPLETED_WITH_FAILURES, FAILED]}
+            reconciled: {type: integer}
+            failed: {type: integer}
+            more_pending: {type: boolean}
+            failures:
+              type: array
+              items:
+                type: object
+                properties:
+                  payment_id: {type: string, format: uuid}
+                  kind: {type: string}
+                  retryable: {type: boolean}
+            failure_kind: {type: [string, 'null'], description: FAILED only}
+            retryable: {type: [boolean, 'null']}
+            recovery: {type: [string, 'null']}
+        links:
+          type: object
+          properties:
+            self: {type: string}
+            timeline: {type: string}
+    PaymentEventRequest:
+      type: object
+      additionalProperties: false
+      required: [event_id, schema_version, type, source, payment_ref, amount_minor, currency, occurred_at]
+      properties:
+        event_id: {$ref: '#/components/schemas/Reference'}
+        schema_version: {type: integer, enum: [1]}
+        type: {type: string, enum: [payment.received]}
+        source: {$ref: '#/components/schemas/Source'}
+        payment_ref: {$ref: '#/components/schemas/Reference'}
+        invoice_source:
+          allOf: [{$ref: '#/components/schemas/Source'}]
+          description: Requires invoice_ref.
+        invoice_ref: {$ref: '#/components/schemas/Reference'}
+        amount_minor: {$ref: '#/components/schemas/MinorUnitsInput'}
+        currency: {$ref: '#/components/schemas/Currency'}
+        occurred_at: {$ref: '#/components/schemas/Timestamp'}
+    Ingestion:
+      type: object
+      description: The immutable result of this request's ingestion transaction.
+      properties:
+        outcome: {type: string, enum: [ACCEPTED, DUPLICATE_PAYMENT, PAYMENT_CONFLICT, EVENT_CONFLICT]}
+        replayed: {type: boolean, description: True when this request wrote nothing new.}
+        ingest_id: {type: string, format: uuid, description: For EVENT_CONFLICT, the original delivery.}
+        payment_id: {type: string, format: uuid}
+        receipt_journal_id: {type: [string, 'null'], format: uuid}
+        conflict_id: {type: [string, 'null'], format: uuid}
+        financial_effect: {type: string, enum: [RECEIPT_POSTED, NONE]}
+    Payment:
+      type: object
+      description: A business payment's current state.
+      properties:
+        id: {type: string, format: uuid}
+        source: {$ref: '#/components/schemas/Source'}
+        payment_ref: {$ref: '#/components/schemas/Reference'}
+        invoice_source: {type: [string, 'null']}
+        invoice_ref: {type: [string, 'null']}
+        currency: {$ref: '#/components/schemas/Currency'}
+        amount_minor: {$ref: '#/components/schemas/MinorUnits'}
+        applied_minor: {$ref: '#/components/schemas/MinorUnits'}
+        unapplied_minor: {$ref: '#/components/schemas/MinorUnits'}
+        status: {$ref: '#/components/schemas/PaymentStatus'}
+        reconciliation_state: {$ref: '#/components/schemas/ReconciliationState'}
+        occurred_at: {$ref: '#/components/schemas/Timestamp'}
+        version: {type: integer}
+    PaymentEventAccepted:
+      type: object
+      properties:
+        ingest_id: {type: string, format: uuid}
+        status_url: {type: string}
+        ingestion: {$ref: '#/components/schemas/Ingestion'}
+        reconciliation:
+          type: object
+          properties:
+            status: {type: string, enum: [COMPLETED, FAILED, NOT_ATTEMPTED]}
+            outcome:
+              type: [string, 'null']
+              description: |
+                MATCHED, MATCHED_WITH_RESIDUAL, AWAITING_INVOICE, NEEDS_REVIEW_<reason>,
+                UNCHANGED_<state>. Null unless COMPLETED.
+            invoice_id: {type: [string, 'null'], format: uuid}
+            applied_minor: {type: [string, 'null']}
+            residual_minor: {type: [string, 'null']}
+            review_reason: {type: [string, 'null']}
+            failure_kind:
+              type: [string, 'null']
+              enum: [RETRIES_EXHAUSTED, TRANSIENT_DATABASE_ERROR, INTEGRITY_VIOLATION, INVARIANT_VIOLATION,
+                     UNEXPECTED, null]
+            retryable: {type: [boolean, 'null']}
+            recovery: {type: [string, 'null']}
+        payment_state:
+          type: string
+          enum: [CURRENT, UNAVAILABLE]
+          description: |
+            CURRENT: `payment` was read after both transactions. UNAVAILABLE: that best-effort read
+            failed; the payment's state is unknown from this response (use `status_url`). The
+            ingestion is committed either way.
+        payment:
+          oneOf:
+            - $ref: '#/components/schemas/Payment'
+            - {type: 'null'}
+          description: Current state when `payment_state` is CURRENT, otherwise null.
+    PaymentEventStatus:
+      type: object
+      properties:
+        ingest_id: {type: string, format: uuid}
+        as_of: {$ref: '#/components/schemas/Timestamp'}
+        type: {type: string}
+        schema_version: {type: integer}
+        source: {type: string}
+        event_id: {type: string}
+        received_at: {$ref: '#/components/schemas/Timestamp'}
+        submitted:
+          type: object
+          properties:
+            payment_ref: {type: string}
+            invoice_source: {type: [string, 'null']}
+            invoice_ref: {type: [string, 'null']}
+            amount_minor: {$ref: '#/components/schemas/MinorUnits'}
+            currency: {type: string}
+            occurred_at: {$ref: '#/components/schemas/Timestamp'}
+        ingestion:
+          type: object
+          properties:
+            status: {type: string, enum: [PROCESSED, DUPLICATE_PAYMENT, CONFLICT]}
+            outcome: {type: string, enum: [ACCEPTED, DUPLICATE_PAYMENT, PAYMENT_CONFLICT]}
+            result_code: {type: string}
+            payment_id: {type: string, format: uuid}
+            receipt_journal_id: {type: [string, 'null'], format: uuid}
+            financial_effect: {type: string, enum: [RECEIPT_POSTED, NONE]}
+        payment:
+          allOf: [{$ref: '#/components/schemas/Payment'}]
+          description: For a conflicting delivery, the existing payment it conflicted with (unchanged by it).
+        allocations:
+          type: array
+          items:
+            type: object
+            properties:
+              id: {type: string, format: uuid}
+              invoice_id: {type: string, format: uuid}
+              amount_minor: {$ref: '#/components/schemas/MinorUnits'}
+              currency: {type: string}
+              created_at: {$ref: '#/components/schemas/Timestamp'}
+        open_review_items:
+          type: array
+          items:
+            type: object
+            properties:
+              id: {type: string, format: uuid}
+              reason: {$ref: '#/components/schemas/ExceptionReason'}
+              created_at: {$ref: '#/components/schemas/Timestamp'}
+    ReviewItem:
+      type: object
+      properties:
+        id: {type: string, format: uuid}
+        reason: {$ref: '#/components/schemas/ExceptionReason'}
+        status: {type: string, enum: [OPEN, RESOLVED]}
+        payment_id: {type: [string, 'null'], format: uuid}
+        invoice_source: {type: [string, 'null']}
+        invoice_ref: {type: [string, 'null']}
+        created_at: {$ref: '#/components/schemas/Timestamp'}
+        resolved_at: {type: [string, 'null'], format: date-time}
+        evidence:
+          type: object
+          description: Stored evidence. Members named `*_minor` are amounts, rendered as decimal strings.
+    TimelinePage:
+      type: object
+      properties:
+        as_of: {$ref: '#/components/schemas/Timestamp'}
+        invoice: {$ref: '#/components/schemas/Invoice'}
+        entries:
+          type: array
+          items:
+            type: object
+            properties:
+              recorded_at: {$ref: '#/components/schemas/Timestamp'}
+              kind:
+                type: string
+                enum: [INVOICE_ISSUED, PAYMENT_DELIVERY, EVENT_ID_REUSE_REJECTED, ALLOCATION, REVIEW_ITEM_OPENED]
+              entry_id: {type: string, format: uuid}
+              payment_id: {type: [string, 'null'], format: uuid}
+              payment_ref: {type: [string, 'null']}
+              event_source: {type: [string, 'null']}
+              event_id: {type: [string, 'null']}
+              detail: {type: [string, 'null'], description: Delivery status, conflict kind or review reason.}
+              amount_minor: {type: [string, 'null']}
+              currency: {type: [string, 'null']}
+              journal_id: {type: [string, 'null'], format: uuid}
+        next_cursor: {type: [string, 'null']}
+        limit: {type: integer}
+    DashboardSummary:
+      type: object
+      properties:
+        as_of: {$ref: '#/components/schemas/Timestamp'}
+        consistency: {type: string, enum: [SNAPSHOT]}
+        invoices:
+          type: object
+          properties:
+            count: {type: integer}
+            by_status: {type: object, additionalProperties: {type: integer}}
+            totals:
+              type: object
+              description: Per currency.
+              additionalProperties:
+                type: object
+                properties:
+                  count: {type: integer}
+                  amount_minor: {$ref: '#/components/schemas/MinorUnits'}
+                  allocated_minor: {$ref: '#/components/schemas/MinorUnits'}
+                  outstanding_minor: {$ref: '#/components/schemas/MinorUnits'}
+        payments:
+          type: object
+          properties:
+            count: {type: integer}
+            by_reconciliation_state: {type: object, additionalProperties: {type: integer}}
+            totals:
+              type: object
+              additionalProperties:
+                type: object
+                properties:
+                  count: {type: integer}
+                  received_minor: {$ref: '#/components/schemas/MinorUnits'}
+                  applied_minor: {$ref: '#/components/schemas/MinorUnits'}
+                  unapplied_minor: {$ref: '#/components/schemas/MinorUnits'}
+        allocations:
+          type: object
+          properties:
+            count: {type: integer}
+            totals:
+              type: object
+              additionalProperties:
+                type: object
+                properties:
+                  count: {type: integer}
+                  amount_minor: {$ref: '#/components/schemas/MinorUnits'}
+        payment_events:
+          type: object
+          properties:
+            stored: {type: integer}
+            by_status: {type: object, additionalProperties: {type: integer}}
+            rejected_event_id_reuses: {type: integer}
+        review_items:
+          type: object
+          properties:
+            open: {type: integer}
+            open_by_reason: {type: object, additionalProperties: {type: integer}}

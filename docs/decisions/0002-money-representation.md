@@ -24,5 +24,7 @@ overflow explicit. Range: signed 64-bit minor units cover about ±9.22 × 10^18 
 ## Consequences
 - JSON consumers in JavaScript lose precision above 2^53 (about $90 trillion in cents). API input
   validation will bound amounts well below that in Stage 1.
+  *Superseded by ADR-0009 (1E.1):* amounts are not bounded; the API writes every amount as a
+  decimal string and accepts strings or integers, exact across the whole `long` range.
 - A future fee, tax or FX feature needs its own ADR on rounding mode and remainder allocation.
 - A test for a real currency mismatch must be added when a second `CurrencyCode` exists.

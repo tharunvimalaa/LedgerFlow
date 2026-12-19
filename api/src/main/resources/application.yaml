@@ -21,6 +21,10 @@ spring:
     locations: classpath:db/migration
     validate-on-migrate: true
 
+# Demo tenants are created only when asked for, e.g. --ledgerflow.demo.seed-tenants=demo-a,demo-b
+# (or LEDGERFLOW_DEMO_SEED_TENANTS). Unset: startup writes nothing. Never creates financial data.
+# ledgerflow.demo.seed-tenants:
+
 server:
   # Loopback only: the API has no authentication and must not be exposed to a network.
   address: 127.0.0.1

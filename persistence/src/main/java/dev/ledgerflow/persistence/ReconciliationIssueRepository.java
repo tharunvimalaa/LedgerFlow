@@ -149,6 +149,44 @@ public class ReconciliationIssueRepository {
                 .list();
     }
 
+    /** Position in the review queue's fixed order (created_at, id). */
+    public record PageKey(Instant createdAt, UUID id) {
+        public PageKey {
+            Objects.requireNonNull(createdAt, "createdAt");
+            Objects.requireNonNull(id, "id");
+        }
+    }
+
+    /**
+     * One page of a tenant's review items in the fixed order (created_at, id), strictly after
+     * {@code after} when given, optionally of one reason and one status, at most {@code limit}.
+     * Keyset pagination, so it is deterministic and never repeats a row. With a reason it is
+     * served by {@code reconciliation_exceptions_listing_idx (tenant_id, reason_code, created_at, id)}.
+     */
+    public List<ReconciliationIssue> page(TenantId tenant, ExceptionReason reason, IssueStatus status, PageKey after,
+                                          int limit) {
+        if (limit <= 0) {
+            throw new IllegalArgumentException("limit must be positive");
+        }
+        // Only fixed fragments are concatenated; every value is a bind parameter.
+        String sql = "SELECT " + COLUMNS + " FROM reconciliation_exceptions WHERE tenant_id = :tenant"
+                + (reason == null ? "" : " AND reason_code = :reason")
+                + (status == null ? "" : " AND status = :status")
+                + (after == null ? "" : " AND (created_at, id) > (:afterAt, :afterId)")
+                + " ORDER BY created_at, id LIMIT :limit";
+        JdbcClient.StatementSpec spec = jdbc.sql(sql).param("tenant", tenant.value()).param("limit", limit);
+        if (reason != null) {
+            spec = spec.param("reason", reason.name());
+        }
+        if (status != null) {
+            spec = spec.param("status", status.name());
+        }
+        if (after != null) {
+            spec = spec.param("afterAt", toDb(after.createdAt())).param("afterId", after.id());
+        }
+        return spec.query(ReconciliationIssueRepository::map).list();
+    }
+
     static ReconciliationIssue map(ResultSet rs, int row) throws SQLException {
         return new ReconciliationIssue(
                 uuid(rs, "id"),

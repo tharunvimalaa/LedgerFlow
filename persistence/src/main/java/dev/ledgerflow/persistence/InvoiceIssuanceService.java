@@ -76,10 +76,14 @@ public class InvoiceIssuanceService {
      * @param invoice       the stored invoice (for CONFLICT: the original, unchanged)
      * @param submittedHash canonical hash of this submission; differs from the invoice's only for CONFLICT
      * @param journalId     the issuance journal; only for CREATED
-     * @param woken         reconciliation of waiting payments; null for CONFLICT
+     * @param woken         reconciliation of waiting payments; null for CONFLICT, and null if the
+     *                      wake-up itself failed ({@code wakeFailure})
+     * @param wakeFailure   the wake-up could not even list the waiting payments; the invoice is
+     *                      committed regardless, and the waiting payments stay AWAITING_INVOICE for
+     *                      a retry of this issuance or the sweep. Null otherwise.
      */
     public record Result(Outcome outcome, Invoice invoice, PayloadHash submittedHash, UUID journalId,
-                         ReconciliationService.BatchReport woken) {
+                         ReconciliationService.BatchReport woken, WakeFailure wakeFailure) {
         public Result {
             Objects.requireNonNull(outcome, "outcome");
             Objects.requireNonNull(invoice, "invoice");
@@ -87,6 +91,36 @@ public class InvoiceIssuanceService {
             if ((outcome == Outcome.CREATED) != (journalId != null)) {
                 throw new IllegalArgumentException("a journal is reported exactly for CREATED");
             }
+            if (woken != null && wakeFailure != null) {
+                throw new IllegalArgumentException("a wake-up either reports its batch or its failure");
+            }
+            if (outcome == Outcome.CONFLICT && (woken != null || wakeFailure != null)) {
+                throw new IllegalArgumentException("a conflict wakes nothing");
+            }
+        }
+
+        public Result(Outcome outcome, Invoice invoice, PayloadHash submittedHash, UUID journalId,
+                      ReconciliationService.BatchReport woken) {
+            this(outcome, invoice, submittedHash, journalId, woken, null);
+        }
+    }
+
+    /**
+     * The post-commit wake-up failed as a whole (for example the database became unreachable
+     * while listing the waiting payments). Classified like a sweep failure; no message is kept,
+     * because callers may show this to clients.
+     */
+    public record WakeFailure(ReconciliationService.FailureKind kind, boolean retryable, String sqlState) {
+        public WakeFailure {
+            Objects.requireNonNull(kind, "kind");
+            if (retryable != kind.retryable()) {
+                throw new IllegalArgumentException("retryable must follow the failure kind");
+            }
+        }
+
+        static WakeFailure of(RuntimeException e) {
+            ReconciliationService.FailureKind kind = TransientFailures.classify(e);
+            return new WakeFailure(kind, kind.retryable(), TransientFailures.sqlState(e));
         }
     }
 
@@ -107,9 +141,16 @@ public class InvoiceIssuanceService {
             return result;
         }
         faults.at(Point.INVOICE_COMMITTED);
-        ReconciliationService.BatchReport woken =
-                reconciliation.reconcileAwaiting(submission.tenantId(), submission.reference(), wakeLimit);
-        return new Result(result.outcome(), result.invoice(), result.submittedHash(), result.journalId(), woken);
+        // The invoice is committed. A failure from here on must not look like a failed issuance:
+        // it is reported with the committed result. Each payment's own failure is already in the batch.
+        try {
+            ReconciliationService.BatchReport woken =
+                    reconciliation.reconcileAwaiting(submission.tenantId(), submission.reference(), wakeLimit);
+            return new Result(result.outcome(), result.invoice(), result.submittedHash(), result.journalId(), woken);
+        } catch (RuntimeException e) {
+            return new Result(result.outcome(), result.invoice(), result.submittedHash(), result.journalId(), null,
+                    WakeFailure.of(e));
+        }
     }
 
     private Result issueWithRetry(InvoiceSubmission submission) {

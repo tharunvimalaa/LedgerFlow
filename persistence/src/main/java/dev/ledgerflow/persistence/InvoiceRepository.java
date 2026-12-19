@@ -12,6 +12,7 @@ import dev.ledgerflow.domain.invoice.InvoiceReference;
 import dev.ledgerflow.domain.invoice.InvoiceStatus;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -121,6 +122,32 @@ public class InvoiceRepository {
             throw new IllegalArgumentException("unqualified invoice references are never matched: " + reference);
         }
         return findByIdentity(tenant, reference.source(), reference.externalRef());
+    }
+
+    /**
+     * One page of a tenant's invoices in id order (UUIDv7, so roughly creation order), strictly
+     * after {@code afterId} when given, optionally of one status, at most {@code limit} rows.
+     * Keyset pagination: deterministic, and rows inserted between pages are neither repeated nor
+     * shift later pages. Served by {@code invoices_tenant_status_idx (tenant_id, status, id)} with
+     * a status, and by {@code invoices_tenant_id_key (tenant_id, id)} without.
+     */
+    public List<Invoice> page(TenantId tenant, InvoiceStatus status, UUID afterId, int limit) {
+        if (limit <= 0) {
+            throw new IllegalArgumentException("limit must be positive");
+        }
+        // Only fixed fragments are concatenated; every value is a bind parameter.
+        String sql = "SELECT " + COLUMNS + " FROM invoices WHERE tenant_id = :tenant"
+                + (status == null ? "" : " AND status = :status")
+                + (afterId == null ? "" : " AND id > :after")
+                + " ORDER BY id LIMIT :limit";
+        JdbcClient.StatementSpec spec = jdbc.sql(sql).param("tenant", tenant.value()).param("limit", limit);
+        if (status != null) {
+            spec = spec.param("status", status.name());
+        }
+        if (afterId != null) {
+            spec = spec.param("after", afterId);
+        }
+        return spec.query(InvoiceRepository::map).list();
     }
 
     /**

@@ -35,7 +35,29 @@ flowchart TD
 Correctness never depends on the broker: duplicate prevention lives in PostgreSQL unique keys and
 atomic writes (outbox + idempotent consumer). Kafka delivery is at-least-once.
 
-## What exists now (Stage 1E.0, at review)
+## What exists now (Stage 1E.1, at review)
+
+1E.1 adds the REST API (ADR-0009, `docs/api/`). The API is a thin layer over the 1B–1E.0
+services; it holds no financial logic.
+
+```
+HTTP (127.0.0.1 only; LoopbackGuard)
+  │ RequestSizeLimitFilter (16 KiB) → strict Jackson → TenantArgumentResolver (X-LedgerFlow-Tenant must exist)
+  ├─ POST /v1/invoices             → InvoiceIssuanceService.issue   (CREATED 201 / REPLAYED 200 / CONFLICT 409; wake-up reported)
+  ├─ POST /v1/payment-events       → PaymentIntake.accept            (ingestion tx, then reconciliation tx; failure of the latter = data)
+  ├─ GET  /v1/payment-events/{id}  → PaymentEventQuery               ┐
+  ├─ GET  /v1/invoices/{id}/timeline → InvoiceTimelineQuery          ├ one REPEATABLE READ READ ONLY snapshot each (ReadSnapshot)
+  ├─ GET  /v1/dashboard/summary    → DashboardQuery (numeric sums)   ┘
+  ├─ GET  /v1/invoices[/{id}]      → InvoiceRepository.page / find   (keyset on id)
+  └─ GET  /v1/exceptions           → ReconciliationIssueRepository.page (keyset on created_at, id)
+errors → ApiErrorHandler → RFC 9457 problem+json (stable code; 500 with error_id; 503 + Retry-After)
+```
+
+The persistence layer gained read models (`ReadSnapshot`, `DashboardQuery`, `InvoiceTimelineQuery`,
+`PaymentEventQuery`), keyset `page` methods, `PaymentIntake.accept` and
+`InvoiceIssuanceService.Result.wakeFailure`. No migration was added; V1–V5 are unchanged.
+
+## Stage 1E.0
 
 Additions in 1E.0 (ADR-0008). No Java service changed: the 1D services already met every rule.
 - **V5** moves the business-journal rules from detection (the audit) to prevention (the

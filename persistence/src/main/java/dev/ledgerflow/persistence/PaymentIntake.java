@@ -49,6 +49,53 @@ public class PaymentIntake {
     }
 
     /**
+     * What happened to one delivery, with the two transactions reported separately (Stage 1E.1).
+     * The ingestion result is durable and immutable once returned. Reconciliation either produced
+     * an outcome, failed after the ingestion had already committed, or was not attempted.
+     *
+     * @param reconciliation        the outcome; null if not attempted or failed
+     * @param reconciliationFailure why reconciliation failed; null unless it did. The payment keeps
+     *                              its durable pending state, so a redelivery or the sweep recovers it.
+     */
+    public record Acceptance(IngestionResult ingestion, ReconciliationOutcome reconciliation,
+                             ReconciliationService.Failure reconciliationFailure) {
+        public Acceptance {
+            Objects.requireNonNull(ingestion, "ingestion");
+            if (reconciliation != null && reconciliationFailure != null) {
+                throw new IllegalArgumentException("reconciliation either has an outcome or a failure");
+            }
+            if (!mayReconcile(ingestion.outcome()) && (reconciliation != null || reconciliationFailure != null)) {
+                throw new IllegalArgumentException(ingestion.outcome() + " never starts reconciliation");
+            }
+        }
+
+        public boolean reconciliationAttempted() {
+            return mayReconcile(ingestion.outcome());
+        }
+    }
+
+    /**
+     * Like {@link #receive}, for callers that must report a committed ingestion truthfully even
+     * when the reconciliation that follows it fails (the HTTP API). An exception from the
+     * ingestion transaction still propagates: nothing of it was committed. An exception from the
+     * reconciliation transaction does not: the ingestion is already durable, so it is returned
+     * with the failure, classified exactly as the sweep classifies it.
+     */
+    public Acceptance accept(PaymentSubmission submission) {
+        IngestionResult ingested = ingestion.ingest(submission);
+        faults.at(Point.PAYMENT_INGESTED);
+        if (!mayReconcile(ingested.outcome())) {
+            return new Acceptance(ingested, null, null);
+        }
+        try {
+            return new Acceptance(ingested, reconciliation.reconcile(submission.tenantId(), ingested.paymentId()), null);
+        } catch (RuntimeException e) {
+            return new Acceptance(ingested, null,
+                    ReconciliationService.Failure.of(submission.tenantId(), ingested.paymentId(), e));
+        }
+    }
+
+    /**
      * Only a delivery that legitimately represents the payment may trigger its reconciliation: the
      * accepted delivery (new or replayed) and a duplicate with identical business fields. A
      * conflicting delivery never does, even though it names an existing payment: its content was
