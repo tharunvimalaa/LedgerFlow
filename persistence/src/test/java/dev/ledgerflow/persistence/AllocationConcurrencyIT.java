@@ -124,8 +124,9 @@ class AllocationConcurrencyIT extends PostgresTestSupport {
     }
 
     /**
-     * Hostile pattern: blind SQL increments with no reads, no locks and no Java checks. Only
-     * the database constraints stand between this and over-allocation.
+     * Hostile pattern: blind SQL increments with no reads, no locks and no Java checks, run as
+     * the restricted runtime role. Only the database constraints stand between this and
+     * over-allocation.
      */
     private boolean allocateBlindly(TenantId t, UUID invoiceId, UUID paymentId) {
         try {
@@ -144,6 +145,8 @@ class AllocationConcurrencyIT extends PostgresTestSupport {
                         UPDATE payments SET unapplied_minor = 0, status = 'APPLIED', reconciliation_state = 'RECONCILED',
                                version = version + 1
                          WHERE id = :p""").param("p", paymentId).update();
+                // Since V5 an allocation commits only with its exact journal; the blind writer posts it raw.
+                RawLedger.allocationJournal(JDBC, t, paymentId, invoiceId, PAYMENT_AMOUNT);
             });
             return true;
         } catch (DataAccessException | TransactionException e) {

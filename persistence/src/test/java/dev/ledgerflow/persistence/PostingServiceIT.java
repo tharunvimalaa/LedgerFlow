@@ -26,6 +26,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
@@ -34,6 +35,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.DataIntegrityViolationException;
 
 class PostingServiceIT extends PostgresTestSupport {
 
@@ -42,6 +44,36 @@ class PostingServiceIT extends PostgresTestSupport {
 
     private final PostingService posting = new PostingService(JDBC, Clock.systemUTC());
     private final JournalRepository journals = new JournalRepository(JDBC);
+    private final InvoiceRepository invoices = new InvoiceRepository(JDBC);
+    private final PaymentRepository payments = new PaymentRepository(JDBC);
+    private final AllocationRepository allocations = new AllocationRepository(JDBC);
+
+    /**
+     * Stores the invoice (if absent) and posts its issuance journal, in the caller's transaction:
+     * since V5 neither commits without the other.
+     */
+    private PostingResult issue(Invoice inv) {
+        invoices.insertIfAbsent(inv);
+        return posting.postInvoiceIssued(inv);
+    }
+
+    /** Stores a payment of billing/inv-1 and posts its receipt, in the caller's transaction. */
+    private Payment receive(Payment pay) {
+        payments.insert(pay);
+        posting.postPaymentReceived(pay);
+        return pay;
+    }
+
+    /** Allocates {@code amount}: row, both counters and the journal, in the caller's transaction. */
+    private Allocation allocate(Invoice inv, Payment pay, long amount) {
+        Allocation alloc = new Allocation(Ids.newId(), inv.tenantId(), pay.id(), inv.id(), usd(amount),
+                OperationKeys.allocation(pay.id(), inv.id()), T0);
+        allocations.insert(alloc);
+        assertThat(invoices.updateAllocation(inv.withAllocation(usd(amount)), inv.version())).isTrue();
+        assertThat(payments.update(pay.withApplication(usd(amount)), pay.version())).isTrue();
+        posting.postAllocation(alloc);
+        return alloc;
+    }
 
     private static Money usd(long minor) {
         return Money.ofMinor(minor, CurrencyCode.USD);
@@ -80,7 +112,7 @@ class PostingServiceIT extends PostgresTestSupport {
     void invoiceIssuancePostsReceivableAgainstRevenue() {
         TenantId t = newTenant();
         Invoice inv = invoice(t, "inv-1", 125_000);
-        PostingResult result = TX.execute(s -> posting.postInvoiceIssued(inv));
+        PostingResult result = TX.execute(s -> issue(inv));
 
         assertThat(result).isInstanceOf(PostingResult.Posted.class);
         JournalTransaction stored = journals.findByOperationKey(t, "invoice-issued/billing/inv-1").orElseThrow();
@@ -107,8 +139,13 @@ class PostingServiceIT extends PostgresTestSupport {
     @Test
     void allocationPostsUnappliedReceiptsAgainstReceivable() {
         TenantId t = newTenant();
-        Allocation alloc = new Allocation(Ids.newId(), t, Ids.newId(), Ids.newId(), usd(50_000), "alloc-x", T0);
-        TX.execute(s -> posting.postAllocation(alloc));
+        Invoice inv = invoice(t, "inv-1", 50_000);
+        Payment pay = payment(t, "pay-1", 50_000);
+        Allocation alloc = TX.execute(s -> {
+            issue(inv);
+            receive(pay);
+            return allocate(inv, pay, 50_000);
+        });
         assertThat(journals.findByOperationKey(t, OperationKeys.allocation(alloc.paymentId(), alloc.invoiceId()))
                 .orElseThrow().lines()).containsExactly(
                 JournalLine.debit(1, UNAPPLIED_RECEIPTS, usd(50_000)),
@@ -120,12 +157,10 @@ class PostingServiceIT extends PostgresTestSupport {
         TenantId t = newTenant();
         Invoice inv = invoice(t, "inv-1", 100_000);
         Payment pay = payment(t, "pay-1", 60_000);
-        Allocation alloc = new Allocation(Ids.newId(), t, pay.id(), inv.id(), usd(60_000),
-                OperationKeys.allocation(pay.id(), inv.id()), T0);
         TX.executeWithoutResult(s -> {
-            posting.postInvoiceIssued(inv);
-            posting.postPaymentReceived(pay);
-            posting.postAllocation(alloc);
+            issue(inv);
+            receive(pay);
+            allocate(inv, pay, 60_000);
         });
         assertThat(accountBalance(t, "ACCOUNTS_RECEIVABLE")).isEqualTo(40_000);   // 100k owed - 60k applied
         assertThat(accountBalance(t, "REVENUE")).isEqualTo(-100_000);             // credit balance
@@ -184,8 +219,8 @@ class PostingServiceIT extends PostgresTestSupport {
     void identicalRepostReturnsOriginalWithoutSecondEffect() {
         TenantId t = newTenant();
         Invoice inv = invoice(t, "inv-1", 100);
-        PostingResult first = TX.execute(s -> posting.postInvoiceIssued(inv));
-        PostingResult again = TX.execute(s -> posting.postInvoiceIssued(inv));
+        PostingResult first = TX.execute(s -> issue(inv));
+        PostingResult again = TX.execute(s -> issue(inv));
 
         assertThat(again).isInstanceOf(PostingResult.AlreadyPosted.class);
         assertThat(again.journal().id()).isEqualTo(first.journal().id());
@@ -196,8 +231,8 @@ class PostingServiceIT extends PostgresTestSupport {
     @Test
     void conflictingRepostIsRejected() {
         TenantId t = newTenant();
-        TX.execute(s -> posting.postInvoiceIssued(invoice(t, "inv-1", 100)));
-        assertThatThrownBy(() -> TX.execute(s -> posting.postInvoiceIssued(invoice(t, "inv-1", 101))))
+        TX.execute(s -> issue(invoice(t, "inv-1", 100)));
+        assertThatThrownBy(() -> TX.execute(s -> issue(invoice(t, "inv-1", 101))))
                 .isInstanceOf(JournalConflictException.class)
                 .hasMessageContaining("invoice-issued/billing/inv-1");
         assertThat(accountBalance(t, "ACCOUNTS_RECEIVABLE")).isEqualTo(100);
@@ -207,15 +242,14 @@ class PostingServiceIT extends PostgresTestSupport {
     void sameOperationKeyInAnotherTenantIsIndependent() {
         TenantId a = newTenant();
         TenantId b = newTenant();
-        TX.execute(s -> posting.postInvoiceIssued(invoice(a, "inv-1", 100)));
-        PostingResult other = TX.execute(s -> posting.postInvoiceIssued(invoice(b, "inv-1", 200)));
+        TX.execute(s -> issue(invoice(a, "inv-1", 100)));
+        PostingResult other = TX.execute(s -> issue(invoice(b, "inv-1", 200)));
         assertThat(other).isInstanceOf(PostingResult.Posted.class);
     }
 
     @Test
     void concurrentDuplicateOperationKeysPostExactlyOnce() throws Exception {
         TenantId t = newTenant();
-        Invoice inv = invoice(t, "inv-1", 1_000);
         int threads = 8;
         CyclicBarrier start = new CyclicBarrier(threads);
         ExecutorService pool = Executors.newFixedThreadPool(threads);
@@ -224,7 +258,9 @@ class PostingServiceIT extends PostgresTestSupport {
             for (int i = 0; i < threads; i++) {
                 futures.add(pool.submit((Callable<PostingResult>) () -> {
                     start.await(10, TimeUnit.SECONDS);
-                    return TX.execute(s -> posting.postInvoiceIssued(inv));
+                    // Same invoice content, fresh id per request: as the issuance service submits it.
+                    Invoice inv = invoice(t, "inv-1", 1_000);
+                    return TX.execute(s -> issue(inv));
                 }));
             }
             List<PostingResult> results = new ArrayList<>();
@@ -256,7 +292,7 @@ class PostingServiceIT extends PostgresTestSupport {
                 futures.add(pool.submit(() -> {
                     start.await(10, TimeUnit.SECONDS);
                     try {
-                        TX.execute(s -> posting.postInvoiceIssued(invoice(t, "inv-1", amount)));
+                        TX.execute(s -> issue(invoice(t, "inv-1", amount)));
                         return true;
                     } catch (JournalConflictException e) {
                         return false;
@@ -280,10 +316,20 @@ class PostingServiceIT extends PostgresTestSupport {
 
     // ---- compensation (internal) -------------------------------------------------------------
 
+    /**
+     * A generic receipt-shaped journal outside every business key space. Since V5 issuance,
+     * allocation and real payment receipt journals cannot be compensated (see
+     * {@link #businessJournalsCannotBeCompensated}), so the compensation mechanics use this.
+     */
+    private static JournalTransaction generic(TenantId t, long amount) {
+        return new JournalTransaction(Ids.newId(), t, "test-journal/1", JournalKind.PAYMENT_RECEIVED, CurrencyCode.USD,
+                null, T0, List.of(JournalLine.debit(1, CASH, usd(amount)), JournalLine.credit(2, UNAPPLIED_RECEIPTS, usd(amount))));
+    }
+
     @Test
     void compensationIsExactInverseAndNetsToZero() {
         TenantId t = newTenant();
-        PostingResult original = TX.execute(s -> posting.postInvoiceIssued(invoice(t, "inv-1", 7_500)));
+        PostingResult original = TX.execute(s -> posting.post(generic(t, 7_500)));
         PostingResult comp = TX.execute(s -> posting.compensate(t, original.journal().id()));
 
         assertThat(comp).isInstanceOf(PostingResult.Posted.class);
@@ -291,17 +337,17 @@ class PostingServiceIT extends PostgresTestSupport {
         assertThat(stored.kind()).isEqualTo(JournalKind.COMPENSATION);
         assertThat(stored.reversesJournalId()).isEqualTo(original.journal().id());
         assertThat(stored.lines()).containsExactly(
-                JournalLine.credit(1, ACCOUNTS_RECEIVABLE, usd(7_500)),
-                JournalLine.debit(2, REVENUE, usd(7_500)));
-        assertThat(accountBalance(t, "ACCOUNTS_RECEIVABLE")).isZero();
-        assertThat(accountBalance(t, "REVENUE")).isZero();
+                JournalLine.credit(1, CASH, usd(7_500)),
+                JournalLine.debit(2, UNAPPLIED_RECEIPTS, usd(7_500)));
+        assertThat(accountBalance(t, "CASH")).isZero();
+        assertThat(accountBalance(t, "UNAPPLIED_RECEIPTS")).isZero();
         assertThat(journalCount(t)).as("original is kept, never edited").isEqualTo(2);
     }
 
     @Test
     void repeatedCompensationIsIdempotentNotDouble() {
         TenantId t = newTenant();
-        PostingResult original = TX.execute(s -> posting.postInvoiceIssued(invoice(t, "inv-1", 100)));
+        PostingResult original = TX.execute(s -> posting.post(generic(t, 100)));
         TX.execute(s -> posting.compensate(t, original.journal().id()));
         PostingResult again = TX.execute(s -> posting.compensate(t, original.journal().id()));
         assertThat(again).isInstanceOf(PostingResult.AlreadyPosted.class);
@@ -311,7 +357,7 @@ class PostingServiceIT extends PostgresTestSupport {
     @Test
     void compensatingACompensationIsRejected() {
         TenantId t = newTenant();
-        PostingResult original = TX.execute(s -> posting.postInvoiceIssued(invoice(t, "inv-1", 100)));
+        PostingResult original = TX.execute(s -> posting.post(generic(t, 100)));
         PostingResult comp = TX.execute(s -> posting.compensate(t, original.journal().id()));
         assertThatThrownBy(() -> TX.execute(s -> posting.compensate(t, comp.journal().id())))
                 .isInstanceOf(IllegalArgumentException.class)
@@ -322,7 +368,7 @@ class PostingServiceIT extends PostgresTestSupport {
     void crossTenantCompensationIsRejected() {
         TenantId owner = newTenant();
         TenantId attacker = newTenant();
-        PostingResult original = TX.execute(s -> posting.postInvoiceIssued(invoice(owner, "inv-1", 100)));
+        PostingResult original = TX.execute(s -> posting.post(generic(owner, 100)));
         assertThatThrownBy(() -> TX.execute(s -> posting.compensate(attacker, original.journal().id())))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("not found in tenant");
@@ -331,9 +377,30 @@ class PostingServiceIT extends PostgresTestSupport {
     }
 
     @Test
+    void businessJournalsCannotBeCompensated() {
+        // V5: no reversal workflow yet defines what compensating them does to invoice and payment counters.
+        TenantId t = newTenant();
+        Invoice inv = invoice(t, "inv-1", 100);
+        Payment pay = payment(t, "pay-1", 100);
+        TX.executeWithoutResult(s -> {
+            issue(inv);
+            receive(pay);
+            allocate(inv, pay, 100);
+        });
+        for (String key : List.of(OperationKeys.invoiceIssued("billing", "inv-1"), OperationKeys.allocation(pay.id(), inv.id()),
+                OperationKeys.paymentReceived("ledgersim", "pay-1"))) {
+            UUID journalId = journals.findByOperationKey(t, key).orElseThrow().id();
+            assertThat(assertViolation(() -> TX.execute(s -> posting.compensate(t, journalId)),
+                    CHECK_VIOLATION, "journal_no_business_compensation"))
+                    .as(key).isInstanceOf(DataIntegrityViolationException.class);
+        }
+        assertThat(journalCount(t)).isEqualTo(3);
+    }
+
+    @Test
     void duplicateCompensationUnderDifferentKeyIsAConflict() {
         TenantId t = newTenant();
-        PostingResult original = TX.execute(s -> posting.postInvoiceIssued(invoice(t, "inv-1", 100)));
+        PostingResult original = TX.execute(s -> posting.post(generic(t, 100)));
         TX.execute(s -> posting.compensate(t, original.journal().id()));
         // Bypass OperationKeys: hand-build the same inverse under another key.
         JournalTransaction rogue = new JournalTransaction(Ids.newId(), t, "rogue-compensation",

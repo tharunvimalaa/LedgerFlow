@@ -5,6 +5,129 @@
 Subphases: 1A domain + persistence · 1B posting · 1C idempotency · 1D reconciliation ·
 1E APIs · 1F LedgerSim · 1G test suite and audit · 1H baseline benchmark.
 
+### 1E.0: database enforcement of business journals and separate roles (2026-12-19), approved
+
+Prerequisites for 1E only. No REST endpoints, no Kafka, no frontend. Committed locally after the
+controlled upgrade of the local database below; not pushed.
+
+**Plan as executed**
+1. V5 migration. V1 to V4 are byte-for-byte unchanged; their pins in `MigrationIT` pass, and V5
+   is pinned too. V5 adds:
+   - deferred, per-row triggers: every invoice and every allocation must commit with its one exact
+     journal, and every INVOICE_ISSUED or ALLOCATION journal with its record
+   - an immediate matching check on allocations
+   - a kind ⇔ key-space check on journals
+   - no compensation of business journals: issuance, allocation and real payment receipts
+   - upgrade safeguards
+   - the runtime grant list, kept in `ledgerflow_apply_runtime_grants()`
+2. Roles:
+   - `bootstrap.sql`, run by the administrator: idempotent and repairing
+   - `ledgerflow_migrator` owns the schema; `ledgerflow_runtime` holds the API's privileges only
+   - the API's Flyway now has its own url, user and password
+   - Compose: an init script for fresh volumes, and `infra/db/bootstrap-existing-volume.sh` (not
+     run) for existing ones
+   - `.env.example`, `infra/db/README.md`
+3. Test infrastructure:
+   - `PostgresTestSupport` runs the real bootstrap, migrates as the migrator, and gives every test
+     the runtime role. `OWNER` and `ADMIN` exist only to prove guards hold for stronger sessions.
+   - `assertViolation` checks the SQLState and the constraint field of the PostgreSQL error.
+   - `RawLedger` writes complete raw records: the record together with its journal.
+   - `ScratchDatabase.withV5ChecksDisabled` stages audit defects as the owner.
+4. ADR-0008 (new). ADR-0007 updated.
+
+**Review corrections applied (checkpoint review)**
+- The 9 enforcement tests now assert SQLState `23514` and the constraint field, not the message.
+  The rejection, rollback and nothing-committed assertions are kept.
+- The positive allocation fixture now passes the business audit and the ledger audit with zero
+  violations. It uses:
+  - the issuance service, so the canonical invoice hash is valid
+  - real 1C ingestion: canonical hashes, an accepted delivery and the receipt journal
+  - correct RECONCILED states
+- The compensation ban now also covers real payment receipts. The isolated V3 compensation tests
+  still use generic journals outside the business key spaces, and still pass.
+- The bootstrap now repairs an overprivileged runtime role (see RuntimeRoleIT below).
+- Found and fixed: the bootstrap's "missing password" refusal exited 0, because psql's `\quit`
+  takes no exit code. It is now an SQL error, so it exits 3.
+
+**Requirement → evidence**
+| Requirement | Where it is shown |
+|---|---|
+| exactly one correct issuance journal per invoice; correct accounts, sides, amounts and keys | `BusinessJournalEnforcementIT.Issuance`: either order commits; missing (also in autocommit), wrong amount, wrong accounts, swapped sides, split into 3 lines, wrong kind for the key, wrong key for the kind, orphaned, another tenant's invoice, second journal under a variant key → all rolled back, nothing committed |
+| exactly one correct allocation journal per allocation | `BusinessJournalEnforcementIT.Allocations`: either order commits and passes both audits with zero violations; missing, wrong amount, wrong accounts, orphaned, malformed key, non-deterministic operation key → refused; counters rolled back too |
+| allocation only against the payment's own source-qualified reference, same tenant | `BusinessJournalEnforcementIT.Matching`: another invoice, the same ref from another source, an unqualified ref, no ref, another tenant's invoice → refused at insert, raw SQL as the runtime role |
+| business journals cannot be compensated; isolated V3 tests kept | `BusinessJournalEnforcementIT` (issuance, allocation, ingested receipt, unlinked receipt-key journal refused; a generic journal stays compensable); `PostingServiceIT.businessJournalsCannotBeCompensated`; `JournalIntegrityIT.Compensation` (unchanged rules, generic journals) |
+| intermediate states allowed, committed state checked | the either-order tests above; the deferred checks are asserted as commit-time `TransactionSystemException` |
+| upgrade safeguards; existing data never reset | `MigrationUpgradeIT` (16): V5 refused without the runtime role, for an invoice without a journal, for a wrong-amount journal, for an orphaned journal, and for an allocation the payment never referenced (schema, grants and data all stay at V4); compatible V4 data upgrades with every table handed to the migrator; a V1 volume like the live one is bootstrapped twice and migrated, with its data kept |
+| existing guards preserved | all earlier suites pass as the runtime role. Immutability is now checked both ways: the runtime role is denied, and the table owner still hits the trigger (`SchemaConstraintsIT`, `JournalIntegrityIT`, `IngestionSchemaIT`). The V2/V3 unique keys are still shown with every trigger off |
+| runtime role: not a superuser, owns nothing, exact grants | `RuntimeRoleIT.Identity`: attributes, no memberships, no owned objects, the exact column-level UPDATE list, no access to migration history, schema or database CREATE, TEMP or `session_replication_role` |
+| no runtime DDL, trigger disabling, TRUNCATE or unauthorized mutation | `RuntimeRoleIT.Refusals`: 12 DDL forms, 7 trigger-disabling forms, TRUNCATE and DELETE on all 9 tables, 11 immutable-column updates, migration history and Flyway, privilege escalation (SET ROLE, ALTER ROLE, CREATE ROLE, GRANT, OWNER TO); each must fail with `42501` |
+| valid business transactions commit as the runtime role | `RuntimeRoleIT.validBusinessTransactionsCommitAsTheRuntimeRole`, and every service suite (`InvoiceIssuanceIT`, `ReconciliationIT`, `PaymentIngestionIT`, concurrency, recovery, failure) now runs as the runtime role |
+| bootstrap repeatable and repairing | `RuntimeRoleIT.Bootstrap`: an overprivileged role is restored to exactly the fresh privilege snapshot, and a further run changes nothing. The role had been given SUPERUSER and other attributes, memberships (one recorded under another grantor), role and per-database settings, a SET grant on `session_replication_role`, ALL on the database, schema and every table, PUBLIC grants on `flyway_schema_history` and `allocations`, default privileges, and a table it owned (kept and handed to the migrator). Also: refuses a non-superuser; refuses missing passwords with exit code 3 |
+| Flyway separate from the runtime datasource | `ApiHealthIT` (4): the bootstrap runs, Flyway migrates as `ledgerflow_migrator` (`installed_by`), the pool is `ledgerflow_runtime`, which can neither read the history nor alter tables |
+
+**Verification (actual results)**
+`./mvnw -B clean verify`, with no exclusions: **BUILD SUCCESS**, 2:19 min.
+
+| module | tests | failures / errors / skipped |
+|---|---|---|
+| domain | 118 | 0 |
+| persistence unit | 5 | 0 |
+| persistence integration | 307 (+28 `BusinessJournalEnforcementIT`, +15 `RuntimeRoleIT`, +7 `MigrationUpgradeIT`, +1 `PostingServiceIT`) | 0 |
+| api | 4 | 0 |
+| **Total** | **434** | **0** |
+
+- The first full run had 1 error: `PostingServiceIT.concurrentDuplicateOperationKeysPostExactlyOnce`.
+  It was a test-fixture race (8 threads inserting one shared invoice id) and has been fixed.
+- After the fix, the concurrency suites, `PostingServiceIT` and `RuntimeRoleIT` were run 2 more
+  times; both runs passed.
+- The live `ledgerflow-pgdata` volume was not touched during development. It was upgraded only
+  after approval (below).
+
+**Controlled local database upgrade (2026-12-19, after approval)**
+1. Target verified:
+   - container `ledgerflow-postgres` (postgres:18.7-trixie, healthy, 127.0.0.1:55432)
+   - its only mount is the volume `ledgerflow-pgdata` (Compose project `ledgerflow`)
+   - no other container was touched; the container was not recreated
+2. Backup taken before any change, into `backups/` (git-ignored):
+   - `pre-1E0-20261219T105028Z-globals.sql` (roles, from `pg_dumpall --globals-only`), SHA-256
+     `ac881427…27bc95`
+   - `pre-1E0-20261219T105028Z-ledgerflow.dump` (`pg_dump -Fc`), SHA-256 `fac0814d…2c4b4`
+   - verified with `pg_restore --list`: both tables and their data present
+3. State before:
+   - migration history: V1 only (checksum 189266098, installed by `ledgerflow`)
+   - tenants: 0 rows
+   - tables: `flyway_schema_history` and `tenants`, owned by the superuser `ledgerflow`
+   - roles: only `ledgerflow`; no functions
+4. `infra/db/bootstrap-existing-volume.sh` (local-only default credentials), exit 0:
+   - `ledgerflow_migrator`: login, not a superuser
+   - `ledgerflow_runtime`: login, not a superuser, NOINHERIT
+   - both existing tables handed to the migrator; data unchanged
+5. API started from the packaged jar:
+   - Flyway validated 5 migrations and applied V2, V3, V4 and V5 in 73 ms ("now at version v5")
+   - started in 1.4 s, with no ERROR or WARN in the log
+6. Connections:
+   - all 10 pool connections were `ledgerflow_runtime`
+   - V2 to V5 are recorded as `installed_by = ledgerflow_migrator`; V1 stays `ledgerflow`, with
+     its checksum unchanged
+7. Checks:
+   - `/actuator/health`: UP, db UP
+   - the 10 tables and 26 functions in `public` are all owned by `ledgerflow_migrator`
+   - neither role is a member of any other role
+   - tenants still 0 rows, so the data is preserved
+   - the runtime role has no DELETE, TRUNCATE, history access or schema CREATE, but has INSERT
+   - as `ledgerflow_runtime`, `TRUNCATE tenants`, `ALTER TABLE invoices ...` and
+     `SET session_replication_role` are all refused
+   - the SHA-256 of V1 to V5 inside the running jar equals the pins in `MigrationIT`
+8. API stopped gracefully; the pool closed (0 runtime sessions left).
+
+**Known limitations**
+- Recreating the container after the `compose.yaml` change keeps the volume.
+- The V5 commit-time cost has not been measured (1H).
+- Only USD exists, so the currency checks can only be exercised for equality.
+- The compensation ban stays until a reversal workflow defines its effect on counters.
+
+**Next: 1E.1 (not started).**
+
 ### 1D: deterministic invoice reconciliation and allocation (2026-12-19), approved with corrections
 
 **Plan as executed**

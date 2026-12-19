@@ -15,11 +15,13 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
+import org.testcontainers.utility.MountableFile;
 
 /**
- * Upgrade paths, each in its own disposable container. The V3 and V4 safeguards must refuse data
- * the earlier schema accepted but the new one can neither validate nor allow, and must leave the
- * schema unchanged at the earlier version when they refuse.
+ * Upgrade paths, each in its own disposable container. The V3, V4 and V5 safeguards must refuse
+ * data the earlier schema accepted but the new one can neither validate nor allow, and must leave
+ * the schema unchanged at the earlier version when they refuse. V5 additionally needs the
+ * bootstrap (ADR-0008); the tests apply it the way an existing local volume is upgraded.
  */
 class MigrationUpgradeIT {
 
@@ -27,7 +29,11 @@ class MigrationUpgradeIT {
             System.getProperty("ledgerflow.postgres.image", "postgres:18.7-trixie"))
             .asCompatibleSubstituteFor("postgres");
 
-    private record Db(DataSource ds, JdbcClient jdbc, TransactionTemplate tx) {
+    private static final String MIGRATOR_PASSWORD = "upgrade-it-migrator";
+    private static final String RUNTIME_PASSWORD = "upgrade-it-runtime";
+
+    /** A database built, like every pre-ADR-0008 database, by the container superuser. */
+    private record Db(PostgreSQLContainer pg, DataSource ds, JdbcClient jdbc, TransactionTemplate tx) {
         Flyway flyway(String target) {
             var config = Flyway.configure().dataSource(ds);
             return (target == null ? config : config.target(target)).load();
@@ -35,6 +41,27 @@ class MigrationUpgradeIT {
 
         String currentVersion() {
             return flyway(null).info().current().getVersion().getVersion();
+        }
+
+        /** Runs the production bootstrap script as the administrator, as documented in ADR-0008. */
+        void bootstrap() {
+            try {
+                var result = pg.execInContainer("psql", "-X", "-q", "-v", "ON_ERROR_STOP=1",
+                        "-v", "migrator_password=" + MIGRATOR_PASSWORD, "-v", "runtime_password=" + RUNTIME_PASSWORD,
+                        "-U", pg.getUsername(), "-d", pg.getDatabaseName(), "-f", "/ledgerflow/bootstrap.sql");
+                assertThat(result.getExitCode()).as(result.getStderr()).isZero();
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        }
+
+        DataSource as(String user, String password) {
+            return new DriverManagerDataSource(pg.getJdbcUrl(), user, password);
+        }
+
+        /** Flyway as the migration role: how V5 and later are applied. */
+        Flyway migratorFlyway() {
+            return Flyway.configure().dataSource(as("ledgerflow_migrator", MIGRATOR_PASSWORD)).load();
         }
     }
 
@@ -45,10 +72,11 @@ class MigrationUpgradeIT {
 
     /** Starts a fresh container at schema {@code version}, applies {@code seed}, then hands over. */
     private static void withDatabaseAt(String version, Consumer<Db> seed, Consumer<Db> upgrade) {
-        try (PostgreSQLContainer pg = new PostgreSQLContainer(IMAGE)) {
+        try (PostgreSQLContainer pg = new PostgreSQLContainer(IMAGE).withCopyFileToContainer(
+                MountableFile.forClasspathResource("db/bootstrap/bootstrap.sql"), "/ledgerflow/bootstrap.sql")) {
             pg.start();
             DataSource ds = new DriverManagerDataSource(pg.getJdbcUrl(), pg.getUsername(), pg.getPassword());
-            Db db = new Db(ds, JdbcClient.create(ds), new TransactionTemplate(new DataSourceTransactionManager(ds)));
+            Db db = new Db(pg, ds, JdbcClient.create(ds), new TransactionTemplate(new DataSourceTransactionManager(ds)));
             db.flyway(version).migrate();
             assertThat(db.currentVersion()).isEqualTo(version);
             seed.accept(db);
@@ -164,7 +192,9 @@ class MigrationUpgradeIT {
     void upgradeOfEmptyV2DatabaseSucceeds() {
         withV2Database(db -> {
         }, db -> {
-            db.flyway(null).migrate();
+            db.flyway("4").migrate();
+            db.bootstrap();
+            db.migratorFlyway().migrate();
             assertThat(db.flyway(null).info().pending()).isEmpty();
         });
     }
@@ -237,11 +267,124 @@ class MigrationUpgradeIT {
             invoice(db, "inv-1", 100);
             sealedJournal(db, "invoice-issued/billing/inv-1", "INVOICE_ISSUED", "ACCOUNTS_RECEIVABLE", "REVENUE");
         }, db -> {
-            db.flyway(null).migrate();
-            assertThat(db.flyway(null).info().pending()).isEmpty();
+            db.flyway("4").migrate();
+            assertThat(db.currentVersion()).isEqualTo("4");
             assertThat(db.jdbc().sql("SELECT count(*) FROM journal_transactions").query(Long.class).single()).isOne();
             assertThat(new LedgerAudit(db.jdbc()).run().nonZero()).isEmpty();
             assertThat(new BusinessPostingAudit(db.jdbc()).run().nonZero()).isEmpty();
+        });
+    }
+
+    // ---- V4 -> V5 (Stage 1E.0) -----------------------------------------------------------------
+
+    /** Asserts V5 was refused with {@code message} and left the schema, privileges and data at V4. */
+    private static void assertV5Refused(Db db, String message) {
+        assertThatThrownBy(() -> db.migratorFlyway().migrate())
+                .isInstanceOf(FlywayException.class)
+                .hasStackTraceContaining(message);
+        assertThat(db.currentVersion()).as("transactional DDL rolled back").isEqualTo("4");
+        assertThat(db.jdbc().sql("SELECT count(*) FROM pg_trigger WHERE tgname = 'invoices_require_issuance_journal'")
+                .query(Long.class).single()).as("no partial V5 schema").isZero();
+        assertThat(db.jdbc().sql("SELECT has_table_privilege('ledgerflow_runtime', 'invoices', 'INSERT')")
+                .query(Boolean.class).single()).as("no V5 grants").isFalse();
+    }
+
+    @Test
+    void v5RefusesToRunBeforeTheRuntimeRoleIsBootstrapped() {
+        withDatabaseAt("4", db -> {
+        }, db -> {
+            assertThatThrownBy(() -> db.flyway(null).migrate())
+                    .isInstanceOf(FlywayException.class)
+                    .hasStackTraceContaining("V5 upgrade refused: role ledgerflow_runtime does not exist");
+            assertThat(db.currentVersion()).isEqualTo("4");
+        });
+    }
+
+    @Test
+    void v5RefusesAnInvoiceWithoutItsIssuanceJournal() {
+        withDatabaseAt("4", db -> {
+            tenant(db);
+            invoice(db, "inv-1", 100); // V4 accepted invoices with no journal at all
+        }, db -> {
+            db.bootstrap();
+            assertV5Refused(db, "V5 upgrade refused: 1 invoice(s) without their exact issuance journal, 0 allocation(s)");
+            assertThat(db.jdbc().sql("SELECT count(*) FROM invoices").query(Long.class).single())
+                    .as("V4 data untouched").isOne();
+        });
+    }
+
+    @Test
+    void v5RefusesAnIssuanceJournalForTheWrongAmount() {
+        withDatabaseAt("4", db -> {
+            tenant(db);
+            invoice(db, "inv-1", 90);
+            sealedJournal(db, "invoice-issued/billing/inv-1", "INVOICE_ISSUED", "ACCOUNTS_RECEIVABLE", "REVENUE"); // 100
+        }, db -> {
+            db.bootstrap();
+            assertV5Refused(db, "1 invoice(s) without their exact issuance journal, 0 allocation(s) without exact matching or journal, 1 orphaned or incorrect business journal(s)");
+        });
+    }
+
+    @Test
+    void v5RefusesAnOrphanedIssuanceJournal() {
+        withDatabaseAt("4", db -> {
+            tenant(db);
+            sealedJournal(db, "invoice-issued/billing/inv-ghost", "INVOICE_ISSUED", "ACCOUNTS_RECEIVABLE", "REVENUE");
+        }, db -> {
+            db.bootstrap();
+            assertV5Refused(db, "0 invoice(s) without their exact issuance journal, 0 allocation(s) without exact matching or journal, 1 orphaned or incorrect business journal(s)");
+        });
+    }
+
+    @Test
+    void v5RefusesAnAllocationAgainstAnInvoiceThePaymentNeverReferenced() {
+        withDatabaseAt("4", db -> {
+            tenant(db);
+            UUID inv = invoice(db, "inv-1", 100);
+            sealedJournal(db, "invoice-issued/billing/inv-1", "INVOICE_ISSUED", "ACCOUNTS_RECEIVABLE", "REVENUE");
+            UUID pay = payment(db, "pay-1", 100); // no invoice reference at all
+            allocate(db, pay, inv, 100, "allocation/" + pay + "/" + inv);
+        }, db -> {
+            db.bootstrap();
+            assertV5Refused(db, "0 invoice(s) without their exact issuance journal, 1 allocation(s) without exact matching or journal");
+        });
+    }
+
+    @Test
+    void v5UpgradesCompatibleV4DataAndHandsTablesToTheMigrationRole() {
+        withDatabaseAt("4", db -> {
+            tenant(db);
+            invoice(db, "inv-1", 100);
+            sealedJournal(db, "invoice-issued/billing/inv-1", "INVOICE_ISSUED", "ACCOUNTS_RECEIVABLE", "REVENUE");
+        }, db -> {
+            db.bootstrap();
+            db.migratorFlyway().migrate();
+            assertThat(db.flyway(null).info().pending()).isEmpty();
+            assertThat(db.jdbc().sql("""
+                    SELECT count(*) FROM pg_tables WHERE schemaname = 'public' AND tableowner <> 'ledgerflow_migrator'""")
+                    .query(Long.class).single()).as("every table, flyway_schema_history included, owned by the migrator")
+                    .isZero();
+            assertThat(db.jdbc().sql("SELECT count(*) FROM invoices").query(Long.class).single()).isOne();
+            assertThat(new BusinessPostingAudit(db.jdbc()).run().nonZero()).isEmpty();
+            JdbcClient runtime = JdbcClient.create(db.as("ledgerflow_runtime", RUNTIME_PASSWORD));
+            assertThat(runtime.sql("SELECT count(*) FROM journal_transactions").query(Long.class).single()).isOne();
+            assertThatThrownBy(() -> runtime.sql("SELECT count(*) FROM flyway_schema_history").query(Long.class).single())
+                    .hasMessageContaining("permission denied");
+        });
+    }
+
+    @Test
+    void existingV1VolumeIsBootstrappedAndMigratedWithoutLosingData() {
+        // The local ledgerflow-pgdata volume before 1E.0: V1 applied by the superuser, one tenant row.
+        withDatabaseAt("1", db -> tenant(db), db -> {
+            db.bootstrap();
+            db.bootstrap(); // idempotent: a second run changes nothing and does not fail
+            db.migratorFlyway().migrate();
+            assertThat(db.flyway(null).info().pending()).isEmpty();
+            assertThat(db.jdbc().sql("SELECT id FROM tenants").query(String.class).list()).containsExactly("t1");
+            assertThat(db.jdbc().sql("""
+                    SELECT count(*) FROM pg_tables WHERE schemaname = 'public' AND tableowner <> 'ledgerflow_migrator'""")
+                    .query(Long.class).single()).isZero();
         });
     }
 

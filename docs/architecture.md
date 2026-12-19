@@ -35,7 +35,28 @@ flowchart TD
 Correctness never depends on the broker: duplicate prevention lives in PostgreSQL unique keys and
 atomic writes (outbox + idempotent consumer). Kafka delivery is at-least-once.
 
-## What exists now (Stage 1D)
+## What exists now (Stage 1E.0, at review)
+
+Additions in 1E.0 (ADR-0008). No Java service changed: the 1D services already met every rule.
+- **V5** moves the business-journal rules from detection (the audit) to prevention (the
+  database). Each check runs per row with index lookups only:
+  - commit-time: an invoice needs its exact issuance journal, an allocation its exact allocation
+    journal, and a business journal its record
+  - insert-time: allocation matching, journal kind ⇔ key space, and no compensation of business
+    journals
+- **Roles**:
+
+```
+bootstrap administrator (superuser) ──bootstrap.sql──> creates and repairs the roles, then reapplies grants
+ledgerflow_migrator  ──Flyway (own connection)──> owns every table, trigger, function, flyway_schema_history
+ledgerflow_runtime   ──API datasource──────────> SELECT/INSERT + lifecycle-column UPDATE only; owns nothing
+```
+
+- **Defence in depth.** The runtime role is denied what it must not do: DDL, disabling triggers,
+  DELETE, TRUNCATE, immutable columns, migration history. The V2–V5 triggers still stop the table
+  owner. `BusinessPostingAudit` remains the independent check behind both.
+
+## Stage 1D
 
 Additions in 1D (ADR-0007). No schema change: V1 to V4 are untouched and there is no V5.
 - Domain:
@@ -135,3 +156,5 @@ Additions in 1B: `Postings` (domain), migration V3 (journal sealing, ADR-0005), 
 - All published ports bind to `127.0.0.1`.
 - PostgreSQL durability (fsync, synchronous_commit) stays at defaults; never disabled.
 - Compose names everything `ledgerflow-*` so it never collides with other projects' containers.
+- The API never connects as a superuser or as the schema owner (ADR-0008; roles and bootstrap in
+  `infra/db/README.md`).

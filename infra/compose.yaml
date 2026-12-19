@@ -12,15 +12,24 @@ services:
     container_name: ledgerflow-postgres
     environment:
       POSTGRES_DB: ledgerflow
-      POSTGRES_USER: ${LEDGERFLOW_DB_USER:-ledgerflow}
-      # Local-only demo credential for a disposable database; not a secret.
-      POSTGRES_PASSWORD: ${LEDGERFLOW_DB_PASSWORD:-ledgerflow-local-only}
+      # The bootstrap administrator (superuser). Used only to create the roles (ADR-0008);
+      # the API never connects as it. Local-only demo credentials; not secrets.
+      POSTGRES_USER: ${LEDGERFLOW_DB_ADMIN_USER:-ledgerflow}
+      POSTGRES_PASSWORD: ${LEDGERFLOW_DB_ADMIN_PASSWORD:-ledgerflow-local-only}
+      # Passwords for the migration and runtime roles, read only by the init script below,
+      # which runs only when the volume is first initialised. Must match the API's settings.
+      LEDGERFLOW_MIGRATOR_PASSWORD: ${LEDGERFLOW_MIGRATION_PASSWORD:-ledgerflow-migrator-local-only}
+      LEDGERFLOW_RUNTIME_PASSWORD: ${LEDGERFLOW_DB_PASSWORD:-ledgerflow-runtime-local-only}
       POSTGRES_INITDB_ARGS: --data-checksums
     ports:
       - "127.0.0.1:${LEDGERFLOW_DB_PORT:-55432}:5432"
     volumes:
       # PostgreSQL 18+ images keep PGDATA under /var/lib/postgresql/<major>/docker.
       - ledgerflow-pgdata:/var/lib/postgresql
+      # Fresh volumes only: the entrypoint runs these scripts once, on an empty data directory,
+      # and ignores them for an existing volume. Existing volumes: see infra/db/README.md.
+      - ./db/initdb:/docker-entrypoint-initdb.d:ro
+      - ../persistence/src/main/resources/db/bootstrap/bootstrap.sql:/ledgerflow/bootstrap.sql:ro
     # Durability settings are left at PostgreSQL defaults (fsync, synchronous_commit on).
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d ledgerflow"]

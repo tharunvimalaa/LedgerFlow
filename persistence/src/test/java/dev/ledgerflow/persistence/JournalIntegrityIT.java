@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.TransactionSystemException;
 
 /**
@@ -22,19 +23,32 @@ class JournalIntegrityIT extends PostgresTestSupport {
     // ---- raw SQL helpers (no validation on purpose) ---------------------------------------
 
     private static UUID header(TenantId t, String key, String kind, UUID reverses) {
-        return JDBC.sql("""
+        return header(JDBC, t, key, kind, reverses);
+    }
+
+    private static UUID header(JdbcClient jdbc, TenantId t, String key, String kind, UUID reverses) {
+        return jdbc.sql("""
                 INSERT INTO journal_transactions (id, tenant_id, operation_key, kind, currency, reverses_journal_id)
                 VALUES (gen_random_uuid(), :t, :k, :kind, 'USD', :r) RETURNING id""")
                 .param("t", t.value()).param("k", key).param("kind", kind).param("r", reverses)
                 .query(UUID.class).single();
     }
 
+    /**
+     * A generic journal header. The V3 mechanics are kind-agnostic; PAYMENT_RECEIVED is used because
+     * V5 ties INVOICE_ISSUED and ALLOCATION journals to their invoice or allocation (see
+     * BusinessJournalEnforcementIT), which these tests do not need.
+     */
     private static UUID header(TenantId t, String key) {
-        return header(t, key, "INVOICE_ISSUED", null);
+        return header(t, key, "PAYMENT_RECEIVED", null);
     }
 
     private static void line(TenantId t, UUID journal, int no, String account, long debit, long credit) {
-        JDBC.sql("""
+        line(JDBC, t, journal, no, account, debit, credit);
+    }
+
+    private static void line(JdbcClient jdbc, TenantId t, UUID journal, int no, String account, long debit, long credit) {
+        jdbc.sql("""
                 INSERT INTO journal_lines (tenant_id, journal_id, line_no, account_code, debit_minor, credit_minor)
                 VALUES (:t, :j, :n, :a, :d, :c)""")
                 .param("t", t.value()).param("j", journal).param("n", no).param("a", account)
@@ -46,12 +60,12 @@ class JournalIntegrityIT extends PostgresTestSupport {
                 .param("t", t.value()).param("j", journal).update();
     }
 
-    /** A valid, committed invoice journal: AR debit / revenue credit. */
+    /** A valid, committed receipt journal: cash debit / unapplied receipts credit. */
     private static UUID committedJournal(TenantId t, String key, long amount) {
         return TX.execute(s -> {
             UUID j = header(t, key);
-            line(t, j, 1, "ACCOUNTS_RECEIVABLE", amount, 0);
-            line(t, j, 2, "REVENUE", 0, amount);
+            line(t, j, 1, "CASH", amount, 0);
+            line(t, j, 2, "UNAPPLIED_RECEIPTS", 0, amount);
             assertThat(seal(t, j)).isEqualTo(1);
             return j;
         });
@@ -80,11 +94,17 @@ class JournalIntegrityIT extends PostgresTestSupport {
         @Test
         void forgedMetadataIsOverwrittenBySeal() {
             TenantId t = newTenant();
-            UUID j = TX.execute(s -> {
-                UUID id = header(t, "op-1");
-                line(t, id, 1, "CASH", 10, 0);
-                line(t, id, 2, "UNAPPLIED_RECEIPTS", 0, 10);
-                JDBC.sql("UPDATE journal_transactions SET sealed_at = now(), line_count = 99, total_minor = 1 WHERE id = :id")
+            // The runtime role may update only sealed_at ...
+            assertThatThrownBy(() -> TX.executeWithoutResult(s -> {
+                UUID id = header(t, "op-0");
+                JDBC.sql("UPDATE journal_transactions SET line_count = 99 WHERE id = :id").param("id", id).update();
+            })).hasMessageContaining("permission denied");
+            // ... and when the table owner forges the metadata, the seal trigger overwrites it.
+            UUID j = OWNER_TX.execute(s -> {
+                UUID id = header(OWNER, t, "op-1", "PAYMENT_RECEIVED", null);
+                line(OWNER, t, id, 1, "CASH", 10, 0);
+                line(OWNER, t, id, 2, "UNAPPLIED_RECEIPTS", 0, 10);
+                OWNER.sql("UPDATE journal_transactions SET sealed_at = now(), line_count = 99, total_minor = 1 WHERE id = :id")
                         .param("id", id).update();
                 return id;
             });
@@ -110,7 +130,7 @@ class JournalIntegrityIT extends PostgresTestSupport {
             TenantId t = newTenant();
             assertThatThrownBy(() -> TX.executeWithoutResult(s -> JDBC.sql("""
                     INSERT INTO journal_transactions (id, tenant_id, operation_key, kind, currency, sealed_at, line_count, total_minor)
-                    VALUES (gen_random_uuid(), :t, 'op-1', 'INVOICE_ISSUED', 'USD', now(), 2, 10)""").param("t", t.value()).update()))
+                    VALUES (gen_random_uuid(), :t, 'op-1', 'PAYMENT_RECEIVED', 'USD', now(), 2, 10)""").param("t", t.value()).update()))
                     .isInstanceOf(DataIntegrityViolationException.class)
                     .hasMessageContaining("must be inserted unsealed");
         }
@@ -187,11 +207,15 @@ class JournalIntegrityIT extends PostgresTestSupport {
         @Test
         void sealingMustNotChangeOtherColumns() {
             TenantId t = newTenant();
-            assertThatThrownBy(() -> TX.executeWithoutResult(s -> {
-                UUID j = header(t, "op-1");
-                line(t, j, 1, "CASH", 10, 0);
-                line(t, j, 2, "UNAPPLIED_RECEIPTS", 0, 10);
-                JDBC.sql("UPDATE journal_transactions SET sealed_at = now(), kind = 'PAYMENT_RECEIVED' WHERE id = :j")
+            assertThatThrownBy(() -> TX.executeWithoutResult(s -> JDBC.sql(
+                    "UPDATE journal_transactions SET sealed_at = now(), kind = 'COMPENSATION' WHERE id = :j")
+                    .param("j", header(t, "op-0")).update()))
+                    .hasMessageContaining("permission denied");
+            assertThatThrownBy(() -> OWNER_TX.executeWithoutResult(s -> {
+                UUID j = header(OWNER, t, "op-1", "PAYMENT_RECEIVED", null);
+                line(OWNER, t, j, 1, "CASH", 10, 0);
+                line(OWNER, t, j, 2, "UNAPPLIED_RECEIPTS", 0, 10);
+                OWNER.sql("UPDATE journal_transactions SET sealed_at = now(), currency = 'USD', created_at = now() - interval '1 day' WHERE id = :j")
                         .param("j", j).update();
             }))
                     .isInstanceOf(DataIntegrityViolationException.class)
@@ -204,6 +228,10 @@ class JournalIntegrityIT extends PostgresTestSupport {
             assertThatThrownBy(() -> TX.executeWithoutResult(s -> {
                 UUID j = header(t, "op-1");
                 JDBC.sql("UPDATE journal_transactions SET operation_key = 'op-2' WHERE id = :j").param("j", j).update();
+            })).hasMessageContaining("permission denied");
+            assertThatThrownBy(() -> OWNER_TX.executeWithoutResult(s -> {
+                UUID j = header(OWNER, t, "op-1", "PAYMENT_RECEIVED", null);
+                OWNER.sql("UPDATE journal_transactions SET operation_key = 'op-2' WHERE id = :j").param("j", j).update();
             }))
                     .isInstanceOf(DataIntegrityViolationException.class)
                     .hasMessageContaining("only permitted update");
@@ -216,6 +244,11 @@ class JournalIntegrityIT extends PostgresTestSupport {
                 UUID j = header(t, "op-1");
                 line(t, j, 1, "CASH", 10, 0);
                 JDBC.sql("UPDATE journal_lines SET debit_minor = 5 WHERE journal_id = :j").param("j", j).update();
+            })).hasMessageContaining("permission denied");
+            assertThatThrownBy(() -> OWNER_TX.executeWithoutResult(s -> {
+                UUID j = header(OWNER, t, "op-1", "PAYMENT_RECEIVED", null);
+                line(OWNER, t, j, 1, "CASH", 10, 0);
+                OWNER.sql("UPDATE journal_lines SET debit_minor = 5 WHERE journal_id = :j").param("j", j).update();
             }))
                     .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("immutable");
         }
@@ -251,8 +284,8 @@ class JournalIntegrityIT extends PostgresTestSupport {
         void sealedHeaderIsImmutable() {
             TenantId t = newTenant();
             UUID j = committedJournal(t, "op-1", 100);
-            assertThatThrownBy(() -> JDBC.sql("UPDATE journal_transactions SET operation_key = 'op-x' WHERE id = :j").param("j", j).update())
-                    .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("is sealed and immutable");
+            assertDeniedToRuntimeAndRefusedForOwner(
+                    "UPDATE journal_transactions SET operation_key = 'op-x' WHERE id = '" + j + "'", "is sealed and immutable");
             assertThatThrownBy(() -> JDBC.sql("UPDATE journal_transactions SET sealed_at = now() WHERE id = :j").param("j", j).update())
                     .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("is sealed and immutable");
             assertThat(seal(t, j)).as("guarded re-seal touches nothing").isZero();
@@ -262,23 +295,18 @@ class JournalIntegrityIT extends PostgresTestSupport {
         void sealedLinesCannotBeUpdatedOrDeleted() {
             TenantId t = newTenant();
             UUID j = committedJournal(t, "op-1", 100);
-            assertThatThrownBy(() -> JDBC.sql("UPDATE journal_lines SET debit_minor = 1 WHERE journal_id = :j AND line_no = 1")
-                    .param("j", j).update())
-                    .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("immutable");
-            assertThatThrownBy(() -> JDBC.sql("DELETE FROM journal_lines WHERE journal_id = :j").param("j", j).update())
-                    .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("immutable");
+            assertDeniedToRuntimeAndRefusedForOwner(
+                    "UPDATE journal_lines SET debit_minor = 1 WHERE journal_id = '" + j + "' AND line_no = 1", "immutable");
+            assertDeniedToRuntimeAndRefusedForOwner("DELETE FROM journal_lines WHERE journal_id = '" + j + "'", "immutable");
         }
 
         @Test
         void journalsCannotBeDeletedOrTruncated() {
             TenantId t = newTenant();
             UUID j = committedJournal(t, "op-1", 100);
-            assertThatThrownBy(() -> JDBC.sql("DELETE FROM journal_transactions WHERE id = :j").param("j", j).update())
-                    .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("immutable");
-            assertThatThrownBy(() -> JDBC.sql("TRUNCATE journal_lines").update())
-                    .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("immutable");
-            assertThatThrownBy(() -> JDBC.sql("TRUNCATE journal_transactions CASCADE").update())
-                    .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("immutable");
+            assertDeniedToRuntimeAndRefusedForOwner("DELETE FROM journal_transactions WHERE id = '" + j + "'", "immutable");
+            assertDeniedToRuntimeAndRefusedForOwner("TRUNCATE journal_lines", "immutable");
+            assertDeniedToRuntimeAndRefusedForOwner("TRUNCATE journal_transactions CASCADE", "immutable");
             assertThat(count("SELECT count(*) FROM journal_lines WHERE journal_id = :id", j)).isEqualTo(2);
         }
     }
@@ -332,13 +360,13 @@ class JournalIntegrityIT extends PostgresTestSupport {
             });
         }
 
-        private static final String[] INVOICE_ACCOUNTS = {"ACCOUNTS_RECEIVABLE", "REVENUE"};
+        private static final String[] RECEIPT_ACCOUNTS = {"CASH", "UNAPPLIED_RECEIPTS"};
 
         @Test
         void exactInverseIsAccepted() {
             TenantId t = newTenant();
             UUID original = committedJournal(t, "op-1", 100);
-            UUID c = compensate(t, "comp-1", original, new long[][]{{0, 100}, {100, 0}}, INVOICE_ACCOUNTS);
+            UUID c = compensate(t, "comp-1", original, new long[][]{{0, 100}, {100, 0}}, RECEIPT_ACCOUNTS);
             assertThat(count("SELECT count(*) FROM journal_transactions WHERE id = :id AND sealed_at IS NOT NULL", c)).isOne();
         }
 
@@ -346,7 +374,7 @@ class JournalIntegrityIT extends PostgresTestSupport {
         void wrongAmountIsRejected() {
             TenantId t = newTenant();
             UUID original = committedJournal(t, "op-1", 100);
-            assertThatThrownBy(() -> compensate(t, "comp-1", original, new long[][]{{0, 90}, {90, 0}}, INVOICE_ACCOUNTS))
+            assertThatThrownBy(() -> compensate(t, "comp-1", original, new long[][]{{0, 90}, {90, 0}}, RECEIPT_ACCOUNTS))
                     .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("is not the exact inverse");
         }
 
@@ -354,7 +382,7 @@ class JournalIntegrityIT extends PostgresTestSupport {
         void sameSidesInsteadOfFlippedIsRejected() {
             TenantId t = newTenant();
             UUID original = committedJournal(t, "op-1", 100);
-            assertThatThrownBy(() -> compensate(t, "comp-1", original, new long[][]{{100, 0}, {0, 100}}, INVOICE_ACCOUNTS))
+            assertThatThrownBy(() -> compensate(t, "comp-1", original, new long[][]{{100, 0}, {0, 100}}, RECEIPT_ACCOUNTS))
                     .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("is not the exact inverse");
         }
 
@@ -372,7 +400,7 @@ class JournalIntegrityIT extends PostgresTestSupport {
             TenantId t = newTenant();
             UUID original = committedJournal(t, "op-1", 100);
             assertThatThrownBy(() -> compensate(t, "comp-1", original, new long[][]{{0, 60}, {0, 40}, {100, 0}},
-                    new String[]{"ACCOUNTS_RECEIVABLE", "ACCOUNTS_RECEIVABLE", "REVENUE"}))
+                    new String[]{"CASH", "CASH", "UNAPPLIED_RECEIPTS"}))
                     .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("is not the exact inverse");
         }
 
@@ -380,8 +408,8 @@ class JournalIntegrityIT extends PostgresTestSupport {
         void secondCompensationIsRejected() {
             TenantId t = newTenant();
             UUID original = committedJournal(t, "op-1", 100);
-            compensate(t, "comp-1", original, new long[][]{{0, 100}, {100, 0}}, INVOICE_ACCOUNTS);
-            assertThatThrownBy(() -> compensate(t, "comp-2", original, new long[][]{{0, 100}, {100, 0}}, INVOICE_ACCOUNTS))
+            compensate(t, "comp-1", original, new long[][]{{0, 100}, {100, 0}}, RECEIPT_ACCOUNTS);
+            assertThatThrownBy(() -> compensate(t, "comp-2", original, new long[][]{{0, 100}, {100, 0}}, RECEIPT_ACCOUNTS))
                     .isInstanceOf(DataIntegrityViolationException.class)
                     .hasMessageContaining("journal_transactions_single_reversal");
         }
@@ -390,8 +418,8 @@ class JournalIntegrityIT extends PostgresTestSupport {
         void compensationOfACompensationIsRejected() {
             TenantId t = newTenant();
             UUID original = committedJournal(t, "op-1", 100);
-            UUID c = compensate(t, "comp-1", original, new long[][]{{0, 100}, {100, 0}}, INVOICE_ACCOUNTS);
-            assertThatThrownBy(() -> compensate(t, "comp-2", c, new long[][]{{100, 0}, {0, 100}}, INVOICE_ACCOUNTS))
+            UUID c = compensate(t, "comp-1", original, new long[][]{{0, 100}, {100, 0}}, RECEIPT_ACCOUNTS);
+            assertThatThrownBy(() -> compensate(t, "comp-2", c, new long[][]{{100, 0}, {0, 100}}, RECEIPT_ACCOUNTS))
                     .isInstanceOf(DataIntegrityViolationException.class)
                     .hasMessageContaining("cannot itself be compensated");
         }
@@ -416,7 +444,7 @@ class JournalIntegrityIT extends PostgresTestSupport {
         void crossTenantCompensationIsRejected() {
             UUID originalB = committedJournal(newTenant(), "op-1", 100);
             TenantId a = newTenant();
-            assertThatThrownBy(() -> compensate(a, "comp-1", originalB, new long[][]{{0, 100}, {100, 0}}, INVOICE_ACCOUNTS))
+            assertThatThrownBy(() -> compensate(a, "comp-1", originalB, new long[][]{{0, 100}, {100, 0}}, RECEIPT_ACCOUNTS))
                     .isInstanceOf(DataIntegrityViolationException.class)
                     .hasMessageContaining("journal_transactions_reverses_fk");
         }
@@ -425,7 +453,7 @@ class JournalIntegrityIT extends PostgresTestSupport {
         void onlyCompensationsMayReferenceAnotherJournal() {
             TenantId t = newTenant();
             UUID original = committedJournal(t, "op-1", 100);
-            assertThatThrownBy(() -> TX.executeWithoutResult(s -> header(t, "op-2", "ALLOCATION", original)))
+            assertThatThrownBy(() -> TX.executeWithoutResult(s -> header(t, "op-2", "PAYMENT_RECEIVED", original)))
                     .isInstanceOf(DataIntegrityViolationException.class)
                     .hasMessageContaining("journal_transactions_compensation_links");
         }

@@ -75,11 +75,17 @@ class IngestionSchemaIT extends PostgresTestSupport {
     void terminalEventCannotBeUpdatedInAnyColumn() {
         TenantId t = newTenant();
         UUID id = ingestion.ingest(sub(t, "evt-1", "pay-1", 100)).ingestId();
+        // The resolution columns are the only ones the runtime role may update: the V4 trigger stops it there.
         for (String set : new String[]{"status = 'RECEIVED', payment_id = NULL, journal_id = NULL, result_code = NULL",
-                "amount_minor = 999", "event_id = 'evt-9'", "received_at = now()", "result_code = 'PAYMENT_ACCEPTED'",
-                "payload_hash = sha256('x'::bytea)"}) {
+                "result_code = 'PAYMENT_ACCEPTED'"}) {
             assertThatThrownBy(() -> JDBC.sql("UPDATE payment_ingest SET " + set + " WHERE id = :id").param("id", id).update())
                     .as(set).isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("immutable");
+        }
+        // Every other column: no runtime privilege at all, and the trigger still stops the table owner.
+        for (String set : new String[]{"amount_minor = 999", "event_id = 'evt-9'", "received_at = now()",
+                "payload_hash = sha256('x'::bytea)"}) {
+            assertDeniedToRuntimeAndRefusedForOwner("UPDATE payment_ingest SET " + set + " WHERE id = '" + id + "'",
+                    "immutable");
         }
     }
 
@@ -88,31 +94,37 @@ class IngestionSchemaIT extends PostgresTestSupport {
         TenantId t = newTenant();
         UUID pay = payment(t, "pay-1", "b");
         UUID ev = receivedEvent(t, "evt-1", "pay-1", "b");
-        assertThatThrownBy(() -> JDBC.sql("""
+        assertDeniedToRuntimeAndRefusedForOwner("""
                 UPDATE payment_ingest SET status = 'DUPLICATE_PAYMENT', result_code = 'DUPLICATE_PAYMENT',
-                       payment_id = :p, amount_minor = 101 WHERE id = :id""").param("p", pay).param("id", ev).update())
-                .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("identity and payload are immutable");
-        assertThatThrownBy(() -> JDBC.sql("UPDATE payment_ingest SET business_hash = sha256('z'::bytea) WHERE id = :id")
-                .param("id", ev).update())
-                .isInstanceOf(DataIntegrityViolationException.class);
+                       payment_id = '%s', amount_minor = 101 WHERE id = '%s'""".formatted(pay, ev),
+                "identity and payload are immutable");
+        assertDeniedToRuntimeAndRefusedForOwner(
+                "UPDATE payment_ingest SET business_hash = sha256('z'::bytea) WHERE id = '" + ev + "'",
+                "the only permitted update of payment event");
     }
 
     @Test
     void eventsCannotBeDeletedOrTruncated() {
         TenantId t = newTenant();
         UUID id = ingestion.ingest(sub(t, "evt-1", "pay-1", 100)).ingestId();
-        assertThatThrownBy(() -> JDBC.sql("DELETE FROM payment_ingest WHERE id = :id").param("id", id).update())
-                .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("immutable");
+        assertDeniedToRuntimeAndRefusedForOwner("DELETE FROM payment_ingest WHERE id = '" + id + "'", "immutable");
         assertRejectedAndRolledBack("TRUNCATE payment_ingest CASCADE");
         assertThat(JDBC.sql("SELECT count(*) FROM payment_ingest WHERE id = :id").param("id", id)
                 .query(Long.class).single()).isOne();
     }
 
-    /** Runs a destructive statement in a transaction that is rolled back even if the database accepted it. */
+    /**
+     * Runs a destructive statement, in transactions that are rolled back even if the database
+     * accepted it: the runtime role lacks the privilege, and the table owner hits the trigger.
+     */
     private static void assertRejectedAndRolledBack(String sql) {
         assertThatThrownBy(() -> TX.executeWithoutResult(s -> {
             s.setRollbackOnly();
             JDBC.sql(sql).update();
+        })).isInstanceOf(DataAccessException.class).hasMessageContaining("permission denied");
+        assertThatThrownBy(() -> OWNER_TX.executeWithoutResult(s -> {
+            s.setRollbackOnly();
+            OWNER.sql(sql).update();
         })).isInstanceOf(DataAccessException.class).hasMessageContaining("not allowed");
     }
 
@@ -337,12 +349,10 @@ class IngestionSchemaIT extends PostgresTestSupport {
         TenantId t = newTenant();
         ingestion.ingest(sub(t, "evt-1", "pay-1", 100));
         UUID conflict = ingestion.ingest(sub(t, "evt-1", "pay-1", 200)).conflictId();
-        assertThatThrownBy(() -> JDBC.sql("UPDATE payment_ingest_conflicts SET amount_minor = 100 WHERE id = :id")
-                .param("id", conflict).update())
-                .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("immutable");
-        assertThatThrownBy(() -> JDBC.sql("DELETE FROM payment_ingest_conflicts WHERE id = :id")
-                .param("id", conflict).update())
-                .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("immutable");
+        assertDeniedToRuntimeAndRefusedForOwner(
+                "UPDATE payment_ingest_conflicts SET amount_minor = 100 WHERE id = '" + conflict + "'", "immutable");
+        assertDeniedToRuntimeAndRefusedForOwner(
+                "DELETE FROM payment_ingest_conflicts WHERE id = '" + conflict + "'", "immutable");
         assertRejectedAndRolledBack("TRUNCATE payment_ingest_conflicts");
     }
 

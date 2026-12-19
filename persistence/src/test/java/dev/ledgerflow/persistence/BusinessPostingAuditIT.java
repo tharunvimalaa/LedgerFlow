@@ -20,20 +20,14 @@ import dev.ledgerflow.domain.payment.PaymentEvent;
 import dev.ledgerflow.domain.payment.PaymentEventStatus;
 import dev.ledgerflow.domain.payment.PaymentSubmission;
 import dev.ledgerflow.persistence.IngestionResult.Outcome;
-import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicInteger;
-import javax.sql.DataSource;
-import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.jdbc.datasource.DataSourceTransactionManager;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
@@ -48,11 +42,10 @@ import org.springframework.transaction.support.TransactionTemplate;
  */
 class BusinessPostingAuditIT extends PostgresTestSupport {
 
-    private static final AtomicInteger SEQ = new AtomicInteger();
     private static final Instant T0 = Instant.parse("2026-01-01T10:00:00.654321Z");
     private static final InvoiceReference INV = InvoiceReference.qualified("billing", "inv-1");
 
-    private String dbName;
+    private ScratchDatabase scratch;
     private JdbcClient db;
     private TransactionTemplate tx;
     private PaymentIngestionService ingestion;
@@ -62,17 +55,12 @@ class BusinessPostingAuditIT extends PostgresTestSupport {
 
     @BeforeEach
     void freshDatabase() {
-        dbName = "audit_" + ProcessHandle.current().pid() + "_" + SEQ.incrementAndGet();
-        JDBC.sql("CREATE DATABASE " + dbName).update();
-        DataSource ds = new DriverManagerDataSource("jdbc:postgresql://" + POSTGRES.getHost() + ":"
-                + POSTGRES.getMappedPort(5432) + "/" + dbName, POSTGRES.getUsername(), POSTGRES.getPassword());
-        Flyway.configure().dataSource(ds).load().migrate();
-        db = JdbcClient.create(ds);
-        DataSourceTransactionManager txm = new DataSourceTransactionManager(ds);
-        tx = new TransactionTemplate(txm);
-        ingestion = new PaymentIngestionService(txm, db, Clock.systemUTC());
-        posting = new PostingService(db, Clock.systemUTC());
-        audit = new BusinessPostingAudit(db);
+        scratch = new ScratchDatabase("audit");
+        db = scratch.jdbc;
+        tx = scratch.tx;
+        ingestion = scratch.ingestion;
+        posting = scratch.posting;
+        audit = scratch.audit;
         t = TenantId.of("audit-tenant");
         new TenantRepository(db).ensureExists(t);
 
@@ -89,7 +77,7 @@ class BusinessPostingAuditIT extends PostgresTestSupport {
 
     @AfterEach
     void dropDatabase() {
-        JDBC.sql("DROP DATABASE IF EXISTS " + dbName + " WITH (FORCE)").update();
+        scratch.close();
     }
 
     private PaymentSubmission sub(String eventId, String paymentRef, long amount) {
@@ -105,12 +93,8 @@ class BusinessPostingAuditIT extends PostgresTestSupport {
                 PaymentCanonicalForm.businessHash(1, sub("unused", ref, amount)));
     }
 
-    /** Runs {@code sql} with every trigger (and so every V2-V4 guard) disabled: superuser tampering. */
     private void tamper(String sql) {
-        tx.executeWithoutResult(s -> {
-            db.sql("SET LOCAL session_replication_role = replica").update();
-            db.sql(sql).update();
-        });
+        scratch.tamper(sql);
     }
 
     private Map<String, Long> violations() {
@@ -248,7 +232,10 @@ class BusinessPostingAuditIT extends PostgresTestSupport {
 
     @Test
     void detectsAConflictWithoutAReviewItem() {
-        db.sql("DELETE FROM reconciliation_exceptions WHERE reason_code = 'CONFLICTING_DUPLICATE'").update();
+        // The runtime role cannot delete review items (ADR-0008): only a privileged session can.
+        assertThatThrownBy(() -> db.sql("DELETE FROM reconciliation_exceptions WHERE reason_code = 'CONFLICTING_DUPLICATE'")
+                .update()).hasMessageContaining("permission denied");
+        scratch.owner.sql("DELETE FROM reconciliation_exceptions WHERE reason_code = 'CONFLICTING_DUPLICATE'").update();
         assertThat(violations()).containsExactlyInAnyOrderEntriesOf(Map.of("conflicts_without_review_item", 1L));
     }
 

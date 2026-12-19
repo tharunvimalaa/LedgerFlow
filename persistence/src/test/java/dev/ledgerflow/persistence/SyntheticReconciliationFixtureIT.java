@@ -246,7 +246,7 @@ class SyntheticReconciliationFixtureIT extends PostgresTestSupport {
         Plan plan = plan();
         Map<String, String> first;
         Map<String, String> firstOrderIndependent;
-        try (ScratchDatabase db = new ScratchDatabase(POSTGRES, JDBC, "fixture")) {
+        try (ScratchDatabase db = new ScratchDatabase("fixture")) {
             run(db, plan, 1);
 
             // 1. Independent SQL audit over everything.
@@ -261,13 +261,13 @@ class SyntheticReconciliationFixtureIT extends PostgresTestSupport {
         }
 
         // 3a. Same seed, same order: identical results, payment by payment.
-        try (ScratchDatabase again = new ScratchDatabase(POSTGRES, JDBC, "fixture")) {
+        try (ScratchDatabase again = new ScratchDatabase("fixture")) {
             run(again, plan, 1);
             assertThat(perPayment(again)).isEqualTo(first);
         }
 
         // 3b. Same workload processed concurrently: arrival order changes, the order-independent results do not.
-        try (ScratchDatabase parallel = new ScratchDatabase(POSTGRES, JDBC, "fixture")) {
+        try (ScratchDatabase parallel = new ScratchDatabase("fixture")) {
             run(parallel, plan, 8);
             assertThat(parallel.audit.run().nonZero()).as("business audit, concurrent run").isEmpty();
             assertThat(parallel.ledgerAudit.run().nonZero()).isEmpty();

@@ -31,3 +31,6 @@ benchmarks/out/
 
 # Claude Code local settings
 .claude/settings.local.json
+
+# Local database backups (contain data): never commit
+backups/

@@ -20,22 +20,28 @@ import dev.ledgerflow.domain.money.CurrencyCode;
 import dev.ledgerflow.domain.money.Money;
 import dev.ledgerflow.domain.payment.Payment;
 import dev.ledgerflow.domain.payment.PaymentSubmission;
+import java.time.Clock;
 import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Consumer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.jdbc.core.simple.JdbcClient;
 
 /**
  * Proves the 1D checks of {@link BusinessPostingAudit} detect deliberately introduced defects in
  * invoices, allocations, counters, reconciliation states and tenant balances. Each test runs in a
  * brand-new database that is dropped afterwards, and the audit runs over the whole database.
  *
- * <p>Some defects a buggy writer could commit despite the schema (missing or orphaned journals, a
- * guessed match). Others the schema refuses, so they are introduced with triggers off
- * ({@code session_replication_role = replica}); the audit must catch them anyway.
+ * <p>Since V5 the schema refuses every defect here. Missing, incorrect or orphaned business
+ * journals and guessed matches are first shown to be rolled back when the runtime role attempts
+ * them, then committed as the table owner with only the V5 triggers disabled
+ * ({@link ScratchDatabase#withV5ChecksDisabled}). The remaining defects are introduced with every
+ * trigger off ({@code session_replication_role = replica}). The audit must catch them all anyway:
+ * it is the independent second line behind the constraints.
  */
 class ReconciliationAuditIT extends PostgresTestSupport {
 
@@ -79,7 +85,7 @@ class ReconciliationAuditIT extends PostgresTestSupport {
 
     @BeforeEach
     void cleanBaseline() {
-        db = new ScratchDatabase(POSTGRES, JDBC, "recon");
+        db = new ScratchDatabase("recon");
         new TenantRepository(db.jdbc).ensureExists(T);
         // A clean baseline exercising every 1D outcome.
         issue("inv-1", 10_000);
@@ -106,16 +112,31 @@ class ReconciliationAuditIT extends PostgresTestSupport {
 
     // ---- invoices and their issuance journals --------------------------------------------------
 
-    private Invoice unjournaledInvoice(String r, long amount) {
+    private static Invoice newInvoice(String r, long amount) {
         InvoiceSubmission s = new InvoiceSubmission(T, "billing", r, usd(amount), T0, null);
-        Invoice inv = Invoice.issue(Ids.newId(), T, "billing", r, usd(amount), T0, null, InvoiceCanonicalForm.hash(1, s));
-        new InvoiceRepository(db.jdbc).insert(inv);
-        return inv;
+        return Invoice.issue(Ids.newId(), T, "billing", r, usd(amount), T0, null, InvoiceCanonicalForm.hash(1, s));
+    }
+
+    private static PostingService posting(JdbcClient jdbc) {
+        return new PostingService(jdbc, Clock.systemUTC());
+    }
+
+    /**
+     * The runtime role's attempt at {@code defect} is rolled back with {@code refusal}; the table
+     * owner then commits it with the V5 triggers disabled, for the audit to find.
+     */
+    private void refusedThenStaged(Consumer<JdbcClient> defect, String refusal) {
+        assertThatThrownBy(() -> db.tx.executeWithoutResult(s -> defect.accept(db.jdbc)))
+                .as("V5 refuses the defect").hasStackTraceContaining(refusal);
+        assertThat(violations()).as("nothing of it committed").isEmpty();
+        db.withV5ChecksDisabled(defect);
     }
 
     @Test
     void detectsAnInvoiceWithoutIssuanceJournal() {
-        unjournaledInvoice("inv-x", 300); // buggy writer: invoice row only
+        // buggy writer: invoice row only
+        refusedThenStaged(jdbc -> new InvoiceRepository(jdbc).insert(newInvoice("inv-x", 300)),
+                "cannot commit: no INVOICE_ISSUED journal invoice-issued/billing/inv-x");
         assertThat(violations()).containsExactlyInAnyOrderEntriesOf(Map.of(
                 "invoices_missing_issuance_journal", 1L,
                 "accounts_receivable_balance_off", 1L,
@@ -125,12 +146,12 @@ class ReconciliationAuditIT extends PostgresTestSupport {
     @Test
     void detectsAnIssuanceJournalOnTheWrongAccounts() {
         // Balanced, sealed, right kind, key and amount; but it debits CASH instead of ACCOUNTS_RECEIVABLE.
-        db.tx.executeWithoutResult(s -> {
-            unjournaledInvoice("inv-x", 300);
-            db.posting.post(new JournalTransaction(Ids.newId(), T, OperationKeys.invoiceIssued("billing", "inv-x"),
+        refusedThenStaged(jdbc -> {
+            new InvoiceRepository(jdbc).insert(newInvoice("inv-x", 300));
+            posting(jdbc).post(new JournalTransaction(Ids.newId(), T, OperationKeys.invoiceIssued("billing", "inv-x"),
                     JournalKind.INVOICE_ISSUED, CurrencyCode.USD, null, T0, java.util.List.of(
                     JournalLine.debit(1, AccountCode.CASH, usd(300)), JournalLine.credit(2, AccountCode.REVENUE, usd(300)))));
-        });
+        }, "must be exactly line 1 ACCOUNTS_RECEIVABLE debit 300 and line 2 REVENUE credit 300");
         assertThat(violations()).containsExactlyInAnyOrderEntriesOf(Map.of(
                 "invoice_issuance_journals_incorrect", 1L,
                 "accounts_receivable_balance_off", 1L,
@@ -151,9 +172,9 @@ class ReconciliationAuditIT extends PostgresTestSupport {
 
     @Test
     void detectsAnOrphanedIssuanceJournal() {
-        Invoice ghost = Invoice.issue(Ids.newId(), T, "billing", "inv-ghost", usd(250), T0, null,
-                InvoiceCanonicalForm.hash(1, new InvoiceSubmission(T, "billing", "inv-ghost", usd(250), T0, null)));
-        db.tx.executeWithoutResult(s -> db.posting.postInvoiceIssued(ghost)); // never stored
+        Invoice ghost = newInvoice("inv-ghost", 250);
+        refusedThenStaged(jdbc -> posting(jdbc).postInvoiceIssued(ghost), // never stored
+                "orphaned issuance journal invoice-issued/billing/inv-ghost");
         assertThat(violations()).containsExactlyInAnyOrderEntriesOf(Map.of(
                 "orphaned_invoice_issuance_journals", 1L,
                 "accounts_receivable_balance_off", 1L,
@@ -163,8 +184,9 @@ class ReconciliationAuditIT extends PostgresTestSupport {
     @Test
     void detectsASecondIssuanceJournalForOneInvoice() {
         JournalTransaction again = Postings.invoiceIssued(Ids.newId(), invoice("inv-2"), T0);
-        db.tx.executeWithoutResult(s -> db.posting.post(new JournalTransaction(again.id(), T,
-                "invoice-issued/billing/inv-2/retry", again.kind(), again.currency(), null, T0, again.lines())));
+        refusedThenStaged(jdbc -> posting(jdbc).post(new JournalTransaction(again.id(), T,
+                "invoice-issued/billing/inv-2/retry", again.kind(), again.currency(), null, T0, again.lines())),
+                "misuses the invoice-issued key space");
         assertThat(violations()).containsExactlyInAnyOrderEntriesOf(Map.of(
                 "orphaned_invoice_issuance_journals", 1L,
                 "accounts_receivable_balance_off", 1L,
@@ -194,12 +216,12 @@ class ReconciliationAuditIT extends PostgresTestSupport {
     void detectsAnAllocationWithoutJournal() {
         Invoice inv = invoice("inv-3");
         Payment p = payment(pay9);
-        db.tx.executeWithoutResult(s -> {
-            new AllocationRepository(db.jdbc).insert(new Allocation(Ids.newId(), T, p.id(), inv.id(), usd(1_000),
+        refusedThenStaged(jdbc -> {
+            new AllocationRepository(jdbc).insert(new Allocation(Ids.newId(), T, p.id(), inv.id(), usd(1_000),
                     OperationKeys.allocation(p.id(), inv.id()), T0));
-            new InvoiceRepository(db.jdbc).updateAllocation(inv.withAllocation(usd(1_000)), inv.version());
-            new PaymentRepository(db.jdbc).update(p.withApplication(usd(1_000)), p.version());
-        });
+            new InvoiceRepository(jdbc).updateAllocation(inv.withAllocation(usd(1_000)), inv.version());
+            new PaymentRepository(jdbc).update(p.withApplication(usd(1_000)), p.version());
+        }, "cannot commit: no ALLOCATION journal allocation/" + p.id() + "/" + inv.id());
         assertThat(violations()).containsExactlyInAnyOrderEntriesOf(Map.of(
                 "allocations_missing_journal", 1L,
                 "accounts_receivable_balance_off", 1L,
@@ -222,7 +244,8 @@ class ReconciliationAuditIT extends PostgresTestSupport {
     void detectsAnOrphanedAllocationJournal() {
         Invoice inv = invoice("inv-4");
         Allocation ghost = new Allocation(Ids.newId(), T, pay1, inv.id(), usd(100), OperationKeys.allocation(pay1, inv.id()), T0);
-        db.tx.executeWithoutResult(s -> db.posting.postAllocation(ghost)); // the allocation itself was never stored
+        refusedThenStaged(jdbc -> posting(jdbc).postAllocation(ghost), // the allocation itself was never stored
+                "orphaned allocation journal allocation/" + pay1 + "/" + inv.id());
         assertThat(violations()).containsExactlyInAnyOrderEntriesOf(Map.of(
                 "orphaned_allocation_journals", 1L,
                 "accounts_receivable_balance_off", 1L,
@@ -247,12 +270,12 @@ class ReconciliationAuditIT extends PostgresTestSupport {
         Payment p = payment(pay9);
         Allocation guessed = new Allocation(Ids.newId(), T, p.id(), wrong.id(), usd(1_000),
                 OperationKeys.allocation(p.id(), wrong.id()), T0);
-        db.tx.executeWithoutResult(s -> {
-            new AllocationRepository(db.jdbc).insert(guessed);
-            new InvoiceRepository(db.jdbc).updateAllocation(wrong.withAllocation(usd(1_000)), wrong.version());
-            new PaymentRepository(db.jdbc).update(p.withApplication(usd(1_000)), p.version());
-            db.posting.postAllocation(guessed);
-        });
+        refusedThenStaged(jdbc -> {
+            new AllocationRepository(jdbc).insert(guessed);
+            new InvoiceRepository(jdbc).updateAllocation(wrong.withAllocation(usd(1_000)), wrong.version());
+            new PaymentRepository(jdbc).update(p.withApplication(usd(1_000)), p.version());
+            posting(jdbc).postAllocation(guessed);
+        }, "references billing/inv-3, not invoice " + wrong.id());
         assertThat(violations()).containsExactlyInAnyOrderEntriesOf(Map.of("allocations_not_matching_reference", 1L));
     }
 

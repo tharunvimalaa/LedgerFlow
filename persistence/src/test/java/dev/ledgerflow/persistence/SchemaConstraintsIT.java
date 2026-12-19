@@ -20,25 +20,23 @@ class SchemaConstraintsIT extends PostgresTestSupport {
 
     // ---- raw helpers -------------------------------------------------------------------------
 
+    /** A raw invoice with its exact issuance journal, committed together (V5). */
     private static UUID invoice(TenantId t, String ref, long amount) {
-        return JDBC.sql("""
-                INSERT INTO invoices (id, tenant_id, source, external_ref, amount_minor, currency, issued_at,
-                                      allocated_minor, status, payload_hash)
-                VALUES (gen_random_uuid(), :t, 'billing', :ref, :amount, 'USD', now(), 0, 'OPEN', sha256('x'::bytea))
-                RETURNING id""")
-                .param("t", t.value()).param("ref", ref).param("amount", amount)
-                .query(UUID.class).single();
+        return TX.execute(s -> {
+            UUID id = RawLedger.invoiceRow(JDBC, t, "billing", ref, amount);
+            RawLedger.issuanceJournal(JDBC, t, "billing", ref, amount);
+            return id;
+        });
     }
 
+    /** A raw payment referencing billing/inv-1, the invoice most tests allocate against. */
     private static UUID payment(TenantId t, String ref, long amount) {
-        return JDBC.sql("""
-                INSERT INTO payments (id, tenant_id, source, payment_ref, invoice_ref, amount_minor, currency,
-                                      unapplied_minor, status, reconciliation_state, occurred_at, payload_hash)
-                VALUES (gen_random_uuid(), :t, 'ledgersim', :ref, 'inv-1', :amount, 'USD',
-                        :amount, 'UNAPPLIED', 'PENDING_EVALUATION', now(), sha256('x'::bytea))
-                RETURNING id""")
-                .param("t", t.value()).param("ref", ref).param("amount", amount)
-                .query(UUID.class).single();
+        return RawLedger.paymentRow(JDBC, t, ref, amount, "billing", "inv-1");
+    }
+
+    /** A raw payment with an unqualified reference ('inv-1', no source). */
+    private static UUID unqualifiedPayment(TenantId t, String ref, long amount) {
+        return RawLedger.paymentRow(JDBC, t, ref, amount, null, "inv-1");
     }
 
     /** A RECEIVED transport event (V4 columns included); its hashes are placeholders. */
@@ -52,27 +50,14 @@ class SchemaConstraintsIT extends PostgresTestSupport {
                 RETURNING id""").param("t", t.value()).param("e", eventId).query(UUID.class).single();
     }
 
-    private static void allocate(TenantId t, UUID paymentId, UUID invoiceId, long amount, String key) {
-        JDBC.sql("""
-                INSERT INTO allocations (id, tenant_id, payment_id, invoice_id, amount_minor, currency, operation_key)
-                VALUES (gen_random_uuid(), :t, :p, :i, :a, 'USD', :k)""")
-                .param("t", t.value()).param("p", paymentId).param("i", invoiceId).param("a", amount).param("k", key)
-                .update();
+    /** A raw allocation row only, under the deterministic key. */
+    private static void allocate(TenantId t, UUID paymentId, UUID invoiceId, long amount) {
+        RawLedger.allocationRow(JDBC, t, paymentId, invoiceId, amount, RawLedger.allocationKey(paymentId, invoiceId));
     }
 
-    /** Applies an allocation the correct way: row + both counters, in one transaction. */
-    private static void allocateConsistently(TenantId t, UUID paymentId, UUID invoiceId, long amount, String key) {
-        TX.executeWithoutResult(s -> {
-            allocate(t, paymentId, invoiceId, amount, key);
-            JDBC.sql("""
-                    UPDATE invoices SET allocated_minor = allocated_minor + :a,
-                           status = CASE WHEN allocated_minor + :a = amount_minor THEN 'PAID' ELSE 'PARTIALLY_PAID' END
-                     WHERE id = :i""").param("a", amount).param("i", invoiceId).update();
-            JDBC.sql("""
-                    UPDATE payments SET unapplied_minor = unapplied_minor - :a,
-                           status = CASE WHEN unapplied_minor - :a = 0 THEN 'APPLIED' ELSE 'PARTIALLY_APPLIED' END
-                     WHERE id = :p""").param("a", amount).param("p", paymentId).update();
-        });
+    /** Applies an allocation the correct way: row, both counters and its journal, in one transaction. */
+    private static void allocateConsistently(TenantId t, UUID paymentId, UUID invoiceId, long amount) {
+        TX.executeWithoutResult(s -> RawLedger.allocate(JDBC, t, paymentId, invoiceId, amount));
     }
 
     // ---- tests -------------------------------------------------------------------------------
@@ -187,8 +172,7 @@ class SchemaConstraintsIT extends PostgresTestSupport {
         @Test
         void awaitingInvoiceRequiresQualifiedReference() {
             TenantId t = newTenant();
-            // payment() stores an unqualified reference ('inv-1', no source).
-            UUID pay = payment(t, "pay-1", 100);
+            UUID pay = unqualifiedPayment(t, "pay-1", 100);
             assertThatThrownBy(() -> JDBC.sql("UPDATE payments SET reconciliation_state = 'AWAITING_INVOICE' WHERE id = :p")
                     .param("p", pay).update())
                     .isInstanceOf(DataIntegrityViolationException.class)
@@ -199,10 +183,9 @@ class SchemaConstraintsIT extends PostgresTestSupport {
         void invoiceIdentityAndAmountCannotBeEdited() {
             TenantId t = newTenant();
             UUID id = invoice(t, "inv-1", 100);
-            assertThatThrownBy(() -> JDBC.sql("UPDATE invoices SET amount_minor = 50 WHERE id = :id").param("id", id).update())
-                    .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("immutable");
-            assertThatThrownBy(() -> JDBC.sql("UPDATE invoices SET external_ref = 'inv-2' WHERE id = :id").param("id", id).update())
-                    .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("immutable");
+            // The runtime role has no UPDATE privilege on these columns; the V2 trigger still stops the owner.
+            assertDeniedToRuntimeAndRefusedForOwner("UPDATE invoices SET amount_minor = 50 WHERE id = '" + id + "'", "immutable");
+            assertDeniedToRuntimeAndRefusedForOwner("UPDATE invoices SET external_ref = 'inv-2' WHERE id = '" + id + "'", "immutable");
         }
 
         @Test
@@ -210,10 +193,8 @@ class SchemaConstraintsIT extends PostgresTestSupport {
             TenantId t = newTenant();
             UUID inv = invoice(t, "inv-1", 100);
             UUID pay = payment(t, "pay-1", 100);
-            assertThatThrownBy(() -> JDBC.sql("DELETE FROM invoices WHERE id = :id").param("id", inv).update())
-                    .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("immutable");
-            assertThatThrownBy(() -> JDBC.sql("DELETE FROM payments WHERE id = :id").param("id", pay).update())
-                    .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("immutable");
+            assertDeniedToRuntimeAndRefusedForOwner("DELETE FROM invoices WHERE id = '" + inv + "'", "immutable");
+            assertDeniedToRuntimeAndRefusedForOwner("DELETE FROM payments WHERE id = '" + pay + "'", "immutable");
         }
     }
 
@@ -226,8 +207,10 @@ class SchemaConstraintsIT extends PostgresTestSupport {
             TenantId b = newTenant();
             UUID paymentA = payment(a, "pay-1", 100);
             UUID invoiceB = invoice(b, "inv-1", 100);
-            assertThatThrownBy(() -> allocate(a, paymentA, invoiceB, 100, "alloc-1"))
-                    .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("allocations_invoice_fk");
+            // V5's matching check (BEFORE INSERT) reports before the tenant-scoped FK (AFTER) gets to.
+            assertThatThrownBy(() -> allocate(a, paymentA, invoiceB, 100))
+                    .isInstanceOf(DataIntegrityViolationException.class)
+                    .hasMessageContaining("invoice " + invoiceB + " not found in tenant " + a.value());
         }
 
         @Test
@@ -236,8 +219,9 @@ class SchemaConstraintsIT extends PostgresTestSupport {
             TenantId b = newTenant();
             UUID paymentB = payment(b, "pay-1", 100);
             UUID invoiceA = invoice(a, "inv-1", 100);
-            assertThatThrownBy(() -> allocate(a, paymentB, invoiceA, 100, "alloc-1"))
-                    .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("allocations_payment_fk");
+            assertThatThrownBy(() -> allocate(a, paymentB, invoiceA, 100))
+                    .isInstanceOf(DataIntegrityViolationException.class)
+                    .hasMessageContaining("payment " + paymentB + " not found in tenant " + a.value());
         }
 
         @Test
@@ -261,7 +245,7 @@ class SchemaConstraintsIT extends PostgresTestSupport {
             TenantId t = newTenant();
             UUID inv = invoice(t, "inv-1", 100);
             UUID pay = payment(t, "pay-1", 100);
-            allocateConsistently(t, pay, inv, 60, "alloc-1");
+            allocateConsistently(t, pay, inv, 60);
             assertThat(JDBC.sql("SELECT status FROM invoices WHERE id = :i").param("i", inv).query(String.class).single())
                     .isEqualTo("PARTIALLY_PAID");
         }
@@ -271,7 +255,11 @@ class SchemaConstraintsIT extends PostgresTestSupport {
             TenantId t = newTenant();
             UUID inv = invoice(t, "inv-1", 100);
             UUID pay = payment(t, "pay-1", 100);
-            assertThatThrownBy(() -> TX.executeWithoutResult(s -> allocate(t, pay, inv, 50, "alloc-1")))
+            // Row and exact journal, but no counter updates: only the V2 total check is violated.
+            assertThatThrownBy(() -> TX.executeWithoutResult(s -> {
+                allocate(t, pay, inv, 50);
+                RawLedger.allocationJournal(JDBC, t, pay, inv, 50);
+            }))
                     // Deferred constraint triggers fire at COMMIT, which Spring reports as TransactionSystemException.
                     .isInstanceOf(TransactionSystemException.class)
                     .hasStackTraceContaining("does not match allocation total");
@@ -296,8 +284,8 @@ class SchemaConstraintsIT extends PostgresTestSupport {
             UUID inv = invoice(t, "inv-1", 100);
             UUID p1 = payment(t, "pay-1", 80);
             UUID p2 = payment(t, "pay-2", 80);
-            allocateConsistently(t, p1, inv, 80, "alloc-1");
-            assertThatThrownBy(() -> allocateConsistently(t, p2, inv, 30, "alloc-2"))
+            allocateConsistently(t, p1, inv, 80);
+            assertThatThrownBy(() -> allocateConsistently(t, p2, inv, 30))
                     .isInstanceOf(DataIntegrityViolationException.class)
                     .hasMessageContaining("invoices_allocation_bounds");
         }
@@ -305,13 +293,13 @@ class SchemaConstraintsIT extends PostgresTestSupport {
         @Test
         void overApplicationOfPaymentIsRejected() {
             TenantId t = newTenant();
-            UUID i1 = invoice(t, "inv-1", 100);
-            UUID i2 = invoice(t, "inv-2", 100);
+            // Since V5 a payment allocates only against the one invoice it references, so over-application
+            // is attempted in a single allocation larger than the payment (but within the invoice).
+            UUID inv = invoice(t, "inv-1", 200);
             UUID pay = payment(t, "pay-1", 100);
-            allocateConsistently(t, pay, i1, 70, "alloc-1");
-            // unapplied would become -10: rejected by the bounds CHECK (or the status CHECK, which
+            // unapplied would become -40: rejected by the bounds CHECK (or the status CHECK, which
             // PostgreSQL may evaluate first; both forbid the state).
-            assertThatThrownBy(() -> allocateConsistently(t, pay, i2, 40, "alloc-2"))
+            assertThatThrownBy(() -> allocateConsistently(t, pay, inv, 140))
                     .isInstanceOf(DataIntegrityViolationException.class)
                     .hasMessageMatching("(?s).*(payments_unapplied_bounds|payments_status_consistent).*");
         }
@@ -327,12 +315,19 @@ class SchemaConstraintsIT extends PostgresTestSupport {
         @Test
         void allocationOperationKeyIsUniquePerTenant() {
             TenantId t = newTenant();
-            UUID i1 = invoice(t, "inv-1", 100);
-            UUID i2 = invoice(t, "inv-2", 100);
+            UUID inv = invoice(t, "inv-1", 100);
             UUID pay = payment(t, "pay-1", 100);
-            allocateConsistently(t, pay, i1, 10, "alloc-1");
-            // Different (payment, invoice) pair, reused key: only the operation-key constraint applies.
-            assertThatThrownBy(() -> allocateConsistently(t, pay, i2, 10, "alloc-1"))
+            UUID other = payment(t, "pay-2", 100);
+            allocateConsistently(t, pay, inv, 10);
+            // Since V5 the key must be allocation/{payment}/{invoice}, so a reused key for another pair
+            // is refused before the unique key is reached; with every trigger off the unique key still holds.
+            assertThatThrownBy(() -> TX.executeWithoutResult(s -> RawLedger.allocationRow(JDBC, t, other, inv, 10,
+                    RawLedger.allocationKey(pay, inv))))
+                    .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("must be allocation/");
+            assertThatThrownBy(() -> tamperExpectingFailure("""
+                    INSERT INTO allocations (id, tenant_id, payment_id, invoice_id, amount_minor, currency, operation_key)
+                    VALUES (gen_random_uuid(), '%s', '%s', '%s', 10, 'USD', '%s')"""
+                    .formatted(t.value(), other, inv, RawLedger.allocationKey(pay, inv))))
                     .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("allocations_operation_key");
         }
 
@@ -341,9 +336,16 @@ class SchemaConstraintsIT extends PostgresTestSupport {
             TenantId t = newTenant();
             UUID inv = invoice(t, "inv-1", 100);
             UUID pay = payment(t, "pay-1", 100);
-            allocateConsistently(t, pay, inv, 40, "alloc-1");
-            // Fresh key, amounts within bounds, counters updated consistently: only the pair rule stops it.
-            assertThatThrownBy(() -> allocateConsistently(t, pay, inv, 40, "alloc-2-different-key"))
+            allocateConsistently(t, pay, inv, 40);
+            // A second allocation under the same deterministic key hits the unique keys ...
+            assertThatThrownBy(() -> allocateConsistently(t, pay, inv, 40))
+                    .isInstanceOf(DataIntegrityViolationException.class)
+                    .hasMessageMatching("(?s).*(allocations_one_per_payment_invoice|allocations_operation_key).*");
+            // ... and under a different key (refused by V5, so with every trigger off) only the pair rule stops it.
+            assertThatThrownBy(() -> tamperExpectingFailure("""
+                    INSERT INTO allocations (id, tenant_id, payment_id, invoice_id, amount_minor, currency, operation_key)
+                    VALUES (gen_random_uuid(), '%s', '%s', '%s', 40, 'USD', 'alloc-2-different-key')"""
+                    .formatted(t.value(), pay, inv)))
                     .isInstanceOf(DataIntegrityViolationException.class)
                     .hasMessageContaining("allocations_one_per_payment_invoice");
             assertThat(JDBC.sql("SELECT count(*) FROM allocations WHERE tenant_id = :t").param("t", t.value())
@@ -355,9 +357,9 @@ class SchemaConstraintsIT extends PostgresTestSupport {
             TenantId a = newTenant();
             UUID inv = invoice(a, "inv-1", 100);
             UUID pay = payment(a, "pay-1", 100);
-            allocateConsistently(a, pay, inv, 40, "alloc-1");
+            allocateConsistently(a, pay, inv, 40);
             TenantId b = newTenant();
-            assertThatCode(() -> allocateConsistently(b, payment(b, "pay-1", 100), invoice(b, "inv-1", 100), 40, "alloc-1"))
+            assertThatCode(() -> allocateConsistently(b, payment(b, "pay-1", 100), invoice(b, "inv-1", 100), 40))
                     .doesNotThrowAnyException();
         }
 
@@ -366,14 +368,12 @@ class SchemaConstraintsIT extends PostgresTestSupport {
             TenantId t = newTenant();
             UUID inv = invoice(t, "inv-1", 100);
             UUID pay = payment(t, "pay-1", 100);
-            allocateConsistently(t, pay, inv, 10, "alloc-1");
-            assertThatThrownBy(() -> JDBC.sql("UPDATE allocations SET amount_minor = 5 WHERE tenant_id = :t")
-                    .param("t", t.value()).update())
-                    .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("immutable");
-            assertThatThrownBy(() -> JDBC.sql("DELETE FROM allocations WHERE tenant_id = :t").param("t", t.value()).update())
-                    .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("immutable");
-            assertThatThrownBy(() -> JDBC.sql("TRUNCATE allocations CASCADE").update())
-                    .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("immutable");
+            allocateConsistently(t, pay, inv, 10);
+            assertDeniedToRuntimeAndRefusedForOwner(
+                    "UPDATE allocations SET amount_minor = 5 WHERE tenant_id = '" + t.value() + "'", "immutable");
+            assertDeniedToRuntimeAndRefusedForOwner(
+                    "DELETE FROM allocations WHERE tenant_id = '" + t.value() + "'", "immutable");
+            assertDeniedToRuntimeAndRefusedForOwner("TRUNCATE allocations CASCADE", "immutable");
         }
     }
 

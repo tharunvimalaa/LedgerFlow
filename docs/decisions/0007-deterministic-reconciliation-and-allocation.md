@@ -169,6 +169,12 @@ create a second financial effect. Refunds, fuzzy matching, REST endpoints and Ka
   The test fixtures will be adapted to it without weakening existing constraints. Until then,
   correctness comes from the service posting in the same transaction, and the audit detects any
   deviation.
+- **Update (1E.0, ADR-0008):** implemented as V5. The database now refuses at commit an
+  invoice or allocation without its exact journal, and any orphaned business journal. It refuses
+  at insert an allocation against an invoice the payment's reference does not name, and any
+  compensation of an issuance, allocation or real payment receipt journal. The services in this
+  ADR already satisfied every rule and are unchanged. They now run as the restricted
+  `ledgerflow_runtime` role.
 
 ## Consequences
 - Reconciliation is synchronous and per payment, and is never part of the ingestion transaction.

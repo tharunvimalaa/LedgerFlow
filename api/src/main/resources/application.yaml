@@ -2,15 +2,22 @@
 spring:
   application:
     name: ledgerflow-api
+  # ADR-0008: the application connects as the restricted runtime role and Flyway as the
+  # migration role, each with its own credentials. Both roles are created by the bootstrap
+  # script (infra/db/README.md). The defaults are local-only demo credentials for a disposable
+  # database, matching infra/compose.yaml and .env.example; they are not secrets.
   datasource:
-    # Matches infra/compose.yaml. Override with LEDGERFLOW_DB_URL / _USER / _PASSWORD.
     url: ${LEDGERFLOW_DB_URL:jdbc:postgresql://127.0.0.1:55432/ledgerflow}
-    username: ${LEDGERFLOW_DB_USER:ledgerflow}
-    password: ${LEDGERFLOW_DB_PASSWORD:ledgerflow-local-only}
+    username: ${LEDGERFLOW_DB_USER:ledgerflow_runtime}
+    password: ${LEDGERFLOW_DB_PASSWORD:ledgerflow-runtime-local-only}
     hikari:
       maximum-pool-size: 10
       connection-timeout: 5000
   flyway:
+    # A separate connection: never the application's pool, never the runtime role.
+    url: ${LEDGERFLOW_MIGRATION_URL:${LEDGERFLOW_DB_URL:jdbc:postgresql://127.0.0.1:55432/ledgerflow}}
+    user: ${LEDGERFLOW_MIGRATION_USER:ledgerflow_migrator}
+    password: ${LEDGERFLOW_MIGRATION_PASSWORD:ledgerflow-migrator-local-only}
     locations: classpath:db/migration
     validate-on-migrate: true
 

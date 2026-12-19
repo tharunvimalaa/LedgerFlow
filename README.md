@@ -27,12 +27,16 @@ export JAVA_HOME=$(/usr/libexec/java_home -v 25)   # macOS; elsewhere point JAVA
 ./mvnw verify                                       # unit + Testcontainers integration tests
 
 docker compose -f infra/compose.yaml up -d --wait   # PostgreSQL 18.7 on 127.0.0.1:55432
+# volume created before 1E.0 only, once, after review: infra/db/bootstrap-existing-volume.sh
 ./mvnw -pl api -am package -DskipTests
 java -jar api/target/ledgerflow-api-0.1.0-SNAPSHOT.jar
 curl http://127.0.0.1:8080/actuator/health
 
 docker compose -f infra/compose.yaml down           # stop (keeps data volume)
 ```
+
+The API connects as the restricted `ledgerflow_runtime` role and migrates as
+`ledgerflow_migrator`; neither is a superuser (ADR-0008, `infra/db/README.md`).
 
 Resetting local data is destructive: `docker compose -f infra/compose.yaml down -v` deletes the
 `ledgerflow-pgdata` volume. Only disposable synthetic data should ever be in it.

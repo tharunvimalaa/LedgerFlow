@@ -10,6 +10,7 @@ import dev.ledgerflow.domain.invoice.Invoice;
 import dev.ledgerflow.domain.invoice.InvoiceReference;
 import dev.ledgerflow.domain.invoice.InvoiceStatus;
 import dev.ledgerflow.domain.ledger.Allocation;
+import dev.ledgerflow.domain.ledger.OperationKeys;
 import dev.ledgerflow.domain.money.CurrencyCode;
 import dev.ledgerflow.domain.money.Money;
 import dev.ledgerflow.domain.payment.Payment;
@@ -20,6 +21,7 @@ import dev.ledgerflow.domain.payment.PaymentSubmission;
 import dev.ledgerflow.domain.payment.ReconciliationState;
 import dev.ledgerflow.domain.reconciliation.ExceptionReason;
 import dev.ledgerflow.domain.reconciliation.ReconciliationIssue;
+import java.time.Clock;
 import java.time.Instant;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -35,6 +37,15 @@ class RepositoriesIT extends PostgresTestSupport {
     private final PaymentEventRepository events = new PaymentEventRepository(JDBC);
     private final AllocationRepository allocations = new AllocationRepository(JDBC);
     private final ReconciliationIssueRepository issues = new ReconciliationIssueRepository(JDBC);
+    private final PostingService posting = new PostingService(JDBC, Clock.systemUTC());
+
+    /** Since V5 an invoice commits only with its issuance journal, so the round trips post it too. */
+    private void insertIssued(Invoice invoice) {
+        TX.executeWithoutResult(s -> {
+            invoices.insert(invoice);
+            posting.postInvoiceIssued(invoice);
+        });
+    }
 
     private static Money usd(long minor) {
         return Money.ofMinor(minor, CurrencyCode.USD);
@@ -65,7 +76,7 @@ class RepositoriesIT extends PostgresTestSupport {
     void invoiceRoundTripAndTenantScopedLookup() {
         TenantId t = newTenant();
         Invoice inv = newInvoice(t, "inv-000001", 125_000);
-        invoices.insert(inv);
+        insertIssued(inv);
 
         assertThat(invoices.findById(t, inv.id())).contains(inv);
         assertThat(invoices.findByIdentity(t, "billing", "inv-000001")).contains(inv);
@@ -77,8 +88,8 @@ class RepositoriesIT extends PostgresTestSupport {
         TenantId t = newTenant();
         Invoice zeta = Invoice.issue(Ids.newId(), t, "zeta", "inv-1", usd(10), T0, null, HASH);
         Invoice alpha = Invoice.issue(Ids.newId(), t, "alpha", "inv-1", usd(20), T0, null, HASH);
-        invoices.insert(zeta);
-        invoices.insert(alpha);
+        insertIssued(zeta);
+        insertIssued(alpha);
         assertThat(invoices.findByReference(t, InvoiceReference.qualified("alpha", "inv-1"))).contains(alpha);
         assertThat(invoices.findByReference(t, InvoiceReference.qualified("zeta", "inv-1"))).contains(zeta);
         assertThat(invoices.findByReference(t, InvoiceReference.qualified("other", "inv-1"))).isEmpty();
@@ -87,7 +98,7 @@ class RepositoriesIT extends PostgresTestSupport {
     @Test
     void unqualifiedReferenceIsNeverLookedUp() {
         TenantId t = newTenant();
-        invoices.insert(Invoice.issue(Ids.newId(), t, "billing", "inv-1", usd(10), T0, null, HASH));
+        insertIssued(Invoice.issue(Ids.newId(), t, "billing", "inv-1", usd(10), T0, null, HASH));
         assertThatThrownBy(() -> invoices.findByReference(t, InvoiceReference.unqualified("inv-1")))
                 .isInstanceOf(IllegalArgumentException.class);
     }
@@ -104,7 +115,7 @@ class RepositoriesIT extends PostgresTestSupport {
     void optimisticVersionCheckOnInvoiceUpdate() {
         TenantId t = newTenant();
         Invoice inv = newInvoice(t, "inv-1", 100);
-        invoices.insert(inv);
+        insertIssued(inv);
         Invoice next = inv.withAllocation(usd(40));
         assertThat(invoices.updateAllocation(next, 99)).as("stale version").isFalse();
     }
@@ -151,12 +162,14 @@ class RepositoriesIT extends PostgresTestSupport {
         TenantId t = newTenant();
         Invoice inv = newInvoice(t, "inv-1", 1_000);
         Payment pay = newPayment(t, "pay-1", billing("inv-1"), 600);
-        invoices.insert(inv);
+        insertIssued(inv);
         payments.insert(pay);
 
-        Allocation alloc = new Allocation(Ids.newId(), t, pay.id(), inv.id(), usd(600), "alloc/ledgersim/pay-1/1", T0);
+        Allocation alloc = new Allocation(Ids.newId(), t, pay.id(), inv.id(), usd(600),
+                OperationKeys.allocation(pay.id(), inv.id()), T0);
         TX.executeWithoutResult(s -> {
             allocations.insert(alloc);
+            posting.postAllocation(alloc);
             assertThat(invoices.updateAllocation(inv.withAllocation(usd(600)), inv.version())).isTrue();
             assertThat(payments.update(pay.withApplication(usd(600)), pay.version())).isTrue();
         });

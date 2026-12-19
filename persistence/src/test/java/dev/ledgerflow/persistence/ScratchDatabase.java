@@ -1,14 +1,14 @@
 package dev.ledgerflow.persistence;
 
 import java.time.Clock;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 import javax.sql.DataSource;
 import org.flywaydb.core.Flyway;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.testcontainers.postgresql.PostgreSQLContainer;
 
 /**
  * A brand-new, fully migrated database in the test container, dropped on {@link #close()}. Used
@@ -31,15 +31,30 @@ final class ScratchDatabase implements AutoCloseable {
     final BusinessPostingAudit audit;
     final LedgerAudit ledgerAudit;
 
-    private final JdbcClient admin;
+    /** The table owner (migration role) of this database: not a superuser. */
+    final JdbcClient owner;
+    private final DataSource ownerDs;
 
-    ScratchDatabase(PostgreSQLContainer postgres, JdbcClient admin, String prefix) {
-        this.admin = admin;
+    /** Every V5 trigger, as "table trigger". */
+    static final List<String> V5_TRIGGERS = List.of(
+            "invoices invoices_require_issuance_journal",
+            "allocations allocations_match_payment_reference",
+            "allocations allocations_require_journal",
+            "journal_transactions journal_transactions_business_kind",
+            "journal_transactions journal_transactions_require_owner");
+    /** The bootstrap administrator (superuser) connected to this database. */
+    final JdbcClient admin;
+
+    /** Bootstraps and migrates exactly as production does; {@link #jdbc} is the runtime role. */
+    ScratchDatabase(String prefix) {
         this.name = prefix + "_" + ProcessHandle.current().pid() + "_" + SEQ.incrementAndGet();
-        admin.sql("CREATE DATABASE " + name).update();
-        DataSource ds = new DriverManagerDataSource("jdbc:postgresql://" + postgres.getHost() + ":"
-                + postgres.getMappedPort(5432) + "/" + name, postgres.getUsername(), postgres.getPassword());
-        Flyway.configure().dataSource(ds).load().migrate();
+        PostgresTestSupport.ADMIN.sql("CREATE DATABASE " + name).update();
+        PostgresTestSupport.bootstrap(name);
+        this.ownerDs = PostgresTestSupport.migratorDataSource(name);
+        Flyway.configure().dataSource(ownerDs).load().migrate();
+        this.owner = JdbcClient.create(ownerDs);
+        this.admin = JdbcClient.create(PostgresTestSupport.adminDataSource(name));
+        DataSource ds = PostgresTestSupport.runtimeDataSource(name);
         this.jdbc = JdbcClient.create(ds);
         this.txm = new DataSourceTransactionManager(ds);
         this.tx = new TransactionTemplate(txm);
@@ -53,16 +68,44 @@ final class ScratchDatabase implements AutoCloseable {
         this.ledgerAudit = new LedgerAudit(jdbc);
     }
 
-    /** Runs {@code sql} with every trigger (and so every V2-V4 guard) disabled: superuser tampering. */
+    /**
+     * Runs {@code sql} as the superuser with every trigger (and so every V2-V5 guard) disabled:
+     * tampering the runtime role cannot do (see RuntimeRoleIT). CHECK, unique and FK constraints
+     * still apply.
+     */
     void tamper(String sql) {
-        tx.executeWithoutResult(s -> {
-            jdbc.sql("SET LOCAL session_replication_role = replica").update();
-            jdbc.sql(sql).update();
+        DataSource ds = PostgresTestSupport.adminDataSource(name);
+        new TransactionTemplate(new DataSourceTransactionManager(ds)).executeWithoutResult(s -> {
+            JdbcClient superuser = JdbcClient.create(ds);
+            superuser.sql("SET LOCAL session_replication_role = replica").update();
+            superuser.sql(sql).update();
         });
+    }
+
+    /**
+     * Commits {@code work} as the table owner with only the V5 triggers disabled, so a defect V5
+     * refuses can still be staged for the audit while every V2-V4 guard stays active. The
+     * runtime role cannot do this (see RuntimeRoleIT). The triggers are re-enabled afterwards.
+     */
+    void withV5ChecksDisabled(Consumer<JdbcClient> work) {
+        try {
+            new TransactionTemplate(new DataSourceTransactionManager(ownerDs)).executeWithoutResult(s -> {
+                for (String trigger : V5_TRIGGERS) {
+                    String[] parts = trigger.split(" ");
+                    owner.sql("ALTER TABLE " + parts[0] + " DISABLE TRIGGER " + parts[1]).update();
+                }
+                work.accept(owner);
+            });
+        } finally {
+            for (String trigger : V5_TRIGGERS) {
+                String[] parts = trigger.split(" ");
+                owner.sql("ALTER TABLE " + parts[0] + " ENABLE TRIGGER " + parts[1]).update();
+            }
+        }
     }
 
     @Override
     public void close() {
-        admin.sql("DROP DATABASE IF EXISTS " + name + " WITH (FORCE)").update();
+        PostgresTestSupport.ADMIN.sql("DROP DATABASE IF EXISTS " + name + " WITH (FORCE)").update();
     }
 }
