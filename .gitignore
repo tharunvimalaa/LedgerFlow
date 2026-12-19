@@ -1,0 +1,33 @@
+# Build output
+target/
+*.class
+*.log
+
+# Maven wrapper downloads (the wrapper scripts and properties ARE committed)
+.mvn/wrapper/maven-wrapper.jar
+
+# IDEs / OS
+.idea/
+*.iml
+.vscode/
+.DS_Store
+
+# Local environment and secrets: never commit
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Generated or downloaded datasets: never commit (see blueprint section 7)
+data/
+datasets/
+*.parquet
+*.jsonl.gz
+ledgersim/out/
+
+# Benchmark scratch output (curated results go in docs/benchmark-results/)
+benchmarks/out/
+
+# Claude Code local settings
+.claude/settings.local.json

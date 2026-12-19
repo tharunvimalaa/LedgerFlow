@@ -1,0 +1,32 @@
+# Local demo configuration. Synthetic data only; never point this at real financial data.
+spring:
+  application:
+    name: ledgerflow-api
+  datasource:
+    # Matches infra/compose.yaml. Override with LEDGERFLOW_DB_URL / _USER / _PASSWORD.
+    url: ${LEDGERFLOW_DB_URL:jdbc:postgresql://127.0.0.1:55432/ledgerflow}
+    username: ${LEDGERFLOW_DB_USER:ledgerflow}
+    password: ${LEDGERFLOW_DB_PASSWORD:ledgerflow-local-only}
+    hikari:
+      maximum-pool-size: 10
+      connection-timeout: 5000
+  flyway:
+    locations: classpath:db/migration
+    validate-on-migrate: true
+
+server:
+  # Loopback only: the API has no authentication and must not be exposed to a network.
+  address: 127.0.0.1
+  port: ${LEDGERFLOW_API_PORT:8080}
+  shutdown: graceful
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      show-details: always
+      probes:
+        enabled: true

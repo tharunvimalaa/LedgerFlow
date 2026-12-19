@@ -1,0 +1,45 @@
+# LedgerFlow local infrastructure. Disposable, synthetic data only.
+# Usage (from repo root):  docker compose -f infra/compose.yaml up -d --wait
+#
+# Ports bind to 127.0.0.1 only. Host port 55432 avoids clashing with other local
+# PostgreSQL instances (5432, Supabase 54322). Kafka, observability, analytics and
+# chaos profiles are added in later stages.
+name: ledgerflow
+
+services:
+  postgres:
+    image: postgres:18.7-trixie   # keep in sync with ledgerflow.postgres.image in pom.xml
+    container_name: ledgerflow-postgres
+    environment:
+      POSTGRES_DB: ledgerflow
+      POSTGRES_USER: ${LEDGERFLOW_DB_USER:-ledgerflow}
+      # Local-only demo credential for a disposable database; not a secret.
+      POSTGRES_PASSWORD: ${LEDGERFLOW_DB_PASSWORD:-ledgerflow-local-only}
+      POSTGRES_INITDB_ARGS: --data-checksums
+    ports:
+      - "127.0.0.1:${LEDGERFLOW_DB_PORT:-55432}:5432"
+    volumes:
+      # PostgreSQL 18+ images keep PGDATA under /var/lib/postgresql/<major>/docker.
+      - ledgerflow-pgdata:/var/lib/postgresql
+    # Durability settings are left at PostgreSQL defaults (fsync, synchronous_commit on).
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d ledgerflow"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: 1g
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    restart: unless-stopped
+
+volumes:
+  ledgerflow-pgdata:
+    name: ledgerflow-pgdata
