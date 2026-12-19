@@ -1,0 +1,3548 @@
+{
+ "api": {
+  "bound": "127.0.0.1",
+  "jar_sha256": "84d5567fd5d2f9652500ac40f0ca01e63e81f04995ce633bf63801559e43b45e",
+  "jvm_options": [
+   "-Xms512m",
+   "-Xmx1g",
+   "-Xlog:gc:file=<repo>/benchmarks/out/20261219t152637-e956/gc.log:utc"
+  ],
+  "port": 59707,
+  "stop": {
+   "api": {
+    "exit": 143,
+    "stopped": true
+   }
+  }
+ },
+ "business": {
+  "allocations": 11582,
+  "conflicting_payment_deliveries": 128,
+  "event_id_conflicts_recorded": 264,
+  "http_deliveries": 24000,
+  "legitimate_duplicate_payment_deliveries": 272,
+  "note": "deliveries (HTTP requests) are not unique payments: duplicates and conflicts are deliveries that create no second financial effect. Awaiting-invoice payments are a legitimate resting state.",
+  "open_review_items": 2629,
+  "payments_awaiting_invoice_at_end": 652,
+  "payments_needing_review_at_end": 2365,
+  "unique_accepted_payments": 13295,
+  "unique_invoices": 9445
+ },
+ "cleanup": {
+  "api": {
+   "api": {
+    "exit": 143,
+    "stopped": true
+   }
+  },
+  "database": {
+   "container": "ledgerflow-bench-20261219t152637-e956",
+   "removed_container": true,
+   "removed_volume": true,
+   "verified_gone": true,
+   "volume": "ledgerflow-bench-20261219t152637-e956"
+  },
+  "jar_copy_removed": true
+ },
+ "cleanup_verified": true,
+ "command": [
+  "/opt/homebrew/opt/python@3.14/bin/python3.14",
+  "-m",
+  "ledgerbench",
+  "run",
+  "--events",
+  "24000",
+  "--rate",
+  "250",
+  "--warmup",
+  "20",
+  "--duration",
+  "60",
+  "--label",
+  "calac-250-b",
+  "--kind",
+  "exploratory"
+ ],
+ "config": {
+  "args": {
+   "command": "run",
+   "db_cpus": "2",
+   "db_memory": "1g",
+   "distribution": "skewed",
+   "drain_timeout": 120.0,
+   "duration": 60.0,
+   "events": "24000",
+   "inject_guard_fault": null,
+   "inject_kill_api_after": null,
+   "kind": "exploratory",
+   "kind_note": "Not a headline result.",
+   "label": "calac-250-b",
+   "max_backlog": 2000,
+   "max_problems": 50,
+   "max_run_s": null,
+   "max_shed": 100000,
+   "out_dir": "<repo>/benchmarks/out",
+   "pool": null,
+   "rate": 250.0,
+   "retries": 0,
+   "sample_interval": 3.0,
+   "seed": 20261219,
+   "tenants": 5,
+   "timeout": 30.0,
+   "warmup": 20.0,
+   "workers": 16,
+   "xms": "512m",
+   "xmx": "1g"
+  },
+  "database_container": {
+   "cpus": "2",
+   "memory": "1g"
+  },
+  "drain_timeout_s": 120.0,
+  "hikari_pool": "default (10)",
+  "jvm": {
+   "xms": "512m",
+   "xmx": "1g"
+  },
+  "load": {
+   "backoff": 0.2,
+   "duration_s": 60.0,
+   "max_backlog": 2000,
+   "max_problems": 50,
+   "max_run_s": null,
+   "max_shed": 100000,
+   "measure_n": 15000,
+   "rate": 250.0,
+   "retries": 0,
+   "timeout": 30.0,
+   "warmup_n": 5000,
+   "warmup_s": 20.0,
+   "workers": 16
+  },
+  "sampler_interval_s": 3.0
+ },
+ "correctness": {
+  "checks": [
+   "LedgerSim dashboards vs truth.json",
+   "FinancialValidation.validateFinal per tenant",
+   "BusinessPostingAudit per tenant",
+   "LedgerAudit (whole database)",
+   "row counts vs truth.json",
+   "delivery responses vs expected.jsonl"
+  ],
+  "dashboard_differences": 0,
+  "dashboard_examples": [],
+  "java_application_session_settings": {
+   "current_user_name": "ledgerflow_runtime",
+   "fsync": "on",
+   "full_page_writes": "on",
+   "is_superuser": "off",
+   "session_replication_role": "origin",
+   "synchronous_commit": "on"
+  },
+  "java_application_session_settings_ok": true,
+  "java_findings_sample": [],
+  "java_ledger_audit_violations": {},
+  "java_tenants_checked": 5,
+  "java_total_findings": 0,
+  "performed_after_drain": true
+ },
+ "database": {
+  "clock_offset_rtt_s": 0.0469,
+  "clock_offset_s": 0.0178,
+  "counts_at_end": {
+   "allocations": 11582,
+   "ingest_by_status": {
+    "CONFLICT": 128,
+    "DUPLICATE_PAYMENT": 272,
+    "PROCESSED": 13295
+   },
+   "invoices": 9445,
+   "journals": {
+    "ALLOCATION": 11582,
+    "INVOICE_ISSUED": 9445,
+    "PAYMENT_RECEIVED": 13295
+   },
+   "open_review_items": 2629,
+   "open_review_items_by_reason": {
+    "CONFLICTING_DUPLICATE": 128,
+    "EVENT_ID_CONFLICT": 136,
+    "MISSING_REFERENCE": 434,
+    "OVERPAYMENT": 1521,
+    "UNQUALIFIED_REFERENCE": 410
+   },
+   "payment_ingest_conflicts": 264,
+   "payment_states": {
+    "AWAITING_INVOICE": 652,
+    "NEEDS_REVIEW": 2365,
+    "RECONCILED": 10278
+   },
+   "payments": 13295
+  },
+  "engine_counter_delta_run": {
+   "database": {
+    "blks_hit": 212847410.0,
+    "blks_read": 64.0,
+    "conflicts": 0.0,
+    "deadlocks": 0.0,
+    "temp_files": 0.0,
+    "tup_inserted": 153054.0,
+    "tup_updated": 77682.0,
+    "xact_commit": 142970.0,
+    "xact_rollback": 0.0
+   },
+   "io": {
+    "fsyncs": 40728.0,
+    "read_bytes": 3973120.0,
+    "reads": 266.0,
+    "write_bytes": 595509248.0,
+    "writes": 40750.0
+   },
+   "wal": {
+    "wal_buffers_full": 0.0,
+    "wal_bytes": 127448534.0,
+    "wal_fpi": 84.0,
+    "wal_records": 1216663.0
+   }
+  },
+  "reconciliation_latency_proxy_ms": {
+   "basis": "difference of transaction start times (created_at = now()), not commit times",
+   "groups": {
+    "invoice_after_payment": {
+     "count": 5129,
+     "max_ms": 294.802,
+     "p50_ms": 8.203,
+     "p95_ms": 85.003,
+     "p99_ms": 118.975
+    },
+    "payment_after_invoice": {
+     "count": 6453,
+     "max_ms": 97.681,
+     "p50_ms": 6.983,
+     "p95_ms": 67.608,
+     "p99_ms": 80.47
+    }
+   }
+  },
+  "work_started_in_window_proxy": {
+   "allocations": 6567,
+   "financial_operations_started_per_s_proxy": 323.35,
+   "first_journal_epoch": 1797719203.128844,
+   "invoices": 5318,
+   "journals": {
+    "ALLOCATION": 6564,
+    "INVOICE_ISSUED": 5318,
+    "PAYMENT_RECEIVED": 7519
+   },
+   "journals_total": 19401,
+   "last_journal_epoch": 1797719299.28673,
+   "note": "PROXY: journals (invoice issued, payment received, allocation; one financial effect each) that are now committed and whose transaction STARTED in the window (created_at = now() = transaction start). Not exact commit throughput, and not the same as HTTP responses per second.",
+   "payments": 7518,
+   "window_seconds": 60.0
+  }
+ },
+ "database_settings": {
+  "application_session": {
+   "can_disable_triggers_on_payments": false,
+   "current_user": "ledgerflow_runtime",
+   "default_transaction_read_only": "off",
+   "fsync": "on",
+   "full_page_writes": "on",
+   "is_superuser": "off",
+   "session_replication_role": "origin",
+   "synchronous_commit": "on"
+  },
+  "applied_migrations": 5,
+  "auto_conf_overrides": [],
+  "checkpoint_timeout": "5min",
+  "data_checksums": "on",
+  "failed_migrations": 0,
+  "fsync": "on",
+  "full_page_writes": "on",
+  "max_connections": "100",
+  "max_wal_size": "1GB",
+  "overrides": [],
+  "roles": {
+   "ledgerflow_migrator": {
+    "rolbypassrls": false,
+    "rolcanlogin": true,
+    "rolcreatedb": false,
+    "rolcreaterole": false,
+    "rolreplication": false,
+    "rolsuper": false
+   },
+   "ledgerflow_runtime": {
+    "rolbypassrls": false,
+    "rolcanlogin": true,
+    "rolcreatedb": false,
+    "rolcreaterole": false,
+    "rolreplication": false,
+    "rolsuper": false
+   }
+  },
+  "runtime_forbidden_privileges": [],
+  "runtime_memberships": [],
+  "runtime_owned_relations": 0,
+  "shared_buffers": "128MB",
+  "synchronous_commit": "on",
+  "triggers": [
+   {
+    "constraint": true,
+    "enabled": "O",
+    "function": "ledger_invoice_require_issuance",
+    "name": "invoices_require_issuance_journal",
+    "table": "invoices"
+   },
+   {
+    "constraint": false,
+    "enabled": "O",
+    "function": "ledger_reject_mutation",
+    "name": "invoices_no_delete",
+    "table": "invoices"
+   },
+   {
+    "constraint": false,
+    "enabled": "O",
+    "function": "ledger_invoice_identity_immutable",
+    "name": "invoices_identity_immutable",
+    "table": "invoices"
+   },
+   {
+    "constraint": true,
+    "enabled": "O",
+    "function": "ledger_verify_allocation_trigger",
+    "name": "invoices_verify_allocation_totals",
+    "table": "invoices"
+   },
+   {
+    "constraint": false,
+    "enabled": "O",
+    "function": "ledger_reject_mutation",
+    "name": "payment_ingest_no_truncate",
+    "table": "payment_ingest"
+   },
+   {
+    "constraint": false,
+    "enabled": "O",
+    "function": "ledger_reject_mutation",
+    "name": "payment_ingest_no_delete",
+    "table": "payment_ingest"
+   },
+   {
+    "constraint": false,
+    "enabled": "O",
+    "function": "ledger_payment_ingest_resolve",
+    "name": "payment_ingest_resolve_once",
+    "table": "payment_ingest"
+   },
+   {
+    "constraint": false,
+    "enabled": "O",
+    "function": "ledger_payment_ingest_before_insert",
+    "name": "payment_ingest_insert_received",
+    "table": "payment_ingest"
+   },
+   {
+    "constraint": true,
+    "enabled": "O",
+    "function": "ledger_allocation_require_journal",
+    "name": "allocations_require_journal",
+    "table": "allocations"
+   },
+   {
+    "constraint": false,
+    "enabled": "O",
+    "function": "ledger_allocation_before_insert",
+    "name": "allocations_match_payment_reference",
+    "table": "allocations"
+   },
+   {
+    "constraint": true,
+    "enabled": "O",
+    "function": "ledger_verify_allocation_trigger",
+    "name": "allocations_verify_totals",
+    "table": "allocations"
+   },
+   {
+    "constraint": false,
+    "enabled": "O",
+    "function": "ledger_reject_mutation",
+    "name": "allocations_immutable_truncate",
+    "table": "allocations"
+   },
+   {
+    "constraint": false,
+    "enabled": "O",
+    "function": "ledger_reject_mutation",
+    "name": "allocations_immutable_row",
+    "table": "allocations"
+   },
+   {
+    "constraint": true,
+    "enabled": "O",
+    "function": "ledger_journal_require_owner",
+    "name": "journal_transactions_require_owner",
+    "table": "journal_transactions"
+   },
+   {
+    "constraint": false,
+    "enabled": "O",
+    "function": "ledger_journal_kind_before_insert",
+    "name": "journal_transactions_business_kind",
+    "table": "journal_transactions"
+   },
+   {
+    "constraint": false,
+    "enabled": "O",
+    "function": "ledger_reject_mutation",
+    "name": "journal_transactions_no_truncate",
+    "table": "journal_transactions"
+   },
+   {
+    "constraint": false,
+    "enabled": "O",
+    "function": "ledger_reject_mutation",
+    "name": "journal_transactions_no_delete",
+    "table": "journal_transactions"
+   },
+   {
+    "constraint": true,
+    "enabled": "O",
+    "function": "ledger_journal_require_sealed",
+    "name": "journal_transactions_sealed_before_commit",
+    "table": "journal_transactions"
+   },
+   {
+    "constraint": false,
+    "enabled": "O",
+    "function": "ledger_journal_seal",
+    "name": "journal_transactions_seal",
+    "table": "journal_transactions"
+   },
+   {
+    "constraint": false,
+    "enabled": "O",
+    "function": "ledger_journal_before_insert",
+    "name": "journal_transactions_insert_unsealed",
+    "table": "journal_transactions"
+   },
+   {
+    "constraint": false,
+    "enabled": "O",
+    "function": "ledger_reject_mutation",
+    "name": "payments_no_delete",
+    "table": "payments"
+   },
+   {
+    "constraint": false,
+    "enabled": "O",
+    "function": "ledger_payment_identity_immutable",
+    "name": "payments_identity_immutable",
+    "table": "payments"
+   },
+   {
+    "constraint": true,
+    "enabled": "O",
+    "function": "ledger_verify_allocation_trigger",
+    "name": "payments_verify_allocation_totals",
+    "table": "payments"
+   },
+   {
+    "constraint": false,
+    "enabled": "O",
+    "function": "ledger_reject_mutation",
+    "name": "payment_ingest_conflicts_immutable_truncate",
+    "table": "payment_ingest_conflicts"
+   },
+   {
+    "constraint": false,
+    "enabled": "O",
+    "function": "ledger_reject_mutation",
+    "name": "payment_ingest_conflicts_immutable_row",
+    "table": "payment_ingest_conflicts"
+   },
+   {
+    "constraint": false,
+    "enabled": "O",
+    "function": "ledger_reject_mutation",
+    "name": "journal_lines_immutable_truncate",
+    "table": "journal_lines"
+   },
+   {
+    "constraint": false,
+    "enabled": "O",
+    "function": "ledger_reject_mutation",
+    "name": "journal_lines_immutable_row",
+    "table": "journal_lines"
+   },
+   {
+    "constraint": false,
+    "enabled": "O",
+    "function": "ledger_journal_line_before_insert",
+    "name": "journal_lines_insert_unsealed_only",
+    "table": "journal_lines"
+   }
+  ],
+  "version": "PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5) on aarch64-unknown-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit",
+  "wal_sync_method": "fdatasync"
+ },
+ "dataset": {
+  "cache": "reused",
+  "counts": {
+   "events": 24000,
+   "events_by_tenant": {
+    "bench-t0001": 10632,
+    "bench-t0002": 5256,
+    "bench-t0003": 3428,
+    "bench-t0004": 2694,
+    "bench-t0005": 1990
+   },
+   "invoice_requests": 9749,
+   "payment_events": 14251,
+   "scenarios": 10204,
+   "scenarios_by_kind": {
+    "exact": 3816,
+    "invoice_only": 705,
+    "missing_ref": 434,
+    "multi": 1420,
+    "multi_over": 589,
+    "no_invoice": 652,
+    "overpay": 715,
+    "partial": 1463,
+    "unqualified_ref": 410
+   }
+  },
+  "distribution": "skewed",
+  "events": 24000,
+  "files": {
+   "events.jsonl": {
+    "bytes": 7715370,
+    "lines": 24000,
+    "sha256": "52ebafbab5a5ab3fb3f20d4719252bae6e98adf7e719859fd685b0662c39e18d"
+   },
+   "expected.jsonl": {
+    "bytes": 2514899,
+    "lines": 24000,
+    "sha256": "76f51df1b4935199f4b4ffae862eec27da88c31e0d2282ce77272bffabc0fd24"
+   },
+   "truth.json": {
+    "bytes": 11596,
+    "lines": 470,
+    "sha256": "a2714f17b14ae5e4ff7ab68544091996a107cc7a0ced7d80879aea1fd50d614e"
+   }
+  },
+  "generator": {
+   "name": "ledgersim",
+   "version": "1.0.1"
+  },
+  "git_policy": "generated datasets live under benchmarks/out/ (git-ignored); only these checksums are kept",
+  "path": "<repo>/benchmarks/out/datasets/24000-8b78ad645b82",
+  "seed": 20261219,
+  "tenants": [
+   "bench-t0001",
+   "bench-t0002",
+   "bench-t0003",
+   "bench-t0004",
+   "bench-t0005"
+  ],
+  "workload": {
+   "conflict_event_rate": 0.01,
+   "conflict_invoice_rate": 0.01,
+   "conflict_payment_rate": 0.01,
+   "days": 90,
+   "distribution": "skewed",
+   "duplicate_event_rate": 0.03,
+   "duplicate_invoice_rate": 0.02,
+   "duplicate_payment_rate": 0.02,
+   "early_rate": 0.08,
+   "events": 24000,
+   "invoice_sources": [
+    "billing",
+    "legacy-erp"
+   ],
+   "kind_weights": [
+    [
+     "exact",
+     38
+    ],
+    [
+     "partial",
+     14
+    ],
+    [
+     "multi",
+     14
+    ],
+    [
+     "multi_over",
+     6
+    ],
+    [
+     "overpay",
+     7
+    ],
+    [
+     "missing_ref",
+     4
+    ],
+    [
+     "unqualified_ref",
+     4
+    ],
+    [
+     "no_invoice",
+     6
+    ],
+    [
+     "invoice_only",
+     7
+    ]
+   ],
+   "large_amount_rate": 0.002,
+   "max_amount_minor": 5000000,
+   "min_amount_minor": 1000,
+   "payment_sources": [
+    "ledgersim",
+    "bank-feed"
+   ],
+   "reorder_window": 32,
+   "seed": 20261219,
+   "skew": 1,
+   "start": "2026-01-01T00:00:00Z",
+   "tenant_prefix": "bench",
+   "tenants": 5
+  },
+  "workload_sha256": "8b78ad645b82d16b1e87c9eeac9432a06eb8a135fd6f50903246a788846de956"
+ },
+ "docker": {
+  "Architecture": "aarch64",
+  "Driver": "overlayfs",
+  "MemTotal": 8319770624,
+  "NCPU": 8,
+  "OperatingSystem": "Docker Desktop",
+  "ServerVersion": "29.8.0",
+  "database_container": {
+   "cpus_limit": 2.0,
+   "image": "postgres:18.7-trixie",
+   "image_id": "sha256:3eab16bcc9f03c3cda15c4195d98f241677556ca95ade20ead13fabb1c089ac9",
+   "memory_limit_bytes": 1073741824
+  }
+ },
+ "drain": {
+  "criterion": "pending_evaluation = 0, unresolved_ingest = 0 and no active transaction, on 3 consecutive polls 0.25s apart",
+  "drained": true,
+  "final": {
+   "active_transactions": 0,
+   "awaiting_invoice": 652,
+   "pending_evaluation": 0,
+   "unresolved_ingest": 0
+  },
+  "seconds": 0.717,
+  "total_after_last_arrival_s": 0.976
+ },
+ "eligible_for_publication": true,
+ "finished_utc": "2026-12-19T22:28:28Z",
+ "hardware": {
+  "cpu": "Apple M3",
+  "disk": "/dev/disk3s5   482797652 320839644 115767808    74% 1929230 1157678080    0%   /System/Volumes/Data",
+  "logical_cpus": 8,
+  "machine": "arm64",
+  "memory_bytes": 25769803776,
+  "os": "15.6",
+  "physical_cpus": 8,
+  "power_note": "laptop-class hardware: thermal and power management are not controlled",
+  "python": "3.14.6",
+  "system": "macOS-15.6-arm64-arm-64bit-Mach-O"
+ },
+ "harness_version": "1.1.0",
+ "headline_numbers": false,
+ "interpretation": "Not a headline result.",
+ "jvm": {
+  "gc_measurement_window": {
+   "max_pause_ms": 12.649,
+   "pauses": 4,
+   "total_pause_ms": 40.811
+  },
+  "gc_whole_run": {
+   "max_pause_ms": 12.649,
+   "pauses": 17,
+   "total_pause_ms": 85.352
+  },
+  "prometheus_after": {
+   "prometheus": {
+    "hikaricp_connections_acquire_seconds_count": 100497.0,
+    "hikaricp_connections_acquire_seconds_max": 0.175,
+    "hikaricp_connections_acquire_seconds_sum": 213.361,
+    "hikaricp_connections_active": 0.0,
+    "hikaricp_connections_idle": 10.0,
+    "hikaricp_connections_max": 10.0,
+    "hikaricp_connections_pending": 0.0,
+    "hikaricp_connections_timeout_total": 0.0,
+    "jvm_gc_pause_seconds_count": 8.0,
+    "jvm_gc_pause_seconds_max": 0.012,
+    "jvm_gc_pause_seconds_sum": 0.065,
+    "jvm_memory_max_bytes": 1073741822.0,
+    "jvm_memory_used_bytes": 112973696.0,
+    "jvm_threads_live_threads": 30.0,
+    "process_cpu_usage": 0.03563894071659975,
+    "system_cpu_usage": 0.4531457947339579
+   }
+  },
+  "prometheus_before": {
+   "prometheus": {
+    "hikaricp_connections_acquire_seconds_count": 15.0,
+    "hikaricp_connections_acquire_seconds_max": 0.0,
+    "hikaricp_connections_acquire_seconds_sum": 0.0,
+    "hikaricp_connections_active": 0.0,
+    "hikaricp_connections_idle": 10.0,
+    "hikaricp_connections_max": 10.0,
+    "hikaricp_connections_pending": 0.0,
+    "hikaricp_connections_timeout_total": 0.0,
+    "jvm_memory_max_bytes": 1073741822.0,
+    "jvm_memory_used_bytes": 122527456.0,
+    "jvm_threads_live_threads": 25.0,
+    "process_cpu_usage": 0.0,
+    "system_cpu_usage": 0.0
+   }
+  }
+ },
+ "kind": "exploratory",
+ "label": "calac-250-b",
+ "load": {
+  "aborted": false,
+  "aborted_for_overload": false,
+  "arrivals": {
+   "measure": 15000,
+   "scheduled": 24000,
+   "tail": 4000,
+   "warmup": 5000
+  },
+  "backlog": {
+   "allowance": 75.0,
+   "at_window_end": 1440,
+   "at_window_start": 0,
+   "criterion": "growth and slope x window must not exceed max(workers, 0.5% of window arrivals)",
+   "growth_over_window": 1228.65,
+   "max_in_window": 1440,
+   "mean_first_tenth": 0.22,
+   "mean_in_window": 289.62,
+   "mean_last_tenth": 1228.87,
+   "sample_interval_s": 0.25,
+   "samples": 382,
+   "series": [
+    [
+     0.01,
+     0,
+     0
+    ],
+    [
+     0.26,
+     4,
+     0
+    ],
+    [
+     0.51,
+     1,
+     0
+    ],
+    [
+     0.76,
+     0,
+     0
+    ],
+    [
+     1.01,
+     0,
+     0
+    ],
+    [
+     1.27,
+     0,
+     0
+    ],
+    [
+     1.52,
+     0,
+     0
+    ],
+    [
+     1.77,
+     0,
+     0
+    ],
+    [
+     2.02,
+     1,
+     0
+    ],
+    [
+     2.27,
+     0,
+     0
+    ],
+    [
+     2.52,
+     0,
+     0
+    ],
+    [
+     2.77,
+     0,
+     0
+    ],
+    [
+     3.02,
+     1,
+     0
+    ],
+    [
+     3.27,
+     0,
+     0
+    ],
+    [
+     3.52,
+     1,
+     0
+    ],
+    [
+     3.77,
+     0,
+     0
+    ],
+    [
+     4.03,
+     0,
+     0
+    ],
+    [
+     4.28,
+     0,
+     0
+    ],
+    [
+     4.53,
+     1,
+     0
+    ],
+    [
+     4.79,
+     0,
+     0
+    ],
+    [
+     5.04,
+     1,
+     0
+    ],
+    [
+     5.29,
+     1,
+     0
+    ],
+    [
+     5.54,
+     0,
+     0
+    ],
+    [
+     5.79,
+     0,
+     0
+    ],
+    [
+     6.04,
+     1,
+     0
+    ],
+    [
+     6.3,
+     0,
+     0
+    ],
+    [
+     6.55,
+     0,
+     0
+    ],
+    [
+     6.8,
+     1,
+     0
+    ],
+    [
+     7.05,
+     0,
+     0
+    ],
+    [
+     7.3,
+     0,
+     0
+    ],
+    [
+     7.55,
+     0,
+     0
+    ],
+    [
+     7.8,
+     0,
+     0
+    ],
+    [
+     8.06,
+     0,
+     0
+    ],
+    [
+     8.31,
+     0,
+     0
+    ],
+    [
+     8.56,
+     0,
+     0
+    ],
+    [
+     8.81,
+     1,
+     0
+    ],
+    [
+     9.06,
+     0,
+     0
+    ],
+    [
+     9.31,
+     0,
+     0
+    ],
+    [
+     9.56,
+     0,
+     0
+    ],
+    [
+     9.81,
+     0,
+     0
+    ],
+    [
+     10.06,
+     0,
+     0
+    ],
+    [
+     10.32,
+     0,
+     0
+    ],
+    [
+     10.57,
+     0,
+     0
+    ],
+    [
+     10.82,
+     0,
+     0
+    ],
+    [
+     11.07,
+     0,
+     0
+    ],
+    [
+     11.32,
+     0,
+     0
+    ],
+    [
+     11.57,
+     1,
+     0
+    ],
+    [
+     11.82,
+     1,
+     0
+    ],
+    [
+     12.07,
+     1,
+     0
+    ],
+    [
+     12.32,
+     0,
+     0
+    ],
+    [
+     12.57,
+     0,
+     0
+    ],
+    [
+     12.82,
+     0,
+     0
+    ],
+    [
+     13.08,
+     1,
+     0
+    ],
+    [
+     13.33,
+     0,
+     0
+    ],
+    [
+     13.58,
+     0,
+     0
+    ],
+    [
+     13.83,
+     1,
+     0
+    ],
+    [
+     14.08,
+     0,
+     0
+    ],
+    [
+     14.33,
+     1,
+     0
+    ],
+    [
+     14.58,
+     0,
+     0
+    ],
+    [
+     14.83,
+     0,
+     0
+    ],
+    [
+     15.09,
+     0,
+     0
+    ],
+    [
+     15.34,
+     0,
+     0
+    ],
+    [
+     15.59,
+     0,
+     0
+    ],
+    [
+     15.84,
+     0,
+     0
+    ],
+    [
+     16.1,
+     0,
+     0
+    ],
+    [
+     16.35,
+     0,
+     0
+    ],
+    [
+     16.6,
+     0,
+     0
+    ],
+    [
+     16.85,
+     0,
+     0
+    ],
+    [
+     17.1,
+     0,
+     0
+    ],
+    [
+     17.35,
+     0,
+     0
+    ],
+    [
+     17.6,
+     0,
+     0
+    ],
+    [
+     17.86,
+     0,
+     0
+    ],
+    [
+     18.11,
+     1,
+     0
+    ],
+    [
+     18.36,
+     0,
+     0
+    ],
+    [
+     18.61,
+     1,
+     0
+    ],
+    [
+     18.86,
+     0,
+     0
+    ],
+    [
+     19.11,
+     0,
+     0
+    ],
+    [
+     19.36,
+     0,
+     0
+    ],
+    [
+     19.61,
+     0,
+     0
+    ],
+    [
+     19.86,
+     0,
+     0
+    ],
+    [
+     20.12,
+     1,
+     0
+    ],
+    [
+     20.37,
+     0,
+     0
+    ],
+    [
+     20.62,
+     0,
+     0
+    ],
+    [
+     20.87,
+     0,
+     0
+    ],
+    [
+     21.12,
+     0,
+     0
+    ],
+    [
+     21.38,
+     0,
+     0
+    ],
+    [
+     21.63,
+     1,
+     0
+    ],
+    [
+     21.88,
+     0,
+     0
+    ],
+    [
+     22.13,
+     0,
+     0
+    ],
+    [
+     22.38,
+     0,
+     0
+    ],
+    [
+     22.63,
+     0,
+     0
+    ],
+    [
+     22.88,
+     0,
+     0
+    ],
+    [
+     23.13,
+     0,
+     0
+    ],
+    [
+     23.38,
+     0,
+     0
+    ],
+    [
+     23.63,
+     0,
+     0
+    ],
+    [
+     23.88,
+     0,
+     0
+    ],
+    [
+     24.13,
+     1,
+     0
+    ],
+    [
+     24.38,
+     1,
+     0
+    ],
+    [
+     24.63,
+     0,
+     0
+    ],
+    [
+     24.89,
+     1,
+     0
+    ],
+    [
+     25.14,
+     0,
+     0
+    ],
+    [
+     25.39,
+     0,
+     0
+    ],
+    [
+     25.64,
+     0,
+     0
+    ],
+    [
+     25.89,
+     1,
+     0
+    ],
+    [
+     26.14,
+     1,
+     0
+    ],
+    [
+     26.39,
+     0,
+     0
+    ],
+    [
+     26.64,
+     0,
+     0
+    ],
+    [
+     26.89,
+     0,
+     0
+    ],
+    [
+     27.14,
+     1,
+     0
+    ],
+    [
+     27.4,
+     0,
+     0
+    ],
+    [
+     27.65,
+     1,
+     0
+    ],
+    [
+     27.9,
+     0,
+     0
+    ],
+    [
+     28.15,
+     0,
+     0
+    ],
+    [
+     28.41,
+     0,
+     0
+    ],
+    [
+     28.66,
+     0,
+     0
+    ],
+    [
+     28.91,
+     0,
+     0
+    ],
+    [
+     29.16,
+     1,
+     0
+    ],
+    [
+     29.41,
+     0,
+     0
+    ],
+    [
+     29.66,
+     1,
+     0
+    ],
+    [
+     29.91,
+     0,
+     0
+    ],
+    [
+     30.16,
+     0,
+     0
+    ],
+    [
+     30.41,
+     0,
+     0
+    ],
+    [
+     30.66,
+     0,
+     0
+    ],
+    [
+     30.92,
+     0,
+     0
+    ],
+    [
+     31.17,
+     2,
+     0
+    ],
+    [
+     31.42,
+     0,
+     0
+    ],
+    [
+     31.67,
+     0,
+     0
+    ],
+    [
+     31.92,
+     0,
+     0
+    ],
+    [
+     32.17,
+     0,
+     0
+    ],
+    [
+     32.42,
+     0,
+     0
+    ],
+    [
+     32.68,
+     0,
+     0
+    ],
+    [
+     32.93,
+     0,
+     0
+    ],
+    [
+     33.18,
+     0,
+     0
+    ],
+    [
+     33.43,
+     0,
+     0
+    ],
+    [
+     33.68,
+     1,
+     0
+    ],
+    [
+     33.93,
+     0,
+     0
+    ],
+    [
+     34.18,
+     0,
+     0
+    ],
+    [
+     34.43,
+     0,
+     0
+    ],
+    [
+     34.69,
+     1,
+     0
+    ],
+    [
+     34.94,
+     0,
+     0
+    ],
+    [
+     35.19,
+     0,
+     0
+    ],
+    [
+     35.44,
+     1,
+     0
+    ],
+    [
+     35.7,
+     0,
+     0
+    ],
+    [
+     35.95,
+     1,
+     0
+    ],
+    [
+     36.2,
+     0,
+     0
+    ],
+    [
+     36.45,
+     0,
+     0
+    ],
+    [
+     36.7,
+     1,
+     0
+    ],
+    [
+     36.95,
+     0,
+     0
+    ],
+    [
+     37.21,
+     0,
+     0
+    ],
+    [
+     37.46,
+     0,
+     0
+    ],
+    [
+     37.71,
+     0,
+     0
+    ],
+    [
+     37.96,
+     0,
+     0
+    ],
+    [
+     38.21,
+     0,
+     0
+    ],
+    [
+     38.47,
+     0,
+     0
+    ],
+    [
+     38.72,
+     0,
+     0
+    ],
+    [
+     38.97,
+     0,
+     0
+    ],
+    [
+     39.22,
+     0,
+     0
+    ],
+    [
+     39.47,
+     0,
+     0
+    ],
+    [
+     39.73,
+     0,
+     0
+    ],
+    [
+     39.98,
+     1,
+     0
+    ],
+    [
+     40.24,
+     1,
+     0
+    ],
+    [
+     40.49,
+     0,
+     0
+    ],
+    [
+     40.74,
+     0,
+     0
+    ],
+    [
+     41.0,
+     0,
+     0
+    ],
+    [
+     41.25,
+     0,
+     0
+    ],
+    [
+     41.51,
+     0,
+     0
+    ],
+    [
+     41.76,
+     0,
+     0
+    ],
+    [
+     42.01,
+     0,
+     0
+    ],
+    [
+     42.26,
+     0,
+     0
+    ],
+    [
+     42.51,
+     0,
+     0
+    ],
+    [
+     42.76,
+     0,
+     0
+    ],
+    [
+     43.01,
+     0,
+     0
+    ],
+    [
+     43.26,
+     0,
+     0
+    ],
+    [
+     43.51,
+     1,
+     0
+    ],
+    [
+     43.77,
+     0,
+     0
+    ],
+    [
+     44.02,
+     0,
+     0
+    ],
+    [
+     44.27,
+     0,
+     0
+    ],
+    [
+     44.52,
+     0,
+     0
+    ],
+    [
+     44.77,
+     0,
+     0
+    ],
+    [
+     45.03,
+     0,
+     0
+    ],
+    [
+     45.28,
+     0,
+     0
+    ],
+    [
+     45.53,
+     0,
+     0
+    ],
+    [
+     45.78,
+     1,
+     0
+    ],
+    [
+     46.04,
+     1,
+     0
+    ],
+    [
+     46.29,
+     0,
+     0
+    ],
+    [
+     46.54,
+     2,
+     0
+    ],
+    [
+     46.8,
+     1,
+     0
+    ],
+    [
+     47.05,
+     0,
+     0
+    ],
+    [
+     47.3,
+     0,
+     0
+    ],
+    [
+     47.55,
+     0,
+     0
+    ],
+    [
+     47.8,
+     0,
+     0
+    ],
+    [
+     48.05,
+     1,
+     0
+    ],
+    [
+     48.3,
+     0,
+     0
+    ],
+    [
+     48.56,
+     0,
+     0
+    ],
+    [
+     48.81,
+     1,
+     0
+    ],
+    [
+     49.06,
+     0,
+     0
+    ],
+    [
+     49.31,
+     0,
+     0
+    ],
+    [
+     49.57,
+     0,
+     0
+    ],
+    [
+     49.82,
+     0,
+     0
+    ],
+    [
+     50.07,
+     0,
+     0
+    ],
+    [
+     50.32,
+     2,
+     0
+    ],
+    [
+     50.58,
+     0,
+     0
+    ],
+    [
+     50.83,
+     0,
+     0
+    ],
+    [
+     51.08,
+     0,
+     0
+    ],
+    [
+     51.33,
+     0,
+     0
+    ],
+    [
+     51.58,
+     1,
+     0
+    ],
+    [
+     51.83,
+     0,
+     0
+    ],
+    [
+     52.08,
+     0,
+     0
+    ],
+    [
+     52.33,
+     1,
+     0
+    ],
+    [
+     52.58,
+     1,
+     0
+    ],
+    [
+     52.83,
+     0,
+     0
+    ],
+    [
+     53.09,
+     5,
+     0
+    ],
+    [
+     53.34,
+     14,
+     0
+    ],
+    [
+     53.59,
+     28,
+     0
+    ],
+    [
+     53.84,
+     32,
+     0
+    ],
+    [
+     54.09,
+     48,
+     0
+    ],
+    [
+     54.35,
+     49,
+     0
+    ],
+    [
+     54.6,
+     58,
+     0
+    ],
+    [
+     54.85,
+     65,
+     0
+    ],
+    [
+     55.1,
+     86,
+     0
+    ],
+    [
+     55.35,
+     85,
+     0
+    ],
+    [
+     55.61,
+     113,
+     0
+    ],
+    [
+     55.86,
+     108,
+     0
+    ],
+    [
+     56.11,
+     119,
+     0
+    ],
+    [
+     56.36,
+     131,
+     0
+    ],
+    [
+     56.61,
+     149,
+     0
+    ],
+    [
+     56.87,
+     153,
+     0
+    ],
+    [
+     57.12,
+     177,
+     0
+    ],
+    [
+     57.37,
+     169,
+     0
+    ],
+    [
+     57.62,
+     185,
+     0
+    ],
+    [
+     57.88,
+     197,
+     0
+    ],
+    [
+     58.13,
+     211,
+     0
+    ],
+    [
+     58.38,
+     214,
+     0
+    ],
+    [
+     58.64,
+     213,
+     0
+    ],
+    [
+     58.9,
+     226,
+     0
+    ],
+    [
+     59.15,
+     225,
+     0
+    ],
+    [
+     59.4,
+     245,
+     0
+    ],
+    [
+     59.66,
+     251,
+     0
+    ],
+    [
+     59.91,
+     276,
+     0
+    ],
+    [
+     60.17,
+     274,
+     0
+    ],
+    [
+     60.43,
+     294,
+     0
+    ],
+    [
+     60.68,
+     311,
+     0
+    ],
+    [
+     60.93,
+     338,
+     0
+    ],
+    [
+     61.19,
+     362,
+     0
+    ],
+    [
+     61.45,
+     376,
+     0
+    ],
+    [
+     61.7,
+     389,
+     0
+    ],
+    [
+     61.95,
+     392,
+     0
+    ],
+    [
+     62.2,
+     420,
+     0
+    ],
+    [
+     62.45,
+     427,
+     0
+    ],
+    [
+     62.71,
+     447,
+     0
+    ],
+    [
+     62.96,
+     452,
+     0
+    ],
+    [
+     63.21,
+     479,
+     0
+    ],
+    [
+     63.47,
+     496,
+     0
+    ],
+    [
+     63.72,
+     518,
+     0
+    ],
+    [
+     63.97,
+     535,
+     0
+    ],
+    [
+     64.22,
+     555,
+     0
+    ],
+    [
+     64.48,
+     558,
+     0
+    ],
+    [
+     64.74,
+     566,
+     0
+    ],
+    [
+     65.0,
+     569,
+     0
+    ],
+    [
+     65.25,
+     573,
+     0
+    ],
+    [
+     65.51,
+     600,
+     0
+    ],
+    [
+     65.76,
+     594,
+     0
+    ],
+    [
+     66.01,
+     616,
+     0
+    ],
+    [
+     66.27,
+     620,
+     0
+    ],
+    [
+     66.52,
+     630,
+     0
+    ],
+    [
+     66.78,
+     639,
+     0
+    ],
+    [
+     67.03,
+     665,
+     0
+    ],
+    [
+     67.28,
+     664,
+     0
+    ],
+    [
+     67.53,
+     673,
+     0
+    ],
+    [
+     67.78,
+     677,
+     0
+    ],
+    [
+     68.03,
+     678,
+     0
+    ],
+    [
+     68.29,
+     696,
+     0
+    ],
+    [
+     68.54,
+     707,
+     0
+    ],
+    [
+     68.81,
+     719,
+     0
+    ],
+    [
+     69.06,
+     719,
+     0
+    ],
+    [
+     69.31,
+     743,
+     0
+    ],
+    [
+     69.56,
+     752,
+     0
+    ],
+    [
+     69.81,
+     775,
+     0
+    ],
+    [
+     70.07,
+     772,
+     0
+    ],
+    [
+     70.32,
+     790,
+     0
+    ],
+    [
+     70.58,
+     805,
+     0
+    ],
+    [
+     70.83,
+     822,
+     0
+    ],
+    [
+     71.09,
+     843,
+     0
+    ],
+    [
+     71.34,
+     868,
+     0
+    ],
+    [
+     71.6,
+     885,
+     0
+    ],
+    [
+     71.85,
+     887,
+     0
+    ],
+    [
+     72.11,
+     904,
+     0
+    ],
+    [
+     72.37,
+     905,
+     0
+    ],
+    [
+     72.62,
+     932,
+     0
+    ],
+    [
+     72.87,
+     940,
+     0
+    ],
+    [
+     73.12,
+     964,
+     0
+    ],
+    [
+     73.38,
+     975,
+     0
+    ],
+    [
+     73.63,
+     984,
+     0
+    ],
+    [
+     73.89,
+     1011,
+     0
+    ],
+    [
+     74.14,
+     1016,
+     0
+    ],
+    [
+     74.4,
+     1029,
+     0
+    ],
+    [
+     74.65,
+     1033,
+     0
+    ],
+    [
+     74.9,
+     1066,
+     0
+    ],
+    [
+     75.16,
+     1076,
+     0
+    ],
+    [
+     75.41,
+     1101,
+     0
+    ],
+    [
+     75.67,
+     1111,
+     0
+    ],
+    [
+     75.92,
+     1133,
+     0
+    ],
+    [
+     76.18,
+     1152,
+     0
+    ],
+    [
+     76.43,
+     1177,
+     0
+    ],
+    [
+     76.68,
+     1203,
+     0
+    ],
+    [
+     76.93,
+     1214,
+     0
+    ],
+    [
+     77.19,
+     1233,
+     0
+    ],
+    [
+     77.44,
+     1257,
+     0
+    ],
+    [
+     77.69,
+     1271,
+     0
+    ],
+    [
+     77.94,
+     1274,
+     0
+    ],
+    [
+     78.2,
+     1295,
+     0
+    ],
+    [
+     78.45,
+     1299,
+     0
+    ],
+    [
+     78.71,
+     1329,
+     0
+    ],
+    [
+     78.96,
+     1352,
+     0
+    ],
+    [
+     79.21,
+     1389,
+     0
+    ],
+    [
+     79.47,
+     1405,
+     0
+    ],
+    [
+     79.72,
+     1425,
+     0
+    ],
+    [
+     79.97,
+     1440,
+     0
+    ],
+    [
+     80.22,
+     1460,
+     0
+    ],
+    [
+     80.48,
+     1489,
+     0
+    ],
+    [
+     80.73,
+     1507,
+     0
+    ],
+    [
+     80.98,
+     1516,
+     0
+    ],
+    [
+     81.23,
+     1546,
+     0
+    ],
+    [
+     81.49,
+     1565,
+     0
+    ],
+    [
+     81.75,
+     1576,
+     0
+    ],
+    [
+     82.0,
+     1610,
+     3
+    ],
+    [
+     82.26,
+     1618,
+     4
+    ],
+    [
+     82.51,
+     1637,
+     6
+    ],
+    [
+     82.76,
+     1657,
+     7
+    ],
+    [
+     83.02,
+     1687,
+     7
+    ],
+    [
+     83.27,
+     1707,
+     9
+    ],
+    [
+     83.52,
+     1737,
+     9
+    ],
+    [
+     83.78,
+     1762,
+     10
+    ],
+    [
+     84.03,
+     1787,
+     14
+    ],
+    [
+     84.29,
+     1804,
+     17
+    ],
+    [
+     84.54,
+     1818,
+     24
+    ],
+    [
+     84.8,
+     1837,
+     31
+    ],
+    [
+     85.06,
+     1858,
+     40
+    ],
+    [
+     85.31,
+     1878,
+     53
+    ],
+    [
+     85.56,
+     1882,
+     57
+    ],
+    [
+     85.81,
+     1893,
+     71
+    ],
+    [
+     86.07,
+     1902,
+     82
+    ],
+    [
+     86.32,
+     1920,
+     94
+    ],
+    [
+     86.58,
+     1913,
+     113
+    ],
+    [
+     86.84,
+     1853,
+     121
+    ],
+    [
+     87.09,
+     1699,
+     121
+    ],
+    [
+     87.34,
+     1578,
+     121
+    ],
+    [
+     87.59,
+     1460,
+     121
+    ],
+    [
+     87.84,
+     1318,
+     121
+    ],
+    [
+     88.1,
+     1192,
+     121
+    ],
+    [
+     88.35,
+     1044,
+     121
+    ],
+    [
+     88.6,
+     888,
+     121
+    ],
+    [
+     88.86,
+     728,
+     121
+    ],
+    [
+     89.11,
+     597,
+     121
+    ],
+    [
+     89.36,
+     461,
+     121
+    ],
+    [
+     89.61,
+     315,
+     121
+    ],
+    [
+     89.86,
+     197,
+     121
+    ],
+    [
+     90.11,
+     62,
+     121
+    ],
+    [
+     90.36,
+     0,
+     121
+    ],
+    [
+     90.61,
+     1,
+     121
+    ],
+    [
+     90.86,
+     0,
+     121
+    ],
+    [
+     91.11,
+     0,
+     121
+    ],
+    [
+     91.36,
+     0,
+     121
+    ],
+    [
+     91.62,
+     0,
+     121
+    ],
+    [
+     91.88,
+     0,
+     121
+    ],
+    [
+     92.14,
+     0,
+     121
+    ],
+    [
+     92.39,
+     0,
+     121
+    ],
+    [
+     92.64,
+     0,
+     121
+    ],
+    [
+     92.9,
+     0,
+     121
+    ],
+    [
+     93.15,
+     0,
+     121
+    ],
+    [
+     93.4,
+     0,
+     121
+    ],
+    [
+     93.66,
+     0,
+     121
+    ],
+    [
+     93.92,
+     0,
+     121
+    ],
+    [
+     94.17,
+     0,
+     121
+    ],
+    [
+     94.42,
+     0,
+     121
+    ],
+    [
+     94.67,
+     0,
+     121
+    ],
+    [
+     94.93,
+     0,
+     121
+    ],
+    [
+     95.18,
+     0,
+     121
+    ],
+    [
+     95.43,
+     1,
+     121
+    ],
+    [
+     95.69,
+     0,
+     121
+    ],
+    [
+     95.94,
+     0,
+     121
+    ],
+    [
+     96.19,
+     13,
+     121
+    ]
+   ],
+   "series_downsampled_by": 1,
+   "shed_at_window_end": 0,
+   "slope_per_s": 20.672,
+   "stable": false,
+   "window_seconds": [
+    20.0,
+    80.0
+   ]
+  },
+  "complete": true,
+  "completions_per_second": [
+   248,
+   252,
+   249,
+   250,
+   251,
+   249,
+   250,
+   251,
+   248,
+   252,
+   250,
+   248,
+   252,
+   249,
+   249,
+   250,
+   250,
+   251,
+   251,
+   249,
+   250,
+   250,
+   249,
+   250,
+   251,
+   249,
+   251,
+   249,
+   251,
+   249,
+   250,
+   251,
+   249,
+   251,
+   249,
+   250,
+   249,
+   251,
+   249,
+   249,
+   252,
+   250,
+   247,
+   252,
+   251,
+   249,
+   251,
+   249,
+   250,
+   247,
+   255,
+   248,
+   246,
+   190,
+   219,
+   214,
+   198,
+   210,
+   233,
+   207,
+   176,
+   190,
+   191,
+   172,
+   221,
+   208,
+   196,
+   233,
+   211,
+   197,
+   185,
+   196,
+   185,
+   194,
+   196,
+   176,
+   169,
+   189,
+   173,
+   165,
+   177,
+   158,
+   169,
+   144,
+   152,
+   161,
+   359,
+   751,
+   862,
+   782,
+   376,
+   250,
+   250,
+   250,
+   250,
+   250,
+   122
+  ],
+  "config": {
+   "backoff": 0.2,
+   "duration_s": 60.0,
+   "max_backlog": 2000,
+   "max_problems": 50,
+   "max_run_s": null,
+   "max_shed": 100000,
+   "measure_n": 15000,
+   "rate": 250.0,
+   "retries": 0,
+   "timeout": 30.0,
+   "warmup_n": 5000,
+   "warmup_s": 20.0,
+   "workers": 16
+  },
+  "coordinated_omission": {
+   "corrected_scheduled_p99_ms": 8455.945,
+   "generator_lag_ms": {
+    "count": 24000,
+    "max": 10.077,
+    "mean": 0.711,
+    "min": 0.006,
+    "p50": 0.657,
+    "p95": 1.442,
+    "p99": 1.868,
+    "precision": 0.01
+   },
+   "generator_lag_warning": false,
+   "method": "open-loop: latency measured from the scheduled arrival time as well as from the actual send time",
+   "naive_closed_loop_p99_ms": 181.598,
+   "understatement_factor_p99": 46.56
+  },
+  "deadline": {
+   "enforcement": "checked while scheduling (sliced sleeps), draining and catching up; a request already on the wire can outlive it by at most the request timeout",
+   "exceeded": false,
+   "exceeded_during": null,
+   "max_run_s": 216.0,
+   "stuck_workers_after_grace": 0
+  },
+  "delivered": {
+   "by_phase": {
+    "catchup": 121,
+    "measure": 15000,
+    "tail": 3879,
+    "warmup": 5000
+   },
+   "total": 24000
+  },
+  "delivery_accounting": {
+   "accounting": {
+    "expected_conflict": 362,
+    "first_attempt_success": 23638,
+    "genuine_failure": 0,
+    "mismatch": 0,
+    "recovered_by_idempotent_retry": 0
+   },
+   "by_injected_anomaly": {
+    "conflicting_event_id": {
+     "expected_conflict": 136
+    },
+    "conflicting_invoice": {
+     "expected_conflict": 98
+    },
+    "conflicting_payment_ref": {
+     "expected_conflict": 128
+    },
+    "duplicate_event": {
+     "ok": 420
+    },
+    "duplicate_invoice": {
+     "ok": 206
+    },
+    "duplicate_payment": {
+     "ok": 272
+    },
+    "none": {
+     "ok": 22740
+    }
+   },
+   "by_operation": {
+    "invoice": {
+     "expected_conflict": 98,
+     "ok": 9651
+    },
+    "payment-event": {
+     "expected_conflict": 264,
+     "ok": 13987
+    }
+   },
+   "classes": {
+    "expected_conflict": 362,
+    "mismatch": 0,
+    "ok": 23638,
+    "unexpected_failure": 0
+   },
+   "failure_examples": [],
+   "http_status": {
+    "200": 206,
+    "201": 9445,
+    "202": 13987,
+    "409": 362
+   },
+   "mismatch_examples": [],
+   "recovery": {
+    "confirmed_replay": 0,
+    "deliveries": [],
+    "deliveries_with_retries": 0,
+    "expected_rejection_after_retry": 0,
+    "list_truncated": false,
+    "listed": 0,
+    "mismatch_after_retry": 0,
+    "note": "confirmed_replay: the retry's own response says it replayed an earlier committed request (effect NONE); that effect is never counted again. success_after_retry: a correct response after an ambiguous failure; whether the earlier attempt had committed is not established. unknown_outcome: no definite answer, so the effect may or may not exist. Only the dashboard and audit comparison can prove an effect exists exactly once.",
+    "recovered_by_idempotent_retry": 0,
+    "retry_exhausted": 0,
+    "success_after_retry": 0,
+    "unknown_outcome": 0
+   },
+   "sent": 24000,
+   "transport_retries": 0
+  },
+  "errors": [],
+  "events_in_dataset": 24000,
+  "http_status_measure": {
+   "200": 138,
+   "201": 5895,
+   "202": 8750,
+   "409": 217
+  },
+  "latency_ms": {
+   "dispatch_lag_cohort": {
+    "count": 15000,
+    "max": 9546.717,
+    "mean": 1565.121,
+    "min": 0.035,
+    "p50": 2.168,
+    "p95": 7356.359,
+    "p99": 8455.945,
+    "precision": 0.01
+   },
+   "note": "latency of the requests that belong to the measurement-window arrival cohort",
+   "scheduled_cohort": {
+    "count": 15000,
+    "max": 9651.387,
+    "mean": 1606.607,
+    "min": 2.012,
+    "p50": 18.6,
+    "p95": 7429.923,
+    "p99": 8455.945,
+    "precision": 0.01
+   },
+   "service_cohort": {
+    "count": 15000,
+    "max": 331.576,
+    "mean": 41.486,
+    "min": 1.5,
+    "p50": 15.244,
+    "p95": 114.902,
+    "p99": 181.598,
+    "precision": 0.01
+   },
+   "service_tail": {
+    "count": 3879,
+    "max": 105.352,
+    "mean": 14.013,
+    "min": 1.496,
+    "p50": 12.871,
+    "p95": 32.151,
+    "p99": 46.46,
+    "precision": 0.01
+   },
+   "service_warmup": {
+    "count": 5000,
+    "max": 141.721,
+    "mean": 7.175,
+    "min": 1.531,
+    "p50": 6.674,
+    "p95": 13.261,
+    "p99": 22.923,
+    "precision": 0.01
+   }
+  },
+  "shed": {
+   "arrivals_shed": 121,
+   "delivered_in_catchup": 121,
+   "saturated": true,
+   "scenarios_shed": 73,
+   "shed_in_measure_window": 0
+  },
+  "throughput": {
+   "cohort_arrivals_per_s": 250.0,
+   "cohort_completed_per_s": 250.0,
+   "completed_as_expected_in_window_per_s": 225.633,
+   "completed_in_window_per_s": 225.633,
+   "note": "Cohort = arrivals scheduled in the window; 'in window' = by the time the request was actually sent or completed. They differ when the system lags. This is delivery throughput (HTTP), NOT completed financial operations per second; see `database`.",
+   "offered_per_s": 250.0,
+   "sent_in_window_per_s": 225.883,
+   "window_seconds": 60.0
+  },
+  "timing": {
+   "dispatch_complete_after_s": 96.255,
+   "drain_after_last_arrival_s": 0.259,
+   "elapsed_s": 96.255,
+   "queues_empty_after_s": 96.02,
+   "t0_epoch": 1797719203.0698552,
+   "t0_monotonic": 1243553.587064791,
+   "t0_to_last_arrival_s": 95.996
+  }
+ },
+ "resources": {
+  "during_measurement_window": {
+   "api_cpu_cores": {
+    "max": 0.38,
+    "mean": 0.245
+   },
+   "api_rss_bytes": {
+    "max": 644939776,
+    "mean": 639976243.2
+   },
+   "db_active_backends": {
+    "max": 10,
+    "mean": 5.6
+   },
+   "db_block_read_bytes_delta": 0,
+   "db_block_write_bytes_delta": 360000000,
+   "db_cpu_percent_of_one_core": {
+    "max": 205.67,
+    "mean": 156.184
+   },
+   "db_lock_waiters": {
+    "max": 0,
+    "mean": 0.0
+   },
+   "db_mem_bytes": {
+    "max": 153511526,
+    "mean": 134521814.6
+   },
+   "db_ungranted_locks": {
+    "max": 0,
+    "mean": 0.0
+   },
+   "generator_cpu_cores": {
+    "max": 0.087,
+    "mean": 0.072
+   },
+   "generator_load_avg_1m": {
+    "max": 4.51,
+    "mean": 3.683
+   },
+   "interval_s": 3.0,
+   "samples": 20,
+   "truncated": false,
+   "unavailable_after_errors": {}
+  },
+  "observer_overhead": "one `docker stats` and one `docker exec psql` per sample; the generator, the API JVM and the database share one machine, so the generator's CPU competes with the system under test",
+  "samples": [
+   {
+    "api_rss_bytes": 365871104,
+    "db_active_backends": 3,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 58600000,
+    "db_cpu_percent_of_one_core": 55.93,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 93061120,
+    "db_ungranted_locks": 0,
+    "generator_load_avg_1m": 3.19,
+    "t": 0.0
+   },
+   {
+    "api_cpu_cores": 1.203,
+    "api_rss_bytes": 476807168,
+    "db_active_backends": 2,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 90000000,
+    "db_cpu_percent_of_one_core": 43.07,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 96615792,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.057,
+    "generator_load_avg_1m": 3.42,
+    "t": 3.0
+   },
+   {
+    "api_cpu_cores": 0.443,
+    "api_rss_bytes": 564805632,
+    "db_active_backends": 2,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 105000000,
+    "db_cpu_percent_of_one_core": 50.91,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 98901688,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.044,
+    "generator_load_avg_1m": 3.42,
+    "t": 6.0
+   },
+   {
+    "api_cpu_cores": 0.363,
+    "api_rss_bytes": 619036672,
+    "db_active_backends": 2,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 119000000,
+    "db_cpu_percent_of_one_core": 51.91,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 100778639,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.044,
+    "generator_load_avg_1m": 3.38,
+    "t": 9.0
+   },
+   {
+    "api_cpu_cores": 0.27,
+    "api_rss_bytes": 619429888,
+    "db_active_backends": 2,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 134000000,
+    "db_cpu_percent_of_one_core": 66.99,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 103284736,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.042,
+    "generator_load_avg_1m": 3.38,
+    "t": 12.01
+   },
+   {
+    "api_cpu_cores": 0.377,
+    "api_rss_bytes": 623230976,
+    "db_active_backends": 2,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 166000000,
+    "db_cpu_percent_of_one_core": 69.71,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 106849894,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.044,
+    "generator_load_avg_1m": 3.35,
+    "t": 15.01
+   },
+   {
+    "api_cpu_cores": 0.267,
+    "api_rss_bytes": 625639424,
+    "db_active_backends": 1,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 181000000,
+    "db_cpu_percent_of_one_core": 80.09,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 108632473,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.048,
+    "generator_load_avg_1m": 3.16,
+    "t": 18.01
+   },
+   {
+    "api_cpu_cores": 0.263,
+    "api_rss_bytes": 629768192,
+    "db_active_backends": 5,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 196000000,
+    "db_cpu_percent_of_one_core": 78.93,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 110519910,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.054,
+    "generator_load_avg_1m": 3.16,
+    "t": 21.01
+   },
+   {
+    "api_cpu_cores": 0.38,
+    "api_rss_bytes": 634765312,
+    "db_active_backends": 2,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 210000000,
+    "db_cpu_percent_of_one_core": 94.69,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 112931635,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.049,
+    "generator_load_avg_1m": 3.55,
+    "t": 24.01
+   },
+   {
+    "api_cpu_cores": 0.287,
+    "api_rss_bytes": 635224064,
+    "db_active_backends": 2,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 243000000,
+    "db_cpu_percent_of_one_core": 98.15,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 118384230,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.053,
+    "generator_load_avg_1m": 3.55,
+    "t": 27.01
+   },
+   {
+    "api_cpu_cores": 0.217,
+    "api_rss_bytes": 635437056,
+    "db_active_backends": 2,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 257000000,
+    "db_cpu_percent_of_one_core": 104.18,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 120900812,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.06,
+    "generator_load_avg_1m": 3.51,
+    "t": 30.01
+   },
+   {
+    "api_cpu_cores": 0.286,
+    "api_rss_bytes": 637108224,
+    "db_active_backends": 3,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 272000000,
+    "db_cpu_percent_of_one_core": 107.21,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 122683392,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.063,
+    "generator_load_avg_1m": 3.47,
+    "t": 33.02
+   },
+   {
+    "api_cpu_cores": 0.257,
+    "api_rss_bytes": 637419520,
+    "db_active_backends": 4,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 287000000,
+    "db_cpu_percent_of_one_core": 116.55,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 124780544,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.06,
+    "generator_load_avg_1m": 3.47,
+    "t": 36.02
+   },
+   {
+    "api_cpu_cores": 0.22,
+    "api_rss_bytes": 638861312,
+    "db_active_backends": 3,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 302000000,
+    "db_cpu_percent_of_one_core": 122.34,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 127297126,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.064,
+    "generator_load_avg_1m": 3.59,
+    "t": 39.02
+   },
+   {
+    "api_cpu_cores": 0.22,
+    "api_rss_bytes": 639139840,
+    "db_active_backends": 2,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 360000000,
+    "db_cpu_percent_of_one_core": 126.51,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 129918566,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.076,
+    "generator_load_avg_1m": 3.59,
+    "t": 42.02
+   },
+   {
+    "api_cpu_cores": 0.223,
+    "api_rss_bytes": 640024576,
+    "db_active_backends": 3,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 375000000,
+    "db_cpu_percent_of_one_core": 131.19,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 132015718,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.069,
+    "generator_load_avg_1m": 3.46,
+    "t": 45.02
+   },
+   {
+    "api_cpu_cores": 0.2,
+    "api_rss_bytes": 640155648,
+    "db_active_backends": 3,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 390000000,
+    "db_cpu_percent_of_one_core": 152.34,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 134008012,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.079,
+    "generator_load_avg_1m": 3.26,
+    "t": 48.02
+   },
+   {
+    "api_cpu_cores": 0.197,
+    "api_rss_bytes": 640172032,
+    "db_active_backends": 3,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 405000000,
+    "db_cpu_percent_of_one_core": 153.17,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 136419737,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.083,
+    "generator_load_avg_1m": 3.26,
+    "t": 51.02
+   },
+   {
+    "api_cpu_cores": 0.27,
+    "api_rss_bytes": 641171456,
+    "db_active_backends": 10,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 435000000,
+    "db_cpu_percent_of_one_core": 204.06,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 138831462,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.075,
+    "generator_load_avg_1m": 3.08,
+    "t": 54.03
+   },
+   {
+    "api_cpu_cores": 0.306,
+    "api_rss_bytes": 641630208,
+    "db_active_backends": 9,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 447000000,
+    "db_cpu_percent_of_one_core": 205.67,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 141452902,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.079,
+    "generator_load_avg_1m": 3.08,
+    "t": 57.03
+   },
+   {
+    "api_cpu_cores": 0.243,
+    "api_rss_bytes": 641777664,
+    "db_active_backends": 8,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 458000000,
+    "db_cpu_percent_of_one_core": 203.68,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 143340339,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.082,
+    "generator_load_avg_1m": 3.64,
+    "t": 60.04
+   },
+   {
+    "api_cpu_cores": 0.219,
+    "api_rss_bytes": 643399680,
+    "db_active_backends": 9,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 469000000,
+    "db_cpu_percent_of_one_core": 205.52,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 145018060,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.078,
+    "generator_load_avg_1m": 4.39,
+    "t": 63.05
+   },
+   {
+    "api_cpu_cores": 0.253,
+    "api_rss_bytes": 644284416,
+    "db_active_backends": 9,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 481000000,
+    "db_cpu_percent_of_one_core": 204.96,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 146590924,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.08,
+    "generator_load_avg_1m": 4.39,
+    "t": 66.05
+   },
+   {
+    "api_cpu_cores": 0.216,
+    "api_rss_bytes": 644546560,
+    "db_active_backends": 9,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 509000000,
+    "db_cpu_percent_of_one_core": 203.69,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 149107507,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.087,
+    "generator_load_avg_1m": 4.51,
+    "t": 69.06
+   },
+   {
+    "api_cpu_cores": 0.22,
+    "api_rss_bytes": 644808704,
+    "db_active_backends": 9,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 536000000,
+    "db_cpu_percent_of_one_core": 205.07,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 150785228,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.082,
+    "generator_load_avg_1m": 4.51,
+    "t": 72.06
+   },
+   {
+    "api_cpu_cores": 0.216,
+    "api_rss_bytes": 644890624,
+    "db_active_backends": 7,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 547000000,
+    "db_cpu_percent_of_one_core": 203.62,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 151938662,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.085,
+    "generator_load_avg_1m": 4.23,
+    "t": 75.07
+   },
+   {
+    "api_cpu_cores": 0.2,
+    "api_rss_bytes": 644939776,
+    "db_active_backends": 10,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 556000000,
+    "db_cpu_percent_of_one_core": 202.14,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 153511526,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.079,
+    "generator_load_avg_1m": 3.97,
+    "t": 78.07
+   },
+   {
+    "api_cpu_cores": 0.21,
+    "api_rss_bytes": 646250496,
+    "db_active_backends": 7,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 566000000,
+    "db_cpu_percent_of_one_core": 206.56,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 155503820,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.076,
+    "generator_load_avg_1m": 3.97,
+    "t": 81.07
+   },
+   {
+    "api_cpu_cores": 0.173,
+    "api_rss_bytes": 646250496,
+    "db_active_backends": 9,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 575000000,
+    "db_cpu_percent_of_one_core": 207.97,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 157181542,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.074,
+    "generator_load_avg_1m": 3.82,
+    "t": 84.07
+   },
+   {
+    "api_cpu_cores": 0.193,
+    "api_rss_bytes": 646348800,
+    "db_active_backends": 7,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 618000000,
+    "db_cpu_percent_of_one_core": 214.94,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 164626432,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.078,
+    "generator_load_avg_1m": 3.82,
+    "t": 87.07
+   },
+   {
+    "api_cpu_cores": 0.483,
+    "api_rss_bytes": 646479872,
+    "db_active_backends": 1,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 672000000,
+    "db_cpu_percent_of_one_core": 92.15,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 171547033,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.127,
+    "generator_load_avg_1m": 3.67,
+    "t": 90.07
+   },
+   {
+    "api_cpu_cores": 0.183,
+    "api_rss_bytes": 646496256,
+    "db_active_backends": 2,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 687000000,
+    "db_cpu_percent_of_one_core": 34.46,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 174063616,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.075,
+    "generator_load_avg_1m": 3.86,
+    "t": 93.07
+   },
+   {
+    "api_cpu_cores": 0.173,
+    "api_rss_bytes": 646807552,
+    "db_active_backends": 0,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 700000000,
+    "db_cpu_percent_of_one_core": 37.49,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 175951052,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.073,
+    "generator_load_avg_1m": 3.86,
+    "t": 96.07
+   }
+  ],
+  "whole_run": {
+   "api_cpu_cores": {
+    "max": 1.203,
+    "mean": 0.288
+   },
+   "api_rss_bytes": {
+    "max": 646807552,
+    "mean": 623423612.121
+   },
+   "db_active_backends": {
+    "max": 10,
+    "mean": 4.606
+   },
+   "db_block_read_bytes_delta": 0,
+   "db_block_write_bytes_delta": 641400000,
+   "db_cpu_percent_of_one_core": {
+    "max": 214.94,
+    "mean": 131.389
+   },
+   "db_lock_waiters": {
+    "max": 0,
+    "mean": 0.0
+   },
+   "db_mem_bytes": {
+    "max": 175951052,
+    "mean": 133255579.667
+   },
+   "db_ungranted_locks": {
+    "max": 0,
+    "mean": 0.0
+   },
+   "generator_cpu_cores": {
+    "max": 0.127,
+    "mean": 0.069
+   },
+   "generator_load_avg_1m": {
+    "max": 4.51,
+    "mean": 3.635
+   },
+   "interval_s": 3.0,
+   "samples": 33,
+   "truncated": false,
+   "unavailable_after_errors": {}
+  }
+ },
+ "run_id": "20261219t152637-e956",
+ "schema": "ledgerbench.result.v2",
+ "software": {
+  "api_jar_sha256": "84d5567fd5d2f9652500ac40f0ca01e63e81f04995ce633bf63801559e43b45e",
+  "harness_version": "1.1.0",
+  "java": "openjdk 25.0.5.1 2026-11-17 LTS\nOpenJDK Runtime Environment Temurin-25.0.5.1+2 (build 25.0.5.1+2-LTS)\nOpenJDK 64-Bit Server VM Temurin-25.0.5.1+2 (build 25.0.5.1+2-LTS, mixed mode, sharing)",
+  "java_home": "<home>/Library/Java/JavaVirtualMachines/jdk-25.0.5.1+2/Contents/Home",
+  "maven_wrapper": "https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/3.10.3/apache-maven-3.10.3-bin.zip",
+  "python": "3.14.6"
+ },
+ "software_git": {
+  "branch": "main",
+  "commit": "7168d8dce5ce19814ff85fed1f0f6ae54b70f625",
+  "dirty": false,
+  "uncommitted_paths": []
+ },
+ "started_utc": "2026-12-19T22:26:37Z",
+ "status": "completed",
+ "system": {
+  "description": "V1 synchronous baseline: HTTP -> JDBC transactions -> PostgreSQL",
+  "name": "sync"
+ },
+ "valid": true,
+ "verdict": {
+  "invalid_reasons": [],
+  "not_sustained_because": [
+   "saturated: 121 arrivals were shed and delivered after the window",
+   "completed 225.6/s in the window < 98% of offered 250.0/s",
+   "the backlog was not stable (growth 1228.65, slope 20.672/s, allowance 75.0)"
+  ],
+  "sustained": false,
+  "valid": true,
+  "verdict": "VALID, not sustained: saturated: 121 arrivals were shed and delivered after the window; completed 225.6/s in the window < 98% of offered 250.0/s; the backlog was not stable (growth 1228.65, slope 20.672/s, allowance 75.0)"
+ }
+}

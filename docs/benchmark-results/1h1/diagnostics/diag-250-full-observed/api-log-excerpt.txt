@@ -1,0 +1,4 @@
+Caused by: java.sql.SQLTransientConnectionException: HikariPool-1 - Connection is not available, request timed out after 256675ms (total=10, active=10, idle=0, waiting=0)
+Caused by: java.sql.SQLTransientConnectionException: HikariPool-1 - Connection is not available, request timed out after 256672ms (total=10, active=10, idle=0, waiting=1)
+Caused by: java.sql.SQLTransientConnectionException: HikariPool-1 - Connection is not available, request timed out after 256676ms (total=10, active=10, idle=0, waiting=1)
+2026-12-19T14:46:01.478-07:00  WARN 47375 --- [ledgerflow-api] [l-1:housekeeper] com.zaxxer.hikari.pool.HikariPool        : HikariPool-1 - Thread starvation or clock leap detected (housekeeper delta=4

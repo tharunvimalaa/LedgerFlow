@@ -1,0 +1,8 @@
+2026-12-19 14:40:58 -0700 Assertions          	Summary- [System: PrevIdle] Using Batt(Charge: 92)          
+2026-12-19 14:41:10 -0700 Assertions          	Summary- [System: PrevIdle SRPrevSleep kCPU] Using Batt(Charge: 92)          
+2026-12-19 14:41:14 -0700 Assertions          	Summary- [System: No Assertions] Using Batt(Charge: 92)          
+2026-12-19 14:41:14 -0700 Sleep               	Entering Sleep state due to 'Idle Sleep':TCPKeepAlive=active Using Batt (Charge:92%) 258 secs
+2026-12-19 14:41:15 -0700 Wake Requests       	[*process=dasd request=SleepService deltaSecs=906 wakeAt=2026-12-19 14:56:21 info="com.apple.
+2026-12-19 14:41:15 -0700 PM Client Acks      	Delays to Sleep notifications: [com.apple.bluetooth.sleep is slow(1519 ms)]           
+2026-12-19 14:45:32 -0700 Wake                	Wake from Deep Idle [CDNVA] : due to MTP.DOCK.CHANNELS.AP0.IRQ/UserActivity Assertion Using B
+2026-12-19 14:45:32 -0700 Kernel Client Acks  	Delays to Wake notifications: [RTBuddy(ANS2) driver is slow(msg: SetState to 2)(83 ms)] [Code

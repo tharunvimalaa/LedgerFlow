@@ -1,9 +1,72 @@
 # LedgerFlow progress log
 
-## Stage 1: LedgerCore synchronous baseline (started 2026-12-18)
+## Stage 1: LedgerCore synchronous baseline (started 2026-12-18), complete (2026-12-19)
+
+Stage 1 is complete: 1A to 1H.1 are approved and committed locally (nothing pushed). Exit criteria (blueprint section 9):
+the duplicate, conflict, race, out-of-order and cross-tenant tests and the independent ledger audit (1A to 1G); the 10K
+sample verified (1F, 1G); the benchmark baseline (1H.1). Stage 2 has not started.
+
+### Carried forward from Stage 1
+
+- **Stage 4 task: tenant-qualified allocation trigger lookups.** `ledger_verify_invoice_allocation` and
+  `ledger_verify_payment_allocation` (V2, called by the deferred triggers `allocations_verify_totals`,
+  `invoices_verify_allocation_totals` and `payments_verify_allocation_totals`) query `allocations` by `invoice_id` /
+  `payment_id` without `tenant_id`, so a fresh database scans the table sequentially until its first autoanalyze
+  (`docs/benchmark-report-1h1.md`, section 5). Tenant-qualify them in a new append-only migration with an ADR (existing
+  migrations unchanged), and measure before and after under the 1H.1 protocol.
+- **Stage 2H requirement: a paired post-autoanalyze benchmark of the synchronous and distributed systems.** Same
+  dataset and checksum, rates, warm-up, database limits, JVM and pool settings, host power state (AC, Low Power Mode
+  off) and three interleaved trials for both. The warm-up must extend past the first autoanalyze of `allocations`, and
+  each trial must verify this. 1H.1 (60 s warm-up) remains the reference for the transient. See
+  `docs/benchmark-report-1h1.md`, section 8.
+
 
 Subphases: 1A domain + persistence · 1B posting · 1C idempotency · 1D reconciliation ·
-1E APIs · 1F LedgerSim · 1G test suite and audit · 1H baseline benchmark.
+1E APIs · 1F LedgerSim · 1G test suite and audit · 1H baseline benchmark (1H.0 harness, 1H.1 baseline).
+
+### 1H.1: synchronous baseline benchmark (2026-12-19), approved with documentation and runner corrections (applied)
+
+Committed locally; not pushed. No production code, migration (V1 to V5 untouched), harness code, dependency, Docker
+Compose or Docker Desktop change; no Kafka; k6 not installed. The live `ledgerflow-postgres` was never used. Every trial
+had its own `ledgerflow-bench-<run-id>` database, verified removed. Every trial recorded the clean commit `7168d8d`
+(`software_git.dirty = false`). All result files and documents were written after the last trial. Report:
+`docs/benchmark-report-1h1.md`. Results: `docs/benchmark-results/1h1/` (29 trials: **28 valid**, 6 official and 22 exploratory, and **1 invalid**; `trials.json` lists every trial
+with its power state, class, commit and dataset checksum).
+
+| Item | Result |
+|---|---|
+| Calibration on AC (24k events, 20 s + 60 s) | 100/s sustained; **200/s sustained 3 of 3**; 250/s saturated 3 of 3; 300/s saturated |
+| Calibration on battery (Low Power Mode on; superseded, kept as evidence) | 100/s and 150/s sustained 3 of 3; 200 to 300/s saturated |
+| Official runs: 92,500 events, 60 s warm-up, 300 s window, 3 trials each, interleaved, AC | **200/s**: 3 of 3 sustained; completed 200.0/s in the window; p99 20.1 ms from send (19.0 to 21.0) and 23.6 ms from schedule (22.0 to 24.1); backlog max 3; drain 0.82 s. **250/s**: 2 sustained, 1 generator-limited (a 149 ms generator stall); 250.0/s; p99 104 ms from send, **3,970 ms from schedule (2,887 to 5,091)**, from a transient backlog of 844 to 1,405 |
+| Correctness | all 28 valid trials: 0 dashboard differences, 0 Java findings, session settings confirmed, cleanup verified |
+| The 1 invalid trial (exploratory, excluded from all figures) | `diag-250-full-observed`: the host idle-slept for 258 s on battery, and 5 HTTP 500 Hikari timeouts followed. The harness judged it INVALID; `LedgerAudit` was clean and the findings are the missing rows |
+
+**Bottleneck found (not fixed).** The V2 deferred triggers `allocations_verify_totals`, `invoices_verify_allocation_totals`
+and `payments_verify_allocation_totals` sum `allocations` by `invoice_id` / `payment_id` without `tenant_id`. Until
+the first autoanalyze of a fresh database (84 to 98 s after the first arrival), these lookups are sequential scans:
+45,964 scans read 160M tuples in one run. The `EXPLAIN` plan then switches to an index skip scan, and database CPU
+falls by a factor of 4 to 6 (250/s: 1.93 to 2.07 cores, then 0.35). The 60 s warm-up ends inside this transient, which
+is all of the 250/s tail latency and all of the calibration saturation, including 1H.0's 400/s rehearsal.
+Steady-state throughput is at least 250 events/s under the tested conditions; the maximum capacity was not measured,
+and no ceiling or higher rate is implied.
+
+**Protocol decisions taken with the owner during the stage.** Datasets were sized to the schedule (250 x 370 s =
+92,500), not 100K, because the original calibration projected that a 100K tail would overload the system. The official
+runs used AC power with Low Power Mode off, under `caffeinate`, after the battery runs. `--max-run-s 1200` (a hang
+bound only) was used for both configurations. The runner is `benchmarks/protocols/1h1-run.sh`.
+
+**Review corrections (applied):** (1) steady-state throughput is described as at least 250 events/s, with the maximum
+capacity unmeasured; (2) `benchmarks/protocols/1h1-run.sh` now checks for leftover benchmark **volumes** as well as
+containers. It queries docker directly, by label and by name prefix, cross-checks `ledgerbench resources`, and fails
+(exit 3, nothing started) if any inspection command fails. A new `--preflight` mode was tested against a failing
+docker and an unlabelled leftover volume, without running a benchmark; (3) the 28 valid trials are separated from the
+invalid one in the README and the report; (4) the trigger fix is recorded as a Stage 4 task, and (5) the paired
+post-autoanalyze benchmark as a Stage 2H requirement (see "Carried forward" above). No benchmark was rerun. Still open:
+a k6 cross-check (not installed). Benchmark
+resources: `python3 -m ledgerbench resources` shows none, and only `ledgerflow-postgres` and the unrelated containers
+remain.
+
+### Next: Stage 2A (not started). Stopped before Stage 2A.
 
 ### 1H.0: synchronous benchmark infrastructure (2026-12-19), conditionally approved; corrections applied
 
@@ -37,7 +100,7 @@ database, run from a dirty tree on top of 505b718.
 
 Tests after the corrections, no exclusions: LedgerSim 76 OK; benchmark 47 OK (was 24); `./mvnw -B -ntp clean verify -Dledgerflow.python.expected=3.14` BUILD SUCCESS in 5:44 min (the Java change is the session-settings check in `BenchmarkVerification`).
 
-### Next: 1H.1 (not started). Stop for review.
+1H.1 followed (see above).
 
 ### 1G: test hardening, CI readiness and independent financial validation (2026-12-19), conditionally approved; corrections applied
 

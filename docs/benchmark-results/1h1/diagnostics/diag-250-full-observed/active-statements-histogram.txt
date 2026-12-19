@@ -1,0 +1,40 @@
+ 270 COMMIT
+  79 UPDATE journal_transactions SET sealed_at = now() WHERE tenant_id = $1 AND id = $2 AND sealed_at IS NULL
+  62 UPDATE payment_ingest SET status = $1, payment_id = $2, journal_id = $3, result_code = $4 WHERE tenant_id = $5 AND id = $6 AND status = 'RECEIVED'
+  52 INSERT INTO journal_transactions (id, tenant_id, operation_key, kind, currency, reverses_journal_id, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT
+  52 INSERT INTO journal_lines (tenant_id, journal_id, line_no, account_code, debit_minor, credit_minor) VALUES ($1, $2, $3, $4, $5, $6)
+  44 SELECT id, tenant_id, source, payment_ref, invoice_source, invoice_ref, amount_minor, currency, unapplied_minor, status, reconciliation_state, occurred_at, payl
+  35 UPDATE payments SET unapplied_minor = $1, status = $2, reconciliation_state = $3, version = $4 WHERE tenant_id = $5 AND id = $6 AND version = $7
+  29 INSERT INTO allocations (id, tenant_id, payment_id, invoice_id, amount_minor, currency, operation_key, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+  24 SELECT id, tenant_id, source, external_ref, amount_minor, currency, issued_at, due_at, allocated_minor, status, version, payload_hash FROM invoices WHERE tenant
+  20 INSERT INTO payment_ingest (id, tenant_id, source, event_id, schema_version, payment_ref, invoice_source, invoice_ref, amount_minor,
+  12 SHOW TRANSACTION ISOLATION LEVEL
+  12 INSERT INTO payments (id, tenant_id, source, payment_ref, invoice_source, invoice_ref, amount_minor, currency, unapplied_minor, status, re
+  11 UPDATE invoices SET allocated_minor = $1, status = $2, version = $3 WHERE tenant_id = $4 AND id = $5 AND version = $6
+  11 INSERT INTO invoices (id, tenant_id, source, external_ref, amount_minor, currency, issued_at, due_at, allocated_minor, status, version, pa
+   8 SELECT EXISTS (SELECT 1 FROM tenants WHERE id = $1)
+   5 SELECT tenant_id, id, occurred_at FROM payments WHERE tenant_id = $1 AND invoice_source = $2 AND invoice_ref = $3 AND reconciliation_state = 'AWAITING_INVOI
+   5 BEGIN
+   2 SELECT pg_advisory_xact_lock(hashtextextended($1, 0))
+   2 SELECT json_build_object( 'active_backends', (SELECT count(*) FROM pg_stat_activity WHERE datname = 'ledgerflow' AND ba
+   2 SELECT count(*) FROM payments p WHERE ($1 OR p.tenant_id = $2) AND CASE p.reconciliation_state WHEN 'PENDING_EVALUATION' THEN p.unapplied_minor <> p.
+   2 SELECT count(*) FROM invoices i WHERE i.tenant_id = $1 AND i.allocated_minor::numeric <> COALESCE((SELECT sum(a.amount_minor::numeric) FROM allocations a 
+   2 SELECT count(*) FROM invoices i WHERE i.allocated_minor <> coalesce((SELECT sum(a.amount_minor) FROM allocations a WHERE
+   2 SELECT count(*) FROM invoices i WHERE (SELECT coalesce(sum(a.amount_minor), 0) FROM allocations a WHERE a.invoice_id = i.id) > i.amount_minor
+   2 SELECT count(*) FROM allocations a WHERE ($1 OR a.tenant_id = $2) AND NOT EXISTS (SELECT 1 FROM journal_transactions j WHERE j.tenant_id
+   2 INSERT INTO reconciliation_exceptions (id, tenant_id, payment_id, invoice_source, invoice_ref, reason_code, evidence_json
+   1 WITH a AS ( SELECT al.created_at AS al_at, p.created_at AS p_at, i.created_at AS i_at FROM allocations al JOIN payments p ON p.id = al.pay
+   1 SET LOCAL lock_timeout = '5000ms'
+   1 SELECT sum(amount_minor) FROM allocations WHERE tenant_id = $1
+   1 SELECT count(*) FROM tenants t WHERE ($1 OR t.id = $2) AND (SELECT coalesce(sum(l.credit_minor::numeric - l.debit_minor::numeric), 0) FROM journal_lines l 
+   1 SELECT count(*) FROM payments p WHERE p.tenant_id = $1 AND p.reconciliation_state = 'RECONCILED' AND (p.unapplied_minor <> 0 OR NOT EXISTS (SELECT 1 FROM all
+   1 SELECT count(*) FROM payments p WHERE p.tenant_id = $1 AND (p.amount_minor - p.unapplied_minor)::numeric <> COALESCE((SELECT sum(a.amount_minor::numeric) 
+   1 SELECT count(*) FROM payments p WHERE p.amount_minor - p.unapplied_minor <> coalesce((SELECT sum(a.amount_minor) FROM allocations a 
+   1 SELECT count(*) FROM payments p WHERE (SELECT coalesce(sum(a.amount_minor), 0) FROM allocations a WHERE a.payment_id = p.id) > p.amount_minor
+   1 SELECT count(*) FROM payment_ingest_conflicts c WHERE ($1 OR c.tenant_id = $2) AND NOT EXISTS (SELECT 1 FROM reconciliation_exceptions x 
+   1 SELECT count(*) FROM payment_ingest e WHERE ($1 OR e.tenant_id = $2) AND e.status = 'RECEIVED'
+   1 SELECT count(*) FROM payment_ingest e WHERE ($1 OR e.tenant_id = $2) AND (e.hash_version <> 1 OR e.payload_hash <> sha256(convert_to('ledgerflow.payment-eve
+   1 SELECT count(*) FROM journal_transactions j WHERE j.sealed_at IS NOT NULL AND ( j.line_count <> (SELECT count(*) FROM journal_lines l WHERE l.journal_id
+   1 SELECT count(*) FROM journal_lines l JOIN journal_transactions j ON j.id = l.journal_id WHERE (l.tenant_id = $1 OR j.tenant_id = $2) AND l.tenant_id <> j.tenan
+   1 SELECT count(*) FROM invoices i JOIN journal_transactions j ON j.tenant_id = i.tenant_id AND j.operation_key = 'invoice-issued/' || i.source || '/' || i.exter
+   1 SELECT count(*) FROM (SELECT operation_key FROM journal_transactions WHERE tenant_id = $1 GROUP BY operation_key HAVING count(*) > 1) d

@@ -1,0 +1,10511 @@
+{
+ "api": {
+  "bound": "127.0.0.1",
+  "jar_sha256": "84d5567fd5d2f9652500ac40f0ca01e63e81f04995ce633bf63801559e43b45e",
+  "jvm_options": [
+   "-Xms512m",
+   "-Xmx1g",
+   "-Xlog:gc:file=<repo>/benchmarks/out/20261219t153935-f6b3/gc.log:utc"
+  ],
+  "port": 62588,
+  "stop": {
+   "api": {
+    "exit": 143,
+    "stopped": true
+   }
+  }
+ },
+ "business": {
+  "allocations": 44697,
+  "conflicting_payment_deliveries": 504,
+  "event_id_conflicts_recorded": 998,
+  "http_deliveries": 92500,
+  "legitimate_duplicate_payment_deliveries": 1060,
+  "note": "deliveries (HTTP requests) are not unique payments: duplicates and conflicts are deliveries that create no second financial effect. Awaiting-invoice payments are a legitimate resting state.",
+  "open_review_items": 10078,
+  "payments_awaiting_invoice_at_end": 2449,
+  "payments_needing_review_at_end": 9080,
+  "unique_accepted_payments": 51202,
+  "unique_invoices": 36549
+ },
+ "cleanup": {
+  "api": {
+   "api": {
+    "exit": 143,
+    "stopped": true
+   }
+  },
+  "database": {
+   "container": "ledgerflow-bench-20261219t153935-f6b3",
+   "removed_container": true,
+   "removed_volume": true,
+   "verified_gone": true,
+   "volume": "ledgerflow-bench-20261219t153935-f6b3"
+  },
+  "jar_copy_removed": true
+ },
+ "cleanup_verified": true,
+ "command": [
+  "/opt/homebrew/opt/python@3.14/bin/python3.14",
+  "-m",
+  "ledgerbench",
+  "run",
+  "--events",
+  "92500",
+  "--rate",
+  "250",
+  "--warmup",
+  "60",
+  "--duration",
+  "300",
+  "--label",
+  "baseline-250-t1",
+  "--kind",
+  "benchmark",
+  "--max-run-s",
+  "1200"
+ ],
+ "config": {
+  "args": {
+   "command": "run",
+   "db_cpus": "2",
+   "db_memory": "1g",
+   "distribution": "skewed",
+   "drain_timeout": 120.0,
+   "duration": 300.0,
+   "events": "92500",
+   "inject_guard_fault": null,
+   "inject_kill_api_after": null,
+   "kind": "benchmark",
+   "kind_note": "A benchmark run: quotable only if valid, with the hardware and limits stated.",
+   "label": "baseline-250-t1",
+   "max_backlog": 2000,
+   "max_problems": 50,
+   "max_run_s": 1200.0,
+   "max_shed": 100000,
+   "out_dir": "<repo>/benchmarks/out",
+   "pool": null,
+   "rate": 250.0,
+   "retries": 0,
+   "sample_interval": 3.0,
+   "seed": 20261219,
+   "tenants": 5,
+   "timeout": 30.0,
+   "warmup": 60.0,
+   "workers": 16,
+   "xms": "512m",
+   "xmx": "1g"
+  },
+  "database_container": {
+   "cpus": "2",
+   "memory": "1g"
+  },
+  "drain_timeout_s": 120.0,
+  "hikari_pool": "default (10)",
+  "jvm": {
+   "xms": "512m",
+   "xmx": "1g"
+  },
+  "load": {
+   "backoff": 0.2,
+   "duration_s": 300.0,
+   "max_backlog": 2000,
+   "max_problems": 50,
+   "max_run_s": 1200.0,
+   "max_shed": 100000,
+   "measure_n": 75000,
+   "rate": 250.0,
+   "retries": 0,
+   "timeout": 30.0,
+   "warmup_n": 15000,
+   "warmup_s": 60.0,
+   "workers": 16
+  },
+  "sampler_interval_s": 3.0
+ },
+ "correctness": {
+  "checks": [
+   "LedgerSim dashboards vs truth.json",
+   "FinancialValidation.validateFinal per tenant",
+   "BusinessPostingAudit per tenant",
+   "LedgerAudit (whole database)",
+   "row counts vs truth.json",
+   "delivery responses vs expected.jsonl"
+  ],
+  "dashboard_differences": 0,
+  "dashboard_examples": [],
+  "java_application_session_settings": {
+   "current_user_name": "ledgerflow_runtime",
+   "fsync": "on",
+   "full_page_writes": "on",
+   "is_superuser": "off",
+   "session_replication_role": "origin",
+   "synchronous_commit": "on"
+  },
+  "java_application_session_settings_ok": true,
+  "java_findings_sample": [],
+  "java_ledger_audit_violations": {},
+  "java_tenants_checked": 5,
+  "java_total_findings": 0,
+  "performed_after_drain": true
+ },
+ "database": {
+  "clock_offset_rtt_s": 0.0452,
+  "clock_offset_s": 0.0162,
+  "counts_at_end": {
+   "allocations": 44697,
+   "ingest_by_status": {
+    "CONFLICT": 504,
+    "DUPLICATE_PAYMENT": 1060,
+    "PROCESSED": 51202
+   },
+   "invoices": 36549,
+   "journals": {
+    "ALLOCATION": 44697,
+    "INVOICE_ISSUED": 36549,
+    "PAYMENT_RECEIVED": 51202
+   },
+   "open_review_items": 10078,
+   "open_review_items_by_reason": {
+    "CONFLICTING_DUPLICATE": 504,
+    "EVENT_ID_CONFLICT": 494,
+    "MISSING_REFERENCE": 1594,
+    "OVERPAYMENT": 5875,
+    "UNQUALIFIED_REFERENCE": 1611
+   },
+   "payment_ingest_conflicts": 998,
+   "payment_states": {
+    "AWAITING_INVOICE": 2449,
+    "NEEDS_REVIEW": 9080,
+    "RECONCILED": 39673
+   },
+   "payments": 51202
+  },
+  "engine_counter_delta_run": {
+   "database": {
+    "blks_hit": 245640672.0,
+    "blks_read": 16291.0,
+    "conflicts": 0.0,
+    "deadlocks": 0.0,
+    "temp_files": 0.0,
+    "tup_inserted": 593398.0,
+    "tup_updated": 301818.0,
+    "xact_commit": 554470.0,
+    "xact_rollback": 0.0
+   },
+   "io": {
+    "fsyncs": 161720.0,
+    "read_bytes": 137822208.0,
+    "reads": 4160.0,
+    "write_bytes": 2541436928.0,
+    "writes": 180405.0
+   },
+   "wal": {
+    "wal_buffers_full": 0.0,
+    "wal_bytes": 525390729.0,
+    "wal_fpi": 4527.0,
+    "wal_records": 4708166.0
+   }
+  },
+  "reconciliation_latency_proxy_ms": {
+   "basis": "difference of transaction start times (created_at = now()), not commit times",
+   "groups": {
+    "invoice_after_payment": {
+     "count": 20216,
+     "max_ms": 310.891,
+     "p50_ms": 3.698,
+     "p95_ms": 17.179,
+     "p99_ms": 77.66
+    },
+    "payment_after_invoice": {
+     "count": 24481,
+     "max_ms": 232.793,
+     "p50_ms": 3.535,
+     "p95_ms": 12.311,
+     "p99_ms": 63.917
+    }
+   }
+  },
+  "work_started_in_window_proxy": {
+   "allocations": 36213,
+   "financial_operations_started_per_s_proxy": 357.81,
+   "first_journal_epoch": 1797719981.3274238,
+   "invoices": 29654,
+   "journals": {
+    "ALLOCATION": 36213,
+    "INVOICE_ISSUED": 29654,
+    "PAYMENT_RECEIVED": 41476
+   },
+   "journals_total": 107343,
+   "last_journal_epoch": 1797720351.2415218,
+   "note": "PROXY: journals (invoice issued, payment received, allocation; one financial effect each) that are now committed and whose transaction STARTED in the window (created_at = now() = transaction start). Not exact commit throughput, and not the same as HTTP responses per second.",
+   "payments": 41476,
+   "window_seconds": 300.0
+  }
+ },
+ "database_settings": {
+  "application_session": {
+   "can_disable_triggers_on_payments": false,
+   "current_user": "ledgerflow_runtime",
+   "default_transaction_read_only": "off",
+   "fsync": "on",
+   "full_page_writes": "on",
+   "is_superuser": "off",
+   "session_replication_role": "origin",
+   "synchronous_commit": "on"
+  },
+  "applied_migrations": 5,
+  "auto_conf_overrides": [],
+  "checkpoint_timeout": "5min",
+  "data_checksums": "on",
+  "failed_migrations": 0,
+  "fsync": "on",
+  "full_page_writes": "on",
+  "max_connections": "100",
+  "max_wal_size": "1GB",
+  "overrides": [],
+  "roles": {
+   "ledgerflow_migrator": {
+    "rolbypassrls": false,
+    "rolcanlogin": true,
+    "rolcreatedb": false,
+    "rolcreaterole": false,
+    "rolreplication": false,
+    "rolsuper": false
+   },
+   "ledgerflow_runtime": {
+    "rolbypassrls": false,
+    "rolcanlogin": true,
+    "rolcreatedb": false,
+    "rolcreaterole": false,
+    "rolreplication": false,
+    "rolsuper": false
+   }
+  },
+  "runtime_forbidden_privileges": [],
+  "runtime_memberships": [],
+  "runtime_owned_relations": 0,
+  "shared_buffers": "128MB",
+  "synchronous_commit": "on",
+  "triggers": [
+   {
+    "constraint": true,
+    "enabled": "O",
+    "function": "ledger_invoice_require_issuance",
+    "name": "invoices_require_issuance_journal",
+    "table": "invoices"
+   },
+   {
+    "constraint": false,
+    "enabled": "O",
+    "function": "ledger_reject_mutation",
+    "name": "invoices_no_delete",
+    "table": "invoices"
+   },
+   {
+    "constraint": false,
+    "enabled": "O",
+    "function": "ledger_invoice_identity_immutable",
+    "name": "invoices_identity_immutable",
+    "table": "invoices"
+   },
+   {
+    "constraint": true,
+    "enabled": "O",
+    "function": "ledger_verify_allocation_trigger",
+    "name": "invoices_verify_allocation_totals",
+    "table": "invoices"
+   },
+   {
+    "constraint": false,
+    "enabled": "O",
+    "function": "ledger_reject_mutation",
+    "name": "payment_ingest_no_truncate",
+    "table": "payment_ingest"
+   },
+   {
+    "constraint": false,
+    "enabled": "O",
+    "function": "ledger_reject_mutation",
+    "name": "payment_ingest_no_delete",
+    "table": "payment_ingest"
+   },
+   {
+    "constraint": false,
+    "enabled": "O",
+    "function": "ledger_payment_ingest_resolve",
+    "name": "payment_ingest_resolve_once",
+    "table": "payment_ingest"
+   },
+   {
+    "constraint": false,
+    "enabled": "O",
+    "function": "ledger_payment_ingest_before_insert",
+    "name": "payment_ingest_insert_received",
+    "table": "payment_ingest"
+   },
+   {
+    "constraint": true,
+    "enabled": "O",
+    "function": "ledger_allocation_require_journal",
+    "name": "allocations_require_journal",
+    "table": "allocations"
+   },
+   {
+    "constraint": false,
+    "enabled": "O",
+    "function": "ledger_allocation_before_insert",
+    "name": "allocations_match_payment_reference",
+    "table": "allocations"
+   },
+   {
+    "constraint": true,
+    "enabled": "O",
+    "function": "ledger_verify_allocation_trigger",
+    "name": "allocations_verify_totals",
+    "table": "allocations"
+   },
+   {
+    "constraint": false,
+    "enabled": "O",
+    "function": "ledger_reject_mutation",
+    "name": "allocations_immutable_truncate",
+    "table": "allocations"
+   },
+   {
+    "constraint": false,
+    "enabled": "O",
+    "function": "ledger_reject_mutation",
+    "name": "allocations_immutable_row",
+    "table": "allocations"
+   },
+   {
+    "constraint": true,
+    "enabled": "O",
+    "function": "ledger_journal_require_owner",
+    "name": "journal_transactions_require_owner",
+    "table": "journal_transactions"
+   },
+   {
+    "constraint": false,
+    "enabled": "O",
+    "function": "ledger_journal_kind_before_insert",
+    "name": "journal_transactions_business_kind",
+    "table": "journal_transactions"
+   },
+   {
+    "constraint": false,
+    "enabled": "O",
+    "function": "ledger_reject_mutation",
+    "name": "journal_transactions_no_truncate",
+    "table": "journal_transactions"
+   },
+   {
+    "constraint": false,
+    "enabled": "O",
+    "function": "ledger_reject_mutation",
+    "name": "journal_transactions_no_delete",
+    "table": "journal_transactions"
+   },
+   {
+    "constraint": true,
+    "enabled": "O",
+    "function": "ledger_journal_require_sealed",
+    "name": "journal_transactions_sealed_before_commit",
+    "table": "journal_transactions"
+   },
+   {
+    "constraint": false,
+    "enabled": "O",
+    "function": "ledger_journal_seal",
+    "name": "journal_transactions_seal",
+    "table": "journal_transactions"
+   },
+   {
+    "constraint": false,
+    "enabled": "O",
+    "function": "ledger_journal_before_insert",
+    "name": "journal_transactions_insert_unsealed",
+    "table": "journal_transactions"
+   },
+   {
+    "constraint": false,
+    "enabled": "O",
+    "function": "ledger_reject_mutation",
+    "name": "payments_no_delete",
+    "table": "payments"
+   },
+   {
+    "constraint": false,
+    "enabled": "O",
+    "function": "ledger_payment_identity_immutable",
+    "name": "payments_identity_immutable",
+    "table": "payments"
+   },
+   {
+    "constraint": true,
+    "enabled": "O",
+    "function": "ledger_verify_allocation_trigger",
+    "name": "payments_verify_allocation_totals",
+    "table": "payments"
+   },
+   {
+    "constraint": false,
+    "enabled": "O",
+    "function": "ledger_reject_mutation",
+    "name": "payment_ingest_conflicts_immutable_truncate",
+    "table": "payment_ingest_conflicts"
+   },
+   {
+    "constraint": false,
+    "enabled": "O",
+    "function": "ledger_reject_mutation",
+    "name": "payment_ingest_conflicts_immutable_row",
+    "table": "payment_ingest_conflicts"
+   },
+   {
+    "constraint": false,
+    "enabled": "O",
+    "function": "ledger_reject_mutation",
+    "name": "journal_lines_immutable_truncate",
+    "table": "journal_lines"
+   },
+   {
+    "constraint": false,
+    "enabled": "O",
+    "function": "ledger_reject_mutation",
+    "name": "journal_lines_immutable_row",
+    "table": "journal_lines"
+   },
+   {
+    "constraint": false,
+    "enabled": "O",
+    "function": "ledger_journal_line_before_insert",
+    "name": "journal_lines_insert_unsealed_only",
+    "table": "journal_lines"
+   }
+  ],
+  "version": "PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5) on aarch64-unknown-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit",
+  "wal_sync_method": "fdatasync"
+ },
+ "dataset": {
+  "cache": "reused",
+  "counts": {
+   "events": 92500,
+   "events_by_tenant": {
+    "bench-t0001": 40666,
+    "bench-t0002": 20332,
+    "bench-t0003": 13313,
+    "bench-t0004": 10121,
+    "bench-t0005": 8068
+   },
+   "invoice_requests": 37668,
+   "payment_events": 54832,
+   "scenarios": 39380,
+   "scenarios_by_kind": {
+    "exact": 14871,
+    "invoice_only": 2754,
+    "missing_ref": 1594,
+    "multi": 5469,
+    "multi_over": 2324,
+    "no_invoice": 2449,
+    "overpay": 2700,
+    "partial": 5608,
+    "unqualified_ref": 1611
+   }
+  },
+  "distribution": "skewed",
+  "events": 92500,
+  "files": {
+   "events.jsonl": {
+    "bytes": 29821533,
+    "lines": 92500,
+    "sha256": "ac9a5bc0bd25c1a891bba673f6036907b9bfdd84972645bf6515a380354fcf2d"
+   },
+   "expected.jsonl": {
+    "bytes": 9702593,
+    "lines": 92500,
+    "sha256": "31037b0915703f7cb6144757a32e4d7bc477bb503cf07643e32d52f0544d9c5a"
+   },
+   "truth.json": {
+    "bytes": 11810,
+    "lines": 470,
+    "sha256": "14482fa7f194ea7e720cd63b6049a557be3a5805f53bd718f33e2c5b2c9639df"
+   }
+  },
+  "generator": {
+   "name": "ledgersim",
+   "version": "1.0.1"
+  },
+  "git_policy": "generated datasets live under benchmarks/out/ (git-ignored); only these checksums are kept",
+  "path": "<repo>/benchmarks/out/datasets/92500-fbda883fd304",
+  "seed": 20261219,
+  "tenants": [
+   "bench-t0001",
+   "bench-t0002",
+   "bench-t0003",
+   "bench-t0004",
+   "bench-t0005"
+  ],
+  "workload": {
+   "conflict_event_rate": 0.01,
+   "conflict_invoice_rate": 0.01,
+   "conflict_payment_rate": 0.01,
+   "days": 90,
+   "distribution": "skewed",
+   "duplicate_event_rate": 0.03,
+   "duplicate_invoice_rate": 0.02,
+   "duplicate_payment_rate": 0.02,
+   "early_rate": 0.08,
+   "events": 92500,
+   "invoice_sources": [
+    "billing",
+    "legacy-erp"
+   ],
+   "kind_weights": [
+    [
+     "exact",
+     38
+    ],
+    [
+     "partial",
+     14
+    ],
+    [
+     "multi",
+     14
+    ],
+    [
+     "multi_over",
+     6
+    ],
+    [
+     "overpay",
+     7
+    ],
+    [
+     "missing_ref",
+     4
+    ],
+    [
+     "unqualified_ref",
+     4
+    ],
+    [
+     "no_invoice",
+     6
+    ],
+    [
+     "invoice_only",
+     7
+    ]
+   ],
+   "large_amount_rate": 0.002,
+   "max_amount_minor": 5000000,
+   "min_amount_minor": 1000,
+   "payment_sources": [
+    "ledgersim",
+    "bank-feed"
+   ],
+   "reorder_window": 32,
+   "seed": 20261219,
+   "skew": 1,
+   "start": "2026-01-01T00:00:00Z",
+   "tenant_prefix": "bench",
+   "tenants": 5
+  },
+  "workload_sha256": "fbda883fd30431404bf9fbd5730eb97f736da343dc14080e0a44fae26945ef19"
+ },
+ "docker": {
+  "Architecture": "aarch64",
+  "Driver": "overlayfs",
+  "MemTotal": 8319770624,
+  "NCPU": 8,
+  "OperatingSystem": "Docker Desktop",
+  "ServerVersion": "29.8.0",
+  "database_container": {
+   "cpus_limit": 2.0,
+   "image": "postgres:18.7-trixie",
+   "image_id": "sha256:3eab16bcc9f03c3cda15c4195d98f241677556ca95ade20ead13fabb1c089ac9",
+   "memory_limit_bytes": 1073741824
+  }
+ },
+ "drain": {
+  "criterion": "pending_evaluation = 0, unresolved_ingest = 0 and no active transaction, on 3 consecutive polls 0.25s apart",
+  "drained": true,
+  "final": {
+   "active_transactions": 0,
+   "awaiting_invoice": 2449,
+   "pending_evaluation": 0,
+   "unresolved_ingest": 0
+  },
+  "seconds": 0.781,
+  "total_after_last_arrival_s": 0.806
+ },
+ "eligible_for_publication": true,
+ "finished_utc": "2026-12-19T22:46:07Z",
+ "hardware": {
+  "cpu": "Apple M3",
+  "disk": "/dev/disk3s5   482797652 320894248 115713204    74% 1929285 1157132040    0%   /System/Volumes/Data",
+  "logical_cpus": 8,
+  "machine": "arm64",
+  "memory_bytes": 25769803776,
+  "os": "15.6",
+  "physical_cpus": 8,
+  "power_note": "laptop-class hardware: thermal and power management are not controlled",
+  "python": "3.14.6",
+  "system": "macOS-15.6-arm64-arm-64bit-Mach-O"
+ },
+ "harness_version": "1.1.0",
+ "headline_numbers": false,
+ "interpretation": "A benchmark run: quotable only if valid, with the hardware and limits stated.",
+ "jvm": {
+  "gc_measurement_window": {
+   "max_pause_ms": 12.658,
+   "pauses": 23,
+   "total_pause_ms": 89.995
+  },
+  "gc_whole_run": {
+   "max_pause_ms": 14.213,
+   "pauses": 38,
+   "total_pause_ms": 156.935
+  },
+  "prometheus_after": {
+   "prometheus": {
+    "hikaricp_connections_acquire_seconds_count": 387712.0,
+    "hikaricp_connections_acquire_seconds_max": 0.001,
+    "hikaricp_connections_acquire_seconds_sum": 128.399,
+    "hikaricp_connections_active": 0.0,
+    "hikaricp_connections_idle": 10.0,
+    "hikaricp_connections_max": 10.0,
+    "hikaricp_connections_pending": 0.0,
+    "hikaricp_connections_timeout_total": 0.0,
+    "jvm_gc_pause_seconds_count": 29.0,
+    "jvm_gc_pause_seconds_max": 0.002,
+    "jvm_gc_pause_seconds_sum": 0.138,
+    "jvm_memory_max_bytes": 1073741822.0,
+    "jvm_memory_used_bytes": 48823200.0,
+    "jvm_threads_live_threads": 30.0,
+    "process_cpu_usage": 0.022946714947730245,
+    "system_cpu_usage": 0.38962615142043094
+   }
+  },
+  "prometheus_before": {
+   "prometheus": {
+    "hikaricp_connections_acquire_seconds_count": 15.0,
+    "hikaricp_connections_acquire_seconds_max": 0.0,
+    "hikaricp_connections_acquire_seconds_sum": 0.0,
+    "hikaricp_connections_active": 0.0,
+    "hikaricp_connections_idle": 10.0,
+    "hikaricp_connections_max": 10.0,
+    "hikaricp_connections_pending": 0.0,
+    "hikaricp_connections_timeout_total": 0.0,
+    "jvm_memory_max_bytes": 1073741822.0,
+    "jvm_memory_used_bytes": 124629280.0,
+    "jvm_threads_live_threads": 25.0,
+    "process_cpu_usage": 0.0,
+    "system_cpu_usage": 0.0
+   }
+  }
+ },
+ "kind": "benchmark",
+ "label": "baseline-250-t1",
+ "load": {
+  "aborted": false,
+  "aborted_for_overload": false,
+  "arrivals": {
+   "measure": 75000,
+   "scheduled": 92500,
+   "tail": 2500,
+   "warmup": 15000
+  },
+  "backlog": {
+   "allowance": 375.0,
+   "at_window_end": 0,
+   "at_window_start": 1,
+   "criterion": "growth and slope x window must not exceed max(workers, 0.5% of window arrivals)",
+   "growth_over_window": -390.97,
+   "max_in_window": 1139,
+   "mean_first_tenth": 391.12,
+   "mean_in_window": 39.05,
+   "mean_last_tenth": 0.14,
+   "sample_interval_s": 0.25,
+   "samples": 1465,
+   "series": [
+    [
+     0.02,
+     0,
+     0
+    ],
+    [
+     0.27,
+     5,
+     0
+    ],
+    [
+     0.52,
+     2,
+     0
+    ],
+    [
+     0.77,
+     1,
+     0
+    ],
+    [
+     1.02,
+     1,
+     0
+    ],
+    [
+     1.27,
+     1,
+     0
+    ],
+    [
+     1.53,
+     0,
+     0
+    ],
+    [
+     1.78,
+     0,
+     0
+    ],
+    [
+     2.04,
+     0,
+     0
+    ],
+    [
+     2.29,
+     0,
+     0
+    ],
+    [
+     2.54,
+     0,
+     0
+    ],
+    [
+     2.8,
+     0,
+     0
+    ],
+    [
+     3.05,
+     0,
+     0
+    ],
+    [
+     3.3,
+     0,
+     0
+    ],
+    [
+     3.55,
+     0,
+     0
+    ],
+    [
+     3.8,
+     1,
+     0
+    ],
+    [
+     4.05,
+     0,
+     0
+    ],
+    [
+     4.31,
+     0,
+     0
+    ],
+    [
+     4.56,
+     0,
+     0
+    ],
+    [
+     4.81,
+     0,
+     0
+    ],
+    [
+     5.06,
+     0,
+     0
+    ],
+    [
+     5.31,
+     0,
+     0
+    ],
+    [
+     5.56,
+     0,
+     0
+    ],
+    [
+     5.81,
+     0,
+     0
+    ],
+    [
+     6.06,
+     0,
+     0
+    ],
+    [
+     6.32,
+     2,
+     0
+    ],
+    [
+     6.57,
+     1,
+     0
+    ],
+    [
+     6.82,
+     1,
+     0
+    ],
+    [
+     7.07,
+     0,
+     0
+    ],
+    [
+     7.32,
+     0,
+     0
+    ],
+    [
+     7.57,
+     0,
+     0
+    ],
+    [
+     7.83,
+     0,
+     0
+    ],
+    [
+     8.08,
+     0,
+     0
+    ],
+    [
+     8.33,
+     0,
+     0
+    ],
+    [
+     8.58,
+     0,
+     0
+    ],
+    [
+     8.84,
+     0,
+     0
+    ],
+    [
+     9.09,
+     1,
+     0
+    ],
+    [
+     9.34,
+     0,
+     0
+    ],
+    [
+     9.59,
+     0,
+     0
+    ],
+    [
+     9.84,
+     0,
+     0
+    ],
+    [
+     10.1,
+     0,
+     0
+    ],
+    [
+     10.36,
+     0,
+     0
+    ],
+    [
+     10.61,
+     0,
+     0
+    ],
+    [
+     10.87,
+     0,
+     0
+    ],
+    [
+     11.12,
+     0,
+     0
+    ],
+    [
+     11.37,
+     0,
+     0
+    ],
+    [
+     11.62,
+     0,
+     0
+    ],
+    [
+     11.87,
+     0,
+     0
+    ],
+    [
+     12.12,
+     1,
+     0
+    ],
+    [
+     12.38,
+     0,
+     0
+    ],
+    [
+     12.63,
+     0,
+     0
+    ],
+    [
+     12.88,
+     0,
+     0
+    ],
+    [
+     13.13,
+     0,
+     0
+    ],
+    [
+     13.38,
+     0,
+     0
+    ],
+    [
+     13.63,
+     0,
+     0
+    ],
+    [
+     13.88,
+     0,
+     0
+    ],
+    [
+     14.13,
+     1,
+     0
+    ],
+    [
+     14.38,
+     0,
+     0
+    ],
+    [
+     14.63,
+     0,
+     0
+    ],
+    [
+     14.89,
+     0,
+     0
+    ],
+    [
+     15.14,
+     0,
+     0
+    ],
+    [
+     15.4,
+     0,
+     0
+    ],
+    [
+     15.65,
+     0,
+     0
+    ],
+    [
+     15.9,
+     1,
+     0
+    ],
+    [
+     16.15,
+     0,
+     0
+    ],
+    [
+     16.4,
+     0,
+     0
+    ],
+    [
+     16.65,
+     1,
+     0
+    ],
+    [
+     16.9,
+     0,
+     0
+    ],
+    [
+     17.15,
+     0,
+     0
+    ],
+    [
+     17.4,
+     0,
+     0
+    ],
+    [
+     17.65,
+     0,
+     0
+    ],
+    [
+     17.9,
+     0,
+     0
+    ],
+    [
+     18.16,
+     0,
+     0
+    ],
+    [
+     18.41,
+     1,
+     0
+    ],
+    [
+     18.66,
+     0,
+     0
+    ],
+    [
+     18.91,
+     0,
+     0
+    ],
+    [
+     19.16,
+     0,
+     0
+    ],
+    [
+     19.42,
+     1,
+     0
+    ],
+    [
+     19.67,
+     0,
+     0
+    ],
+    [
+     19.92,
+     0,
+     0
+    ],
+    [
+     20.18,
+     1,
+     0
+    ],
+    [
+     20.43,
+     0,
+     0
+    ],
+    [
+     20.68,
+     0,
+     0
+    ],
+    [
+     20.94,
+     0,
+     0
+    ],
+    [
+     21.19,
+     0,
+     0
+    ],
+    [
+     21.44,
+     0,
+     0
+    ],
+    [
+     21.7,
+     1,
+     0
+    ],
+    [
+     21.95,
+     0,
+     0
+    ],
+    [
+     22.2,
+     0,
+     0
+    ],
+    [
+     22.45,
+     0,
+     0
+    ],
+    [
+     22.7,
+     0,
+     0
+    ],
+    [
+     22.95,
+     0,
+     0
+    ],
+    [
+     23.2,
+     0,
+     0
+    ],
+    [
+     23.45,
+     0,
+     0
+    ],
+    [
+     23.71,
+     0,
+     0
+    ],
+    [
+     23.97,
+     0,
+     0
+    ],
+    [
+     24.22,
+     0,
+     0
+    ],
+    [
+     24.47,
+     0,
+     0
+    ],
+    [
+     24.73,
+     0,
+     0
+    ],
+    [
+     24.98,
+     1,
+     0
+    ],
+    [
+     25.23,
+     1,
+     0
+    ],
+    [
+     25.48,
+     0,
+     0
+    ],
+    [
+     25.73,
+     0,
+     0
+    ],
+    [
+     25.99,
+     1,
+     0
+    ],
+    [
+     26.24,
+     1,
+     0
+    ],
+    [
+     26.5,
+     0,
+     0
+    ],
+    [
+     26.75,
+     1,
+     0
+    ],
+    [
+     27.0,
+     0,
+     0
+    ],
+    [
+     27.25,
+     1,
+     0
+    ],
+    [
+     27.51,
+     1,
+     0
+    ],
+    [
+     27.76,
+     0,
+     0
+    ],
+    [
+     28.01,
+     0,
+     0
+    ],
+    [
+     28.26,
+     1,
+     0
+    ],
+    [
+     28.51,
+     0,
+     0
+    ],
+    [
+     28.77,
+     1,
+     0
+    ],
+    [
+     29.02,
+     0,
+     0
+    ],
+    [
+     29.27,
+     1,
+     0
+    ],
+    [
+     29.53,
+     1,
+     0
+    ],
+    [
+     29.78,
+     0,
+     0
+    ],
+    [
+     30.03,
+     0,
+     0
+    ],
+    [
+     30.29,
+     0,
+     0
+    ],
+    [
+     30.54,
+     1,
+     0
+    ],
+    [
+     30.8,
+     1,
+     0
+    ],
+    [
+     31.05,
+     0,
+     0
+    ],
+    [
+     31.3,
+     0,
+     0
+    ],
+    [
+     31.56,
+     0,
+     0
+    ],
+    [
+     31.81,
+     0,
+     0
+    ],
+    [
+     32.06,
+     1,
+     0
+    ],
+    [
+     32.31,
+     0,
+     0
+    ],
+    [
+     32.57,
+     1,
+     0
+    ],
+    [
+     32.82,
+     0,
+     0
+    ],
+    [
+     33.07,
+     0,
+     0
+    ],
+    [
+     33.33,
+     1,
+     0
+    ],
+    [
+     33.58,
+     0,
+     0
+    ],
+    [
+     33.83,
+     1,
+     0
+    ],
+    [
+     34.08,
+     1,
+     0
+    ],
+    [
+     34.33,
+     0,
+     0
+    ],
+    [
+     34.58,
+     0,
+     0
+    ],
+    [
+     34.83,
+     1,
+     0
+    ],
+    [
+     35.09,
+     0,
+     0
+    ],
+    [
+     35.34,
+     0,
+     0
+    ],
+    [
+     35.59,
+     0,
+     0
+    ],
+    [
+     35.84,
+     1,
+     0
+    ],
+    [
+     36.09,
+     0,
+     0
+    ],
+    [
+     36.35,
+     0,
+     0
+    ],
+    [
+     36.61,
+     0,
+     0
+    ],
+    [
+     36.87,
+     0,
+     0
+    ],
+    [
+     37.12,
+     1,
+     0
+    ],
+    [
+     37.37,
+     1,
+     0
+    ],
+    [
+     37.62,
+     0,
+     0
+    ],
+    [
+     37.87,
+     0,
+     0
+    ],
+    [
+     38.12,
+     0,
+     0
+    ],
+    [
+     38.38,
+     1,
+     0
+    ],
+    [
+     38.63,
+     1,
+     0
+    ],
+    [
+     38.88,
+     0,
+     0
+    ],
+    [
+     39.13,
+     0,
+     0
+    ],
+    [
+     39.39,
+     1,
+     0
+    ],
+    [
+     39.64,
+     0,
+     0
+    ],
+    [
+     39.9,
+     0,
+     0
+    ],
+    [
+     40.15,
+     0,
+     0
+    ],
+    [
+     40.4,
+     1,
+     0
+    ],
+    [
+     40.66,
+     1,
+     0
+    ],
+    [
+     40.91,
+     0,
+     0
+    ],
+    [
+     41.16,
+     1,
+     0
+    ],
+    [
+     41.41,
+     0,
+     0
+    ],
+    [
+     41.66,
+     0,
+     0
+    ],
+    [
+     41.91,
+     0,
+     0
+    ],
+    [
+     42.17,
+     0,
+     0
+    ],
+    [
+     42.42,
+     0,
+     0
+    ],
+    [
+     42.67,
+     1,
+     0
+    ],
+    [
+     42.92,
+     0,
+     0
+    ],
+    [
+     43.17,
+     0,
+     0
+    ],
+    [
+     43.42,
+     0,
+     0
+    ],
+    [
+     43.67,
+     1,
+     0
+    ],
+    [
+     43.93,
+     0,
+     0
+    ],
+    [
+     44.18,
+     0,
+     0
+    ],
+    [
+     44.43,
+     0,
+     0
+    ],
+    [
+     44.69,
+     0,
+     0
+    ],
+    [
+     44.94,
+     0,
+     0
+    ],
+    [
+     45.2,
+     1,
+     0
+    ],
+    [
+     45.45,
+     0,
+     0
+    ],
+    [
+     45.7,
+     1,
+     0
+    ],
+    [
+     45.96,
+     0,
+     0
+    ],
+    [
+     46.21,
+     0,
+     0
+    ],
+    [
+     46.46,
+     0,
+     0
+    ],
+    [
+     46.71,
+     0,
+     0
+    ],
+    [
+     46.97,
+     0,
+     0
+    ],
+    [
+     47.23,
+     1,
+     0
+    ],
+    [
+     47.48,
+     0,
+     0
+    ],
+    [
+     47.73,
+     0,
+     0
+    ],
+    [
+     47.98,
+     0,
+     0
+    ],
+    [
+     48.24,
+     0,
+     0
+    ],
+    [
+     48.49,
+     0,
+     0
+    ],
+    [
+     48.74,
+     0,
+     0
+    ],
+    [
+     49.0,
+     1,
+     0
+    ],
+    [
+     49.26,
+     0,
+     0
+    ],
+    [
+     49.51,
+     0,
+     0
+    ],
+    [
+     49.76,
+     1,
+     0
+    ],
+    [
+     50.02,
+     0,
+     0
+    ],
+    [
+     50.28,
+     0,
+     0
+    ],
+    [
+     50.53,
+     2,
+     0
+    ],
+    [
+     50.78,
+     0,
+     0
+    ],
+    [
+     51.03,
+     0,
+     0
+    ],
+    [
+     51.29,
+     0,
+     0
+    ],
+    [
+     51.54,
+     0,
+     0
+    ],
+    [
+     51.79,
+     1,
+     0
+    ],
+    [
+     52.05,
+     0,
+     0
+    ],
+    [
+     52.31,
+     0,
+     0
+    ],
+    [
+     52.57,
+     0,
+     0
+    ],
+    [
+     52.82,
+     0,
+     0
+    ],
+    [
+     53.07,
+     1,
+     0
+    ],
+    [
+     53.32,
+     1,
+     0
+    ],
+    [
+     53.57,
+     0,
+     0
+    ],
+    [
+     53.82,
+     0,
+     0
+    ],
+    [
+     54.08,
+     1,
+     0
+    ],
+    [
+     54.33,
+     0,
+     0
+    ],
+    [
+     54.58,
+     0,
+     0
+    ],
+    [
+     54.83,
+     1,
+     0
+    ],
+    [
+     55.08,
+     1,
+     0
+    ],
+    [
+     55.33,
+     0,
+     0
+    ],
+    [
+     55.58,
+     2,
+     0
+    ],
+    [
+     55.83,
+     1,
+     0
+    ],
+    [
+     56.09,
+     1,
+     0
+    ],
+    [
+     56.34,
+     0,
+     0
+    ],
+    [
+     56.6,
+     0,
+     0
+    ],
+    [
+     56.86,
+     0,
+     0
+    ],
+    [
+     57.11,
+     0,
+     0
+    ],
+    [
+     57.36,
+     0,
+     0
+    ],
+    [
+     57.61,
+     0,
+     0
+    ],
+    [
+     57.87,
+     2,
+     0
+    ],
+    [
+     58.12,
+     0,
+     0
+    ],
+    [
+     58.38,
+     2,
+     0
+    ],
+    [
+     58.63,
+     3,
+     0
+    ],
+    [
+     58.88,
+     0,
+     0
+    ],
+    [
+     59.13,
+     0,
+     0
+    ],
+    [
+     59.38,
+     0,
+     0
+    ],
+    [
+     59.63,
+     0,
+     0
+    ],
+    [
+     59.88,
+     1,
+     0
+    ],
+    [
+     60.13,
+     0,
+     0
+    ],
+    [
+     60.39,
+     1,
+     0
+    ],
+    [
+     60.64,
+     0,
+     0
+    ],
+    [
+     60.89,
+     2,
+     0
+    ],
+    [
+     61.15,
+     7,
+     0
+    ],
+    [
+     61.4,
+     4,
+     0
+    ],
+    [
+     61.66,
+     4,
+     0
+    ],
+    [
+     61.91,
+     4,
+     0
+    ],
+    [
+     62.16,
+     1,
+     0
+    ],
+    [
+     62.41,
+     0,
+     0
+    ],
+    [
+     62.66,
+     0,
+     0
+    ],
+    [
+     62.92,
+     3,
+     0
+    ],
+    [
+     63.17,
+     0,
+     0
+    ],
+    [
+     63.42,
+     0,
+     0
+    ],
+    [
+     63.68,
+     0,
+     0
+    ],
+    [
+     63.93,
+     1,
+     0
+    ],
+    [
+     64.19,
+     0,
+     0
+    ],
+    [
+     64.44,
+     0,
+     0
+    ],
+    [
+     64.69,
+     0,
+     0
+    ],
+    [
+     64.94,
+     0,
+     0
+    ],
+    [
+     65.19,
+     1,
+     0
+    ],
+    [
+     65.45,
+     1,
+     0
+    ],
+    [
+     65.7,
+     1,
+     0
+    ],
+    [
+     65.95,
+     8,
+     0
+    ],
+    [
+     66.2,
+     6,
+     0
+    ],
+    [
+     66.45,
+     5,
+     0
+    ],
+    [
+     66.71,
+     5,
+     0
+    ],
+    [
+     66.96,
+     16,
+     0
+    ],
+    [
+     67.21,
+     24,
+     0
+    ],
+    [
+     67.47,
+     45,
+     0
+    ],
+    [
+     67.72,
+     58,
+     0
+    ],
+    [
+     67.97,
+     69,
+     0
+    ],
+    [
+     68.22,
+     69,
+     0
+    ],
+    [
+     68.48,
+     79,
+     0
+    ],
+    [
+     68.74,
+     76,
+     0
+    ],
+    [
+     68.99,
+     88,
+     0
+    ],
+    [
+     69.25,
+     79,
+     0
+    ],
+    [
+     69.5,
+     92,
+     0
+    ],
+    [
+     69.76,
+     111,
+     0
+    ],
+    [
+     70.02,
+     116,
+     0
+    ],
+    [
+     70.27,
+     136,
+     0
+    ],
+    [
+     70.52,
+     142,
+     0
+    ],
+    [
+     70.78,
+     153,
+     0
+    ],
+    [
+     71.03,
+     160,
+     0
+    ],
+    [
+     71.29,
+     187,
+     0
+    ],
+    [
+     71.54,
+     189,
+     0
+    ],
+    [
+     71.79,
+     209,
+     0
+    ],
+    [
+     72.05,
+     232,
+     0
+    ],
+    [
+     72.3,
+     260,
+     0
+    ],
+    [
+     72.56,
+     276,
+     0
+    ],
+    [
+     72.81,
+     280,
+     0
+    ],
+    [
+     73.07,
+     303,
+     0
+    ],
+    [
+     73.32,
+     310,
+     0
+    ],
+    [
+     73.58,
+     337,
+     0
+    ],
+    [
+     73.83,
+     336,
+     0
+    ],
+    [
+     74.08,
+     353,
+     0
+    ],
+    [
+     74.34,
+     354,
+     0
+    ],
+    [
+     74.59,
+     367,
+     0
+    ],
+    [
+     74.85,
+     384,
+     0
+    ],
+    [
+     75.1,
+     385,
+     0
+    ],
+    [
+     75.36,
+     401,
+     0
+    ],
+    [
+     75.61,
+     411,
+     0
+    ],
+    [
+     75.87,
+     434,
+     0
+    ],
+    [
+     76.12,
+     453,
+     0
+    ],
+    [
+     76.37,
+     477,
+     0
+    ],
+    [
+     76.63,
+     480,
+     0
+    ],
+    [
+     76.88,
+     499,
+     0
+    ],
+    [
+     77.13,
+     511,
+     0
+    ],
+    [
+     77.38,
+     531,
+     0
+    ],
+    [
+     77.64,
+     536,
+     0
+    ],
+    [
+     77.9,
+     553,
+     0
+    ],
+    [
+     78.16,
+     565,
+     0
+    ],
+    [
+     78.41,
+     577,
+     0
+    ],
+    [
+     78.66,
+     597,
+     0
+    ],
+    [
+     78.91,
+     615,
+     0
+    ],
+    [
+     79.17,
+     643,
+     0
+    ],
+    [
+     79.42,
+     654,
+     0
+    ],
+    [
+     79.68,
+     681,
+     0
+    ],
+    [
+     79.93,
+     687,
+     0
+    ],
+    [
+     80.18,
+     716,
+     0
+    ],
+    [
+     80.43,
+     726,
+     0
+    ],
+    [
+     80.68,
+     739,
+     0
+    ],
+    [
+     80.94,
+     754,
+     0
+    ],
+    [
+     81.2,
+     766,
+     0
+    ],
+    [
+     81.45,
+     770,
+     0
+    ],
+    [
+     81.7,
+     786,
+     0
+    ],
+    [
+     81.96,
+     812,
+     0
+    ],
+    [
+     82.21,
+     821,
+     0
+    ],
+    [
+     82.47,
+     837,
+     0
+    ],
+    [
+     82.72,
+     841,
+     0
+    ],
+    [
+     82.97,
+     855,
+     0
+    ],
+    [
+     83.22,
+     863,
+     0
+    ],
+    [
+     83.47,
+     884,
+     0
+    ],
+    [
+     83.72,
+     890,
+     0
+    ],
+    [
+     83.98,
+     921,
+     0
+    ],
+    [
+     84.23,
+     934,
+     0
+    ],
+    [
+     84.48,
+     958,
+     0
+    ],
+    [
+     84.74,
+     968,
+     0
+    ],
+    [
+     85.02,
+     1022,
+     0
+    ],
+    [
+     85.27,
+     1043,
+     0
+    ],
+    [
+     85.52,
+     1050,
+     0
+    ],
+    [
+     85.77,
+     1078,
+     0
+    ],
+    [
+     86.02,
+     1103,
+     0
+    ],
+    [
+     86.28,
+     1127,
+     0
+    ],
+    [
+     86.53,
+     1135,
+     0
+    ],
+    [
+     86.78,
+     1139,
+     0
+    ],
+    [
+     87.03,
+     1023,
+     0
+    ],
+    [
+     87.28,
+     915,
+     0
+    ],
+    [
+     87.53,
+     812,
+     0
+    ],
+    [
+     87.78,
+     661,
+     0
+    ],
+    [
+     88.03,
+     559,
+     0
+    ],
+    [
+     88.28,
+     440,
+     0
+    ],
+    [
+     88.54,
+     310,
+     0
+    ],
+    [
+     88.79,
+     194,
+     0
+    ],
+    [
+     89.04,
+     66,
+     0
+    ],
+    [
+     89.29,
+     0,
+     0
+    ],
+    [
+     89.55,
+     0,
+     0
+    ],
+    [
+     89.8,
+     0,
+     0
+    ],
+    [
+     90.05,
+     0,
+     0
+    ],
+    [
+     90.3,
+     0,
+     0
+    ],
+    [
+     90.56,
+     1,
+     0
+    ],
+    [
+     90.81,
+     1,
+     0
+    ],
+    [
+     91.06,
+     0,
+     0
+    ],
+    [
+     91.32,
+     0,
+     0
+    ],
+    [
+     91.57,
+     1,
+     0
+    ],
+    [
+     91.82,
+     1,
+     0
+    ],
+    [
+     92.08,
+     0,
+     0
+    ],
+    [
+     92.33,
+     0,
+     0
+    ],
+    [
+     92.59,
+     0,
+     0
+    ],
+    [
+     92.85,
+     0,
+     0
+    ],
+    [
+     93.1,
+     0,
+     0
+    ],
+    [
+     93.36,
+     0,
+     0
+    ],
+    [
+     93.61,
+     0,
+     0
+    ],
+    [
+     93.86,
+     0,
+     0
+    ],
+    [
+     94.11,
+     0,
+     0
+    ],
+    [
+     94.36,
+     0,
+     0
+    ],
+    [
+     94.62,
+     0,
+     0
+    ],
+    [
+     94.87,
+     0,
+     0
+    ],
+    [
+     95.12,
+     0,
+     0
+    ],
+    [
+     95.38,
+     0,
+     0
+    ],
+    [
+     95.64,
+     0,
+     0
+    ],
+    [
+     95.89,
+     0,
+     0
+    ],
+    [
+     96.14,
+     1,
+     0
+    ],
+    [
+     96.39,
+     1,
+     0
+    ],
+    [
+     96.65,
+     1,
+     0
+    ],
+    [
+     96.9,
+     0,
+     0
+    ],
+    [
+     97.15,
+     0,
+     0
+    ],
+    [
+     97.4,
+     0,
+     0
+    ],
+    [
+     97.66,
+     0,
+     0
+    ],
+    [
+     97.91,
+     1,
+     0
+    ],
+    [
+     98.16,
+     0,
+     0
+    ],
+    [
+     98.41,
+     0,
+     0
+    ],
+    [
+     98.67,
+     1,
+     0
+    ],
+    [
+     98.92,
+     1,
+     0
+    ],
+    [
+     99.17,
+     0,
+     0
+    ],
+    [
+     99.43,
+     0,
+     0
+    ],
+    [
+     99.68,
+     0,
+     0
+    ],
+    [
+     99.93,
+     0,
+     0
+    ],
+    [
+     100.18,
+     0,
+     0
+    ],
+    [
+     100.44,
+     0,
+     0
+    ],
+    [
+     100.7,
+     0,
+     0
+    ],
+    [
+     100.95,
+     1,
+     0
+    ],
+    [
+     101.2,
+     0,
+     0
+    ],
+    [
+     101.46,
+     1,
+     0
+    ],
+    [
+     101.72,
+     0,
+     0
+    ],
+    [
+     101.98,
+     0,
+     0
+    ],
+    [
+     102.23,
+     0,
+     0
+    ],
+    [
+     102.48,
+     0,
+     0
+    ],
+    [
+     102.74,
+     0,
+     0
+    ],
+    [
+     103.0,
+     0,
+     0
+    ],
+    [
+     103.25,
+     0,
+     0
+    ],
+    [
+     103.5,
+     0,
+     0
+    ],
+    [
+     103.76,
+     0,
+     0
+    ],
+    [
+     104.01,
+     0,
+     0
+    ],
+    [
+     104.26,
+     0,
+     0
+    ],
+    [
+     104.52,
+     1,
+     0
+    ],
+    [
+     104.77,
+     0,
+     0
+    ],
+    [
+     105.03,
+     0,
+     0
+    ],
+    [
+     105.29,
+     0,
+     0
+    ],
+    [
+     105.54,
+     1,
+     0
+    ],
+    [
+     105.8,
+     1,
+     0
+    ],
+    [
+     106.05,
+     1,
+     0
+    ],
+    [
+     106.3,
+     0,
+     0
+    ],
+    [
+     106.55,
+     0,
+     0
+    ],
+    [
+     106.81,
+     1,
+     0
+    ],
+    [
+     107.06,
+     0,
+     0
+    ],
+    [
+     107.31,
+     0,
+     0
+    ],
+    [
+     107.58,
+     0,
+     0
+    ],
+    [
+     107.83,
+     0,
+     0
+    ],
+    [
+     108.08,
+     0,
+     0
+    ],
+    [
+     108.33,
+     1,
+     0
+    ],
+    [
+     108.58,
+     0,
+     0
+    ],
+    [
+     108.84,
+     0,
+     0
+    ],
+    [
+     109.09,
+     0,
+     0
+    ],
+    [
+     109.34,
+     0,
+     0
+    ],
+    [
+     109.6,
+     0,
+     0
+    ],
+    [
+     109.86,
+     0,
+     0
+    ],
+    [
+     110.11,
+     0,
+     0
+    ],
+    [
+     110.36,
+     0,
+     0
+    ],
+    [
+     110.61,
+     1,
+     0
+    ],
+    [
+     110.86,
+     0,
+     0
+    ],
+    [
+     111.11,
+     1,
+     0
+    ],
+    [
+     111.36,
+     0,
+     0
+    ],
+    [
+     111.61,
+     0,
+     0
+    ],
+    [
+     111.86,
+     0,
+     0
+    ],
+    [
+     112.11,
+     0,
+     0
+    ],
+    [
+     112.37,
+     1,
+     0
+    ],
+    [
+     112.62,
+     0,
+     0
+    ],
+    [
+     112.88,
+     0,
+     0
+    ],
+    [
+     113.14,
+     0,
+     0
+    ],
+    [
+     113.39,
+     1,
+     0
+    ],
+    [
+     113.64,
+     0,
+     0
+    ],
+    [
+     113.9,
+     0,
+     0
+    ],
+    [
+     114.15,
+     0,
+     0
+    ],
+    [
+     114.4,
+     0,
+     0
+    ],
+    [
+     114.66,
+     0,
+     0
+    ],
+    [
+     114.91,
+     0,
+     0
+    ],
+    [
+     115.16,
+     0,
+     0
+    ],
+    [
+     115.41,
+     0,
+     0
+    ],
+    [
+     115.66,
+     0,
+     0
+    ],
+    [
+     115.91,
+     0,
+     0
+    ],
+    [
+     116.17,
+     0,
+     0
+    ],
+    [
+     116.42,
+     0,
+     0
+    ],
+    [
+     116.67,
+     0,
+     0
+    ],
+    [
+     116.93,
+     0,
+     0
+    ],
+    [
+     117.19,
+     1,
+     0
+    ],
+    [
+     117.44,
+     0,
+     0
+    ],
+    [
+     117.69,
+     0,
+     0
+    ],
+    [
+     117.95,
+     0,
+     0
+    ],
+    [
+     118.21,
+     1,
+     0
+    ],
+    [
+     118.46,
+     0,
+     0
+    ],
+    [
+     118.71,
+     0,
+     0
+    ],
+    [
+     118.96,
+     1,
+     0
+    ],
+    [
+     119.22,
+     0,
+     0
+    ],
+    [
+     119.48,
+     0,
+     0
+    ],
+    [
+     119.74,
+     1,
+     0
+    ],
+    [
+     119.99,
+     0,
+     0
+    ],
+    [
+     120.25,
+     1,
+     0
+    ],
+    [
+     120.5,
+     0,
+     0
+    ],
+    [
+     120.75,
+     0,
+     0
+    ],
+    [
+     121.01,
+     0,
+     0
+    ],
+    [
+     121.26,
+     0,
+     0
+    ],
+    [
+     121.51,
+     0,
+     0
+    ],
+    [
+     121.77,
+     0,
+     0
+    ],
+    [
+     122.02,
+     1,
+     0
+    ],
+    [
+     122.27,
+     0,
+     0
+    ],
+    [
+     122.53,
+     0,
+     0
+    ],
+    [
+     122.78,
+     1,
+     0
+    ],
+    [
+     123.04,
+     0,
+     0
+    ],
+    [
+     123.29,
+     0,
+     0
+    ],
+    [
+     123.54,
+     1,
+     0
+    ],
+    [
+     123.79,
+     0,
+     0
+    ],
+    [
+     124.05,
+     0,
+     0
+    ],
+    [
+     124.3,
+     0,
+     0
+    ],
+    [
+     124.55,
+     0,
+     0
+    ],
+    [
+     124.81,
+     0,
+     0
+    ],
+    [
+     125.07,
+     0,
+     0
+    ],
+    [
+     125.32,
+     1,
+     0
+    ],
+    [
+     125.58,
+     0,
+     0
+    ],
+    [
+     125.83,
+     0,
+     0
+    ],
+    [
+     126.08,
+     0,
+     0
+    ],
+    [
+     126.34,
+     0,
+     0
+    ],
+    [
+     126.59,
+     1,
+     0
+    ],
+    [
+     126.85,
+     0,
+     0
+    ],
+    [
+     127.1,
+     0,
+     0
+    ],
+    [
+     127.36,
+     0,
+     0
+    ],
+    [
+     127.62,
+     0,
+     0
+    ],
+    [
+     127.87,
+     0,
+     0
+    ],
+    [
+     128.12,
+     0,
+     0
+    ],
+    [
+     128.37,
+     1,
+     0
+    ],
+    [
+     128.63,
+     0,
+     0
+    ],
+    [
+     128.89,
+     0,
+     0
+    ],
+    [
+     129.14,
+     0,
+     0
+    ],
+    [
+     129.39,
+     0,
+     0
+    ],
+    [
+     129.64,
+     0,
+     0
+    ],
+    [
+     129.9,
+     0,
+     0
+    ],
+    [
+     130.16,
+     1,
+     0
+    ],
+    [
+     130.42,
+     0,
+     0
+    ],
+    [
+     130.67,
+     0,
+     0
+    ],
+    [
+     130.92,
+     0,
+     0
+    ],
+    [
+     131.17,
+     0,
+     0
+    ],
+    [
+     131.43,
+     0,
+     0
+    ],
+    [
+     131.68,
+     1,
+     0
+    ],
+    [
+     131.94,
+     0,
+     0
+    ],
+    [
+     132.19,
+     0,
+     0
+    ],
+    [
+     132.45,
+     0,
+     0
+    ],
+    [
+     132.7,
+     0,
+     0
+    ],
+    [
+     132.96,
+     0,
+     0
+    ],
+    [
+     133.21,
+     1,
+     0
+    ],
+    [
+     133.47,
+     0,
+     0
+    ],
+    [
+     133.72,
+     0,
+     0
+    ],
+    [
+     133.97,
+     0,
+     0
+    ],
+    [
+     134.22,
+     1,
+     0
+    ],
+    [
+     134.47,
+     1,
+     0
+    ],
+    [
+     134.73,
+     1,
+     0
+    ],
+    [
+     134.98,
+     0,
+     0
+    ],
+    [
+     135.23,
+     0,
+     0
+    ],
+    [
+     135.48,
+     1,
+     0
+    ],
+    [
+     135.73,
+     0,
+     0
+    ],
+    [
+     135.99,
+     0,
+     0
+    ],
+    [
+     136.25,
+     1,
+     0
+    ],
+    [
+     136.5,
+     0,
+     0
+    ],
+    [
+     136.75,
+     0,
+     0
+    ],
+    [
+     137.01,
+     1,
+     0
+    ],
+    [
+     137.27,
+     0,
+     0
+    ],
+    [
+     137.53,
+     0,
+     0
+    ],
+    [
+     137.79,
+     0,
+     0
+    ],
+    [
+     138.04,
+     1,
+     0
+    ],
+    [
+     138.3,
+     0,
+     0
+    ],
+    [
+     138.55,
+     0,
+     0
+    ],
+    [
+     138.81,
+     0,
+     0
+    ],
+    [
+     139.06,
+     0,
+     0
+    ],
+    [
+     139.31,
+     0,
+     0
+    ],
+    [
+     139.56,
+     2,
+     0
+    ],
+    [
+     139.81,
+     1,
+     0
+    ],
+    [
+     140.07,
+     0,
+     0
+    ],
+    [
+     140.33,
+     0,
+     0
+    ],
+    [
+     140.58,
+     0,
+     0
+    ],
+    [
+     140.83,
+     0,
+     0
+    ],
+    [
+     141.08,
+     0,
+     0
+    ],
+    [
+     141.34,
+     1,
+     0
+    ],
+    [
+     141.59,
+     0,
+     0
+    ],
+    [
+     141.85,
+     0,
+     0
+    ],
+    [
+     142.1,
+     0,
+     0
+    ],
+    [
+     142.36,
+     0,
+     0
+    ],
+    [
+     142.61,
+     1,
+     0
+    ],
+    [
+     142.86,
+     0,
+     0
+    ],
+    [
+     143.11,
+     0,
+     0
+    ],
+    [
+     143.37,
+     1,
+     0
+    ],
+    [
+     143.63,
+     0,
+     0
+    ],
+    [
+     143.88,
+     1,
+     0
+    ],
+    [
+     144.13,
+     1,
+     0
+    ],
+    [
+     144.38,
+     0,
+     0
+    ],
+    [
+     144.64,
+     0,
+     0
+    ],
+    [
+     144.89,
+     0,
+     0
+    ],
+    [
+     145.14,
+     0,
+     0
+    ],
+    [
+     145.39,
+     0,
+     0
+    ],
+    [
+     145.65,
+     1,
+     0
+    ],
+    [
+     145.9,
+     0,
+     0
+    ],
+    [
+     146.15,
+     0,
+     0
+    ],
+    [
+     146.41,
+     0,
+     0
+    ],
+    [
+     146.66,
+     0,
+     0
+    ],
+    [
+     146.91,
+     0,
+     0
+    ],
+    [
+     147.17,
+     1,
+     0
+    ],
+    [
+     147.42,
+     0,
+     0
+    ],
+    [
+     147.68,
+     0,
+     0
+    ],
+    [
+     147.93,
+     0,
+     0
+    ],
+    [
+     148.19,
+     0,
+     0
+    ],
+    [
+     148.44,
+     1,
+     0
+    ],
+    [
+     148.7,
+     0,
+     0
+    ],
+    [
+     148.96,
+     0,
+     0
+    ],
+    [
+     149.22,
+     0,
+     0
+    ],
+    [
+     149.47,
+     1,
+     0
+    ],
+    [
+     149.73,
+     1,
+     0
+    ],
+    [
+     149.98,
+     0,
+     0
+    ],
+    [
+     150.23,
+     0,
+     0
+    ],
+    [
+     150.49,
+     1,
+     0
+    ],
+    [
+     150.75,
+     0,
+     0
+    ],
+    [
+     151.01,
+     0,
+     0
+    ],
+    [
+     151.26,
+     0,
+     0
+    ],
+    [
+     151.52,
+     0,
+     0
+    ],
+    [
+     151.77,
+     0,
+     0
+    ],
+    [
+     152.02,
+     0,
+     0
+    ],
+    [
+     152.28,
+     1,
+     0
+    ],
+    [
+     152.54,
+     0,
+     0
+    ],
+    [
+     152.8,
+     0,
+     0
+    ],
+    [
+     153.05,
+     0,
+     0
+    ],
+    [
+     153.3,
+     0,
+     0
+    ],
+    [
+     153.55,
+     1,
+     0
+    ],
+    [
+     153.81,
+     0,
+     0
+    ],
+    [
+     154.07,
+     1,
+     0
+    ],
+    [
+     154.32,
+     1,
+     0
+    ],
+    [
+     154.57,
+     0,
+     0
+    ],
+    [
+     154.82,
+     0,
+     0
+    ],
+    [
+     155.08,
+     1,
+     0
+    ],
+    [
+     155.33,
+     0,
+     0
+    ],
+    [
+     155.58,
+     0,
+     0
+    ],
+    [
+     155.84,
+     0,
+     0
+    ],
+    [
+     156.09,
+     0,
+     0
+    ],
+    [
+     156.34,
+     0,
+     0
+    ],
+    [
+     156.59,
+     0,
+     0
+    ],
+    [
+     156.84,
+     0,
+     0
+    ],
+    [
+     157.09,
+     0,
+     0
+    ],
+    [
+     157.34,
+     0,
+     0
+    ],
+    [
+     157.6,
+     0,
+     0
+    ],
+    [
+     157.86,
+     0,
+     0
+    ],
+    [
+     158.12,
+     0,
+     0
+    ],
+    [
+     158.37,
+     0,
+     0
+    ],
+    [
+     158.63,
+     0,
+     0
+    ],
+    [
+     158.89,
+     0,
+     0
+    ],
+    [
+     159.14,
+     0,
+     0
+    ],
+    [
+     159.39,
+     0,
+     0
+    ],
+    [
+     159.64,
+     0,
+     0
+    ],
+    [
+     159.89,
+     0,
+     0
+    ],
+    [
+     160.14,
+     0,
+     0
+    ],
+    [
+     160.39,
+     0,
+     0
+    ],
+    [
+     160.65,
+     0,
+     0
+    ],
+    [
+     160.9,
+     0,
+     0
+    ],
+    [
+     161.16,
+     1,
+     0
+    ],
+    [
+     161.41,
+     0,
+     0
+    ],
+    [
+     161.67,
+     0,
+     0
+    ],
+    [
+     161.92,
+     0,
+     0
+    ],
+    [
+     162.17,
+     1,
+     0
+    ],
+    [
+     162.43,
+     0,
+     0
+    ],
+    [
+     162.69,
+     0,
+     0
+    ],
+    [
+     162.94,
+     0,
+     0
+    ],
+    [
+     163.19,
+     1,
+     0
+    ],
+    [
+     163.44,
+     0,
+     0
+    ],
+    [
+     163.69,
+     0,
+     0
+    ],
+    [
+     163.95,
+     1,
+     0
+    ],
+    [
+     164.2,
+     0,
+     0
+    ],
+    [
+     164.45,
+     0,
+     0
+    ],
+    [
+     164.71,
+     1,
+     0
+    ],
+    [
+     164.96,
+     0,
+     0
+    ],
+    [
+     165.21,
+     0,
+     0
+    ],
+    [
+     165.46,
+     0,
+     0
+    ],
+    [
+     165.71,
+     0,
+     0
+    ],
+    [
+     165.97,
+     0,
+     0
+    ],
+    [
+     166.22,
+     0,
+     0
+    ],
+    [
+     166.48,
+     0,
+     0
+    ],
+    [
+     166.73,
+     1,
+     0
+    ],
+    [
+     166.99,
+     1,
+     0
+    ],
+    [
+     167.24,
+     1,
+     0
+    ],
+    [
+     167.5,
+     1,
+     0
+    ],
+    [
+     167.75,
+     0,
+     0
+    ],
+    [
+     168.0,
+     0,
+     0
+    ],
+    [
+     168.25,
+     0,
+     0
+    ],
+    [
+     168.51,
+     0,
+     0
+    ],
+    [
+     168.76,
+     0,
+     0
+    ],
+    [
+     169.01,
+     1,
+     0
+    ],
+    [
+     169.27,
+     1,
+     0
+    ],
+    [
+     169.52,
+     0,
+     0
+    ],
+    [
+     169.78,
+     1,
+     0
+    ],
+    [
+     170.04,
+     0,
+     0
+    ],
+    [
+     170.3,
+     0,
+     0
+    ],
+    [
+     170.55,
+     1,
+     0
+    ],
+    [
+     170.81,
+     0,
+     0
+    ],
+    [
+     171.06,
+     1,
+     0
+    ],
+    [
+     171.31,
+     1,
+     0
+    ],
+    [
+     171.56,
+     0,
+     0
+    ],
+    [
+     171.82,
+     1,
+     0
+    ],
+    [
+     172.07,
+     0,
+     0
+    ],
+    [
+     172.32,
+     0,
+     0
+    ],
+    [
+     172.58,
+     0,
+     0
+    ],
+    [
+     172.83,
+     0,
+     0
+    ],
+    [
+     173.08,
+     0,
+     0
+    ],
+    [
+     173.34,
+     1,
+     0
+    ],
+    [
+     173.59,
+     1,
+     0
+    ],
+    [
+     173.85,
+     0,
+     0
+    ],
+    [
+     174.1,
+     0,
+     0
+    ],
+    [
+     174.36,
+     0,
+     0
+    ],
+    [
+     174.61,
+     1,
+     0
+    ],
+    [
+     174.86,
+     0,
+     0
+    ],
+    [
+     175.12,
+     1,
+     0
+    ],
+    [
+     175.37,
+     0,
+     0
+    ],
+    [
+     175.62,
+     0,
+     0
+    ],
+    [
+     175.87,
+     0,
+     0
+    ],
+    [
+     176.13,
+     0,
+     0
+    ],
+    [
+     176.38,
+     0,
+     0
+    ],
+    [
+     176.64,
+     1,
+     0
+    ],
+    [
+     176.9,
+     0,
+     0
+    ],
+    [
+     177.15,
+     0,
+     0
+    ],
+    [
+     177.4,
+     0,
+     0
+    ],
+    [
+     177.66,
+     0,
+     0
+    ],
+    [
+     177.91,
+     0,
+     0
+    ],
+    [
+     178.16,
+     0,
+     0
+    ],
+    [
+     178.41,
+     0,
+     0
+    ],
+    [
+     178.67,
+     0,
+     0
+    ],
+    [
+     178.93,
+     0,
+     0
+    ],
+    [
+     179.18,
+     0,
+     0
+    ],
+    [
+     179.44,
+     0,
+     0
+    ],
+    [
+     179.69,
+     0,
+     0
+    ],
+    [
+     179.94,
+     0,
+     0
+    ],
+    [
+     180.19,
+     0,
+     0
+    ],
+    [
+     180.44,
+     1,
+     0
+    ],
+    [
+     180.69,
+     0,
+     0
+    ],
+    [
+     180.95,
+     0,
+     0
+    ],
+    [
+     181.2,
+     0,
+     0
+    ],
+    [
+     181.45,
+     0,
+     0
+    ],
+    [
+     181.7,
+     0,
+     0
+    ],
+    [
+     181.95,
+     0,
+     0
+    ],
+    [
+     182.2,
+     1,
+     0
+    ],
+    [
+     182.45,
+     1,
+     0
+    ],
+    [
+     182.7,
+     0,
+     0
+    ],
+    [
+     182.96,
+     1,
+     0
+    ],
+    [
+     183.21,
+     0,
+     0
+    ],
+    [
+     183.46,
+     0,
+     0
+    ],
+    [
+     183.71,
+     0,
+     0
+    ],
+    [
+     183.96,
+     0,
+     0
+    ],
+    [
+     184.21,
+     0,
+     0
+    ],
+    [
+     184.46,
+     0,
+     0
+    ],
+    [
+     184.71,
+     0,
+     0
+    ],
+    [
+     184.96,
+     0,
+     0
+    ],
+    [
+     185.21,
+     0,
+     0
+    ],
+    [
+     185.46,
+     0,
+     0
+    ],
+    [
+     185.72,
+     0,
+     0
+    ],
+    [
+     185.97,
+     0,
+     0
+    ],
+    [
+     186.22,
+     0,
+     0
+    ],
+    [
+     186.47,
+     0,
+     0
+    ],
+    [
+     186.72,
+     0,
+     0
+    ],
+    [
+     186.97,
+     0,
+     0
+    ],
+    [
+     187.22,
+     0,
+     0
+    ],
+    [
+     187.47,
+     0,
+     0
+    ],
+    [
+     187.72,
+     0,
+     0
+    ],
+    [
+     187.97,
+     1,
+     0
+    ],
+    [
+     188.23,
+     0,
+     0
+    ],
+    [
+     188.48,
+     0,
+     0
+    ],
+    [
+     188.73,
+     0,
+     0
+    ],
+    [
+     188.98,
+     0,
+     0
+    ],
+    [
+     189.23,
+     1,
+     0
+    ],
+    [
+     189.48,
+     0,
+     0
+    ],
+    [
+     189.73,
+     0,
+     0
+    ],
+    [
+     189.98,
+     1,
+     0
+    ],
+    [
+     190.24,
+     0,
+     0
+    ],
+    [
+     190.49,
+     0,
+     0
+    ],
+    [
+     190.74,
+     0,
+     0
+    ],
+    [
+     190.99,
+     0,
+     0
+    ],
+    [
+     191.25,
+     0,
+     0
+    ],
+    [
+     191.5,
+     0,
+     0
+    ],
+    [
+     191.75,
+     0,
+     0
+    ],
+    [
+     192.0,
+     0,
+     0
+    ],
+    [
+     192.26,
+     0,
+     0
+    ],
+    [
+     192.51,
+     0,
+     0
+    ],
+    [
+     192.76,
+     1,
+     0
+    ],
+    [
+     193.01,
+     1,
+     0
+    ],
+    [
+     193.26,
+     0,
+     0
+    ],
+    [
+     193.51,
+     0,
+     0
+    ],
+    [
+     193.77,
+     1,
+     0
+    ],
+    [
+     194.02,
+     0,
+     0
+    ],
+    [
+     194.27,
+     0,
+     0
+    ],
+    [
+     194.53,
+     0,
+     0
+    ],
+    [
+     194.78,
+     0,
+     0
+    ],
+    [
+     195.03,
+     0,
+     0
+    ],
+    [
+     195.28,
+     0,
+     0
+    ],
+    [
+     195.53,
+     1,
+     0
+    ],
+    [
+     195.78,
+     1,
+     0
+    ],
+    [
+     196.04,
+     0,
+     0
+    ],
+    [
+     196.29,
+     1,
+     0
+    ],
+    [
+     196.54,
+     0,
+     0
+    ],
+    [
+     196.79,
+     0,
+     0
+    ],
+    [
+     197.04,
+     0,
+     0
+    ],
+    [
+     197.29,
+     1,
+     0
+    ],
+    [
+     197.55,
+     0,
+     0
+    ],
+    [
+     197.8,
+     0,
+     0
+    ],
+    [
+     198.06,
+     0,
+     0
+    ],
+    [
+     198.31,
+     1,
+     0
+    ],
+    [
+     198.56,
+     0,
+     0
+    ],
+    [
+     198.81,
+     0,
+     0
+    ],
+    [
+     199.06,
+     0,
+     0
+    ],
+    [
+     199.31,
+     0,
+     0
+    ],
+    [
+     199.57,
+     0,
+     0
+    ],
+    [
+     199.82,
+     0,
+     0
+    ],
+    [
+     200.07,
+     0,
+     0
+    ],
+    [
+     200.32,
+     0,
+     0
+    ],
+    [
+     200.57,
+     0,
+     0
+    ],
+    [
+     200.82,
+     0,
+     0
+    ],
+    [
+     201.07,
+     0,
+     0
+    ],
+    [
+     201.32,
+     0,
+     0
+    ],
+    [
+     201.57,
+     1,
+     0
+    ],
+    [
+     201.82,
+     0,
+     0
+    ],
+    [
+     202.07,
+     0,
+     0
+    ],
+    [
+     202.32,
+     0,
+     0
+    ],
+    [
+     202.57,
+     0,
+     0
+    ],
+    [
+     202.83,
+     0,
+     0
+    ],
+    [
+     203.08,
+     1,
+     0
+    ],
+    [
+     203.34,
+     0,
+     0
+    ],
+    [
+     203.59,
+     1,
+     0
+    ],
+    [
+     203.84,
+     0,
+     0
+    ],
+    [
+     204.1,
+     0,
+     0
+    ],
+    [
+     204.35,
+     0,
+     0
+    ],
+    [
+     204.6,
+     1,
+     0
+    ],
+    [
+     204.85,
+     0,
+     0
+    ],
+    [
+     205.1,
+     0,
+     0
+    ],
+    [
+     205.35,
+     1,
+     0
+    ],
+    [
+     205.6,
+     0,
+     0
+    ],
+    [
+     205.85,
+     1,
+     0
+    ],
+    [
+     206.1,
+     0,
+     0
+    ],
+    [
+     206.36,
+     0,
+     0
+    ],
+    [
+     206.61,
+     0,
+     0
+    ],
+    [
+     206.86,
+     0,
+     0
+    ],
+    [
+     207.11,
+     0,
+     0
+    ],
+    [
+     207.36,
+     0,
+     0
+    ],
+    [
+     207.61,
+     0,
+     0
+    ],
+    [
+     207.87,
+     0,
+     0
+    ],
+    [
+     208.12,
+     1,
+     0
+    ],
+    [
+     208.37,
+     0,
+     0
+    ],
+    [
+     208.62,
+     0,
+     0
+    ],
+    [
+     208.87,
+     0,
+     0
+    ],
+    [
+     209.12,
+     0,
+     0
+    ],
+    [
+     209.38,
+     1,
+     0
+    ],
+    [
+     209.63,
+     0,
+     0
+    ],
+    [
+     209.88,
+     0,
+     0
+    ],
+    [
+     210.13,
+     0,
+     0
+    ],
+    [
+     210.38,
+     0,
+     0
+    ],
+    [
+     210.63,
+     0,
+     0
+    ],
+    [
+     210.88,
+     0,
+     0
+    ],
+    [
+     211.13,
+     0,
+     0
+    ],
+    [
+     211.38,
+     0,
+     0
+    ],
+    [
+     211.63,
+     0,
+     0
+    ],
+    [
+     211.89,
+     0,
+     0
+    ],
+    [
+     212.14,
+     0,
+     0
+    ],
+    [
+     212.4,
+     0,
+     0
+    ],
+    [
+     212.65,
+     0,
+     0
+    ],
+    [
+     212.9,
+     0,
+     0
+    ],
+    [
+     213.15,
+     0,
+     0
+    ],
+    [
+     213.41,
+     0,
+     0
+    ],
+    [
+     213.66,
+     0,
+     0
+    ],
+    [
+     213.91,
+     1,
+     0
+    ],
+    [
+     214.16,
+     0,
+     0
+    ],
+    [
+     214.41,
+     1,
+     0
+    ],
+    [
+     214.67,
+     0,
+     0
+    ],
+    [
+     214.92,
+     0,
+     0
+    ],
+    [
+     215.18,
+     0,
+     0
+    ],
+    [
+     215.43,
+     1,
+     0
+    ],
+    [
+     215.68,
+     0,
+     0
+    ],
+    [
+     215.94,
+     0,
+     0
+    ],
+    [
+     216.19,
+     0,
+     0
+    ],
+    [
+     216.44,
+     0,
+     0
+    ],
+    [
+     216.69,
+     1,
+     0
+    ],
+    [
+     216.95,
+     0,
+     0
+    ],
+    [
+     217.2,
+     0,
+     0
+    ],
+    [
+     217.45,
+     0,
+     0
+    ],
+    [
+     217.7,
+     1,
+     0
+    ],
+    [
+     217.95,
+     0,
+     0
+    ],
+    [
+     218.21,
+     0,
+     0
+    ],
+    [
+     218.46,
+     1,
+     0
+    ],
+    [
+     218.71,
+     0,
+     0
+    ],
+    [
+     218.96,
+     0,
+     0
+    ],
+    [
+     219.21,
+     0,
+     0
+    ],
+    [
+     219.47,
+     0,
+     0
+    ],
+    [
+     219.72,
+     1,
+     0
+    ],
+    [
+     219.97,
+     0,
+     0
+    ],
+    [
+     220.22,
+     0,
+     0
+    ],
+    [
+     220.48,
+     0,
+     0
+    ],
+    [
+     220.73,
+     0,
+     0
+    ],
+    [
+     220.98,
+     0,
+     0
+    ],
+    [
+     221.23,
+     0,
+     0
+    ],
+    [
+     221.48,
+     0,
+     0
+    ],
+    [
+     221.73,
+     0,
+     0
+    ],
+    [
+     221.98,
+     0,
+     0
+    ],
+    [
+     222.23,
+     0,
+     0
+    ],
+    [
+     222.49,
+     0,
+     0
+    ],
+    [
+     222.74,
+     0,
+     0
+    ],
+    [
+     222.99,
+     0,
+     0
+    ],
+    [
+     223.24,
+     1,
+     0
+    ],
+    [
+     223.49,
+     0,
+     0
+    ],
+    [
+     223.74,
+     0,
+     0
+    ],
+    [
+     224.0,
+     0,
+     0
+    ],
+    [
+     224.25,
+     0,
+     0
+    ],
+    [
+     224.5,
+     0,
+     0
+    ],
+    [
+     224.76,
+     0,
+     0
+    ],
+    [
+     225.01,
+     0,
+     0
+    ],
+    [
+     225.26,
+     1,
+     0
+    ],
+    [
+     225.51,
+     0,
+     0
+    ],
+    [
+     225.77,
+     0,
+     0
+    ],
+    [
+     226.02,
+     0,
+     0
+    ],
+    [
+     226.27,
+     0,
+     0
+    ],
+    [
+     226.52,
+     0,
+     0
+    ],
+    [
+     226.77,
+     1,
+     0
+    ],
+    [
+     227.03,
+     0,
+     0
+    ],
+    [
+     227.28,
+     0,
+     0
+    ],
+    [
+     227.53,
+     0,
+     0
+    ],
+    [
+     227.78,
+     0,
+     0
+    ],
+    [
+     228.04,
+     0,
+     0
+    ],
+    [
+     228.29,
+     1,
+     0
+    ],
+    [
+     228.54,
+     0,
+     0
+    ],
+    [
+     228.79,
+     0,
+     0
+    ],
+    [
+     229.05,
+     0,
+     0
+    ],
+    [
+     229.3,
+     0,
+     0
+    ],
+    [
+     229.55,
+     0,
+     0
+    ],
+    [
+     229.81,
+     0,
+     0
+    ],
+    [
+     230.06,
+     0,
+     0
+    ],
+    [
+     230.31,
+     0,
+     0
+    ],
+    [
+     230.56,
+     0,
+     0
+    ],
+    [
+     230.82,
+     0,
+     0
+    ],
+    [
+     231.07,
+     0,
+     0
+    ],
+    [
+     231.32,
+     0,
+     0
+    ],
+    [
+     231.57,
+     0,
+     0
+    ],
+    [
+     231.83,
+     0,
+     0
+    ],
+    [
+     232.08,
+     0,
+     0
+    ],
+    [
+     232.33,
+     0,
+     0
+    ],
+    [
+     232.58,
+     1,
+     0
+    ],
+    [
+     232.83,
+     1,
+     0
+    ],
+    [
+     233.09,
+     0,
+     0
+    ],
+    [
+     233.34,
+     1,
+     0
+    ],
+    [
+     233.59,
+     1,
+     0
+    ],
+    [
+     233.84,
+     1,
+     0
+    ],
+    [
+     234.09,
+     1,
+     0
+    ],
+    [
+     234.34,
+     0,
+     0
+    ],
+    [
+     234.59,
+     0,
+     0
+    ],
+    [
+     234.84,
+     0,
+     0
+    ],
+    [
+     235.1,
+     0,
+     0
+    ],
+    [
+     235.35,
+     0,
+     0
+    ],
+    [
+     235.6,
+     0,
+     0
+    ],
+    [
+     235.85,
+     0,
+     0
+    ],
+    [
+     236.1,
+     0,
+     0
+    ],
+    [
+     236.35,
+     0,
+     0
+    ],
+    [
+     236.6,
+     0,
+     0
+    ],
+    [
+     236.85,
+     0,
+     0
+    ],
+    [
+     237.1,
+     0,
+     0
+    ],
+    [
+     237.35,
+     0,
+     0
+    ],
+    [
+     237.61,
+     0,
+     0
+    ],
+    [
+     237.86,
+     0,
+     0
+    ],
+    [
+     238.12,
+     0,
+     0
+    ],
+    [
+     238.37,
+     0,
+     0
+    ],
+    [
+     238.62,
+     1,
+     0
+    ],
+    [
+     238.87,
+     0,
+     0
+    ],
+    [
+     239.12,
+     0,
+     0
+    ],
+    [
+     239.38,
+     1,
+     0
+    ],
+    [
+     239.63,
+     0,
+     0
+    ],
+    [
+     239.88,
+     0,
+     0
+    ],
+    [
+     240.13,
+     0,
+     0
+    ],
+    [
+     240.38,
+     1,
+     0
+    ],
+    [
+     240.64,
+     0,
+     0
+    ],
+    [
+     240.89,
+     0,
+     0
+    ],
+    [
+     241.14,
+     0,
+     0
+    ],
+    [
+     241.39,
+     0,
+     0
+    ],
+    [
+     241.64,
+     1,
+     0
+    ],
+    [
+     241.9,
+     0,
+     0
+    ],
+    [
+     242.15,
+     0,
+     0
+    ],
+    [
+     242.4,
+     0,
+     0
+    ],
+    [
+     242.66,
+     1,
+     0
+    ],
+    [
+     242.91,
+     0,
+     0
+    ],
+    [
+     243.16,
+     0,
+     0
+    ],
+    [
+     243.41,
+     0,
+     0
+    ],
+    [
+     243.66,
+     0,
+     0
+    ],
+    [
+     243.92,
+     0,
+     0
+    ],
+    [
+     244.17,
+     0,
+     0
+    ],
+    [
+     244.42,
+     0,
+     0
+    ],
+    [
+     244.67,
+     2,
+     0
+    ],
+    [
+     244.92,
+     0,
+     0
+    ],
+    [
+     245.17,
+     0,
+     0
+    ],
+    [
+     245.42,
+     0,
+     0
+    ],
+    [
+     245.68,
+     0,
+     0
+    ],
+    [
+     245.93,
+     0,
+     0
+    ],
+    [
+     246.18,
+     0,
+     0
+    ],
+    [
+     246.43,
+     1,
+     0
+    ],
+    [
+     246.68,
+     0,
+     0
+    ],
+    [
+     246.94,
+     1,
+     0
+    ],
+    [
+     247.19,
+     0,
+     0
+    ],
+    [
+     247.44,
+     0,
+     0
+    ],
+    [
+     247.69,
+     0,
+     0
+    ],
+    [
+     247.94,
+     0,
+     0
+    ],
+    [
+     248.19,
+     0,
+     0
+    ],
+    [
+     248.45,
+     0,
+     0
+    ],
+    [
+     248.7,
+     1,
+     0
+    ],
+    [
+     248.95,
+     0,
+     0
+    ],
+    [
+     249.2,
+     0,
+     0
+    ],
+    [
+     249.46,
+     0,
+     0
+    ],
+    [
+     249.71,
+     0,
+     0
+    ],
+    [
+     249.96,
+     0,
+     0
+    ],
+    [
+     250.21,
+     0,
+     0
+    ],
+    [
+     250.46,
+     0,
+     0
+    ],
+    [
+     250.72,
+     0,
+     0
+    ],
+    [
+     250.97,
+     0,
+     0
+    ],
+    [
+     251.22,
+     0,
+     0
+    ],
+    [
+     251.47,
+     0,
+     0
+    ],
+    [
+     251.72,
+     0,
+     0
+    ],
+    [
+     251.97,
+     0,
+     0
+    ],
+    [
+     252.23,
+     0,
+     0
+    ],
+    [
+     252.48,
+     0,
+     0
+    ],
+    [
+     252.73,
+     1,
+     0
+    ],
+    [
+     252.98,
+     0,
+     0
+    ],
+    [
+     253.23,
+     0,
+     0
+    ],
+    [
+     253.48,
+     0,
+     0
+    ],
+    [
+     253.73,
+     0,
+     0
+    ],
+    [
+     253.99,
+     0,
+     0
+    ],
+    [
+     254.24,
+     1,
+     0
+    ],
+    [
+     254.49,
+     0,
+     0
+    ],
+    [
+     254.75,
+     0,
+     0
+    ],
+    [
+     255.0,
+     0,
+     0
+    ],
+    [
+     255.25,
+     0,
+     0
+    ],
+    [
+     255.5,
+     0,
+     0
+    ],
+    [
+     255.75,
+     1,
+     0
+    ],
+    [
+     256.01,
+     0,
+     0
+    ],
+    [
+     256.26,
+     0,
+     0
+    ],
+    [
+     256.51,
+     0,
+     0
+    ],
+    [
+     256.76,
+     0,
+     0
+    ],
+    [
+     257.01,
+     1,
+     0
+    ],
+    [
+     257.26,
+     0,
+     0
+    ],
+    [
+     257.51,
+     0,
+     0
+    ],
+    [
+     257.77,
+     0,
+     0
+    ],
+    [
+     258.02,
+     0,
+     0
+    ],
+    [
+     258.27,
+     0,
+     0
+    ],
+    [
+     258.52,
+     0,
+     0
+    ],
+    [
+     258.77,
+     0,
+     0
+    ],
+    [
+     259.02,
+     1,
+     0
+    ],
+    [
+     259.28,
+     0,
+     0
+    ],
+    [
+     259.53,
+     0,
+     0
+    ],
+    [
+     259.78,
+     1,
+     0
+    ],
+    [
+     260.04,
+     0,
+     0
+    ],
+    [
+     260.29,
+     0,
+     0
+    ],
+    [
+     260.54,
+     0,
+     0
+    ],
+    [
+     260.79,
+     0,
+     0
+    ],
+    [
+     261.04,
+     0,
+     0
+    ],
+    [
+     261.29,
+     0,
+     0
+    ],
+    [
+     261.54,
+     0,
+     0
+    ],
+    [
+     261.8,
+     0,
+     0
+    ],
+    [
+     262.05,
+     0,
+     0
+    ],
+    [
+     262.3,
+     1,
+     0
+    ],
+    [
+     262.55,
+     0,
+     0
+    ],
+    [
+     262.8,
+     0,
+     0
+    ],
+    [
+     263.05,
+     0,
+     0
+    ],
+    [
+     263.31,
+     0,
+     0
+    ],
+    [
+     263.56,
+     0,
+     0
+    ],
+    [
+     263.82,
+     0,
+     0
+    ],
+    [
+     264.07,
+     0,
+     0
+    ],
+    [
+     264.32,
+     0,
+     0
+    ],
+    [
+     264.57,
+     0,
+     0
+    ],
+    [
+     264.83,
+     0,
+     0
+    ],
+    [
+     265.08,
+     0,
+     0
+    ],
+    [
+     265.34,
+     1,
+     0
+    ],
+    [
+     265.59,
+     0,
+     0
+    ],
+    [
+     265.84,
+     0,
+     0
+    ],
+    [
+     266.09,
+     0,
+     0
+    ],
+    [
+     266.34,
+     0,
+     0
+    ],
+    [
+     266.59,
+     1,
+     0
+    ],
+    [
+     266.84,
+     0,
+     0
+    ],
+    [
+     267.1,
+     0,
+     0
+    ],
+    [
+     267.35,
+     0,
+     0
+    ],
+    [
+     267.6,
+     0,
+     0
+    ],
+    [
+     267.85,
+     0,
+     0
+    ],
+    [
+     268.1,
+     0,
+     0
+    ],
+    [
+     268.35,
+     0,
+     0
+    ],
+    [
+     268.6,
+     1,
+     0
+    ],
+    [
+     268.85,
+     0,
+     0
+    ],
+    [
+     269.11,
+     0,
+     0
+    ],
+    [
+     269.36,
+     0,
+     0
+    ],
+    [
+     269.61,
+     1,
+     0
+    ],
+    [
+     269.86,
+     0,
+     0
+    ],
+    [
+     270.11,
+     1,
+     0
+    ],
+    [
+     270.36,
+     0,
+     0
+    ],
+    [
+     270.61,
+     0,
+     0
+    ],
+    [
+     270.87,
+     1,
+     0
+    ],
+    [
+     271.12,
+     0,
+     0
+    ],
+    [
+     271.37,
+     0,
+     0
+    ],
+    [
+     271.62,
+     1,
+     0
+    ],
+    [
+     271.87,
+     0,
+     0
+    ],
+    [
+     272.12,
+     0,
+     0
+    ],
+    [
+     272.37,
+     0,
+     0
+    ],
+    [
+     272.62,
+     1,
+     0
+    ],
+    [
+     272.88,
+     1,
+     0
+    ],
+    [
+     273.13,
+     0,
+     0
+    ],
+    [
+     273.38,
+     0,
+     0
+    ],
+    [
+     273.63,
+     0,
+     0
+    ],
+    [
+     273.88,
+     1,
+     0
+    ],
+    [
+     274.13,
+     0,
+     0
+    ],
+    [
+     274.38,
+     0,
+     0
+    ],
+    [
+     274.63,
+     0,
+     0
+    ],
+    [
+     274.89,
+     0,
+     0
+    ],
+    [
+     275.14,
+     0,
+     0
+    ],
+    [
+     275.39,
+     0,
+     0
+    ],
+    [
+     275.64,
+     1,
+     0
+    ],
+    [
+     275.9,
+     0,
+     0
+    ],
+    [
+     276.15,
+     1,
+     0
+    ],
+    [
+     276.4,
+     0,
+     0
+    ],
+    [
+     276.65,
+     0,
+     0
+    ],
+    [
+     276.9,
+     0,
+     0
+    ],
+    [
+     277.16,
+     0,
+     0
+    ],
+    [
+     277.41,
+     0,
+     0
+    ],
+    [
+     277.66,
+     0,
+     0
+    ],
+    [
+     277.91,
+     0,
+     0
+    ],
+    [
+     278.16,
+     1,
+     0
+    ],
+    [
+     278.42,
+     0,
+     0
+    ],
+    [
+     278.67,
+     0,
+     0
+    ],
+    [
+     278.92,
+     0,
+     0
+    ],
+    [
+     279.17,
+     0,
+     0
+    ],
+    [
+     279.42,
+     0,
+     0
+    ],
+    [
+     279.68,
+     1,
+     0
+    ],
+    [
+     279.93,
+     0,
+     0
+    ],
+    [
+     280.18,
+     0,
+     0
+    ],
+    [
+     280.43,
+     0,
+     0
+    ],
+    [
+     280.68,
+     0,
+     0
+    ],
+    [
+     280.94,
+     0,
+     0
+    ],
+    [
+     281.19,
+     0,
+     0
+    ],
+    [
+     281.45,
+     0,
+     0
+    ],
+    [
+     281.7,
+     0,
+     0
+    ],
+    [
+     281.95,
+     0,
+     0
+    ],
+    [
+     282.2,
+     1,
+     0
+    ],
+    [
+     282.46,
+     0,
+     0
+    ],
+    [
+     282.71,
+     0,
+     0
+    ],
+    [
+     282.96,
+     1,
+     0
+    ],
+    [
+     283.21,
+     1,
+     0
+    ],
+    [
+     283.47,
+     0,
+     0
+    ],
+    [
+     283.72,
+     0,
+     0
+    ],
+    [
+     283.97,
+     0,
+     0
+    ],
+    [
+     284.22,
+     1,
+     0
+    ],
+    [
+     284.47,
+     0,
+     0
+    ],
+    [
+     284.72,
+     0,
+     0
+    ],
+    [
+     284.97,
+     0,
+     0
+    ],
+    [
+     285.22,
+     0,
+     0
+    ],
+    [
+     285.48,
+     0,
+     0
+    ],
+    [
+     285.73,
+     0,
+     0
+    ],
+    [
+     285.98,
+     0,
+     0
+    ],
+    [
+     286.23,
+     0,
+     0
+    ],
+    [
+     286.48,
+     0,
+     0
+    ],
+    [
+     286.73,
+     0,
+     0
+    ],
+    [
+     286.99,
+     0,
+     0
+    ],
+    [
+     287.24,
+     0,
+     0
+    ],
+    [
+     287.49,
+     0,
+     0
+    ],
+    [
+     287.74,
+     0,
+     0
+    ],
+    [
+     287.99,
+     0,
+     0
+    ],
+    [
+     288.25,
+     0,
+     0
+    ],
+    [
+     288.5,
+     1,
+     0
+    ],
+    [
+     288.75,
+     0,
+     0
+    ],
+    [
+     289.0,
+     0,
+     0
+    ],
+    [
+     289.25,
+     0,
+     0
+    ],
+    [
+     289.5,
+     0,
+     0
+    ],
+    [
+     289.75,
+     1,
+     0
+    ],
+    [
+     290.01,
+     0,
+     0
+    ],
+    [
+     290.26,
+     1,
+     0
+    ],
+    [
+     290.51,
+     0,
+     0
+    ],
+    [
+     290.77,
+     0,
+     0
+    ],
+    [
+     291.02,
+     0,
+     0
+    ],
+    [
+     291.27,
+     0,
+     0
+    ],
+    [
+     291.52,
+     1,
+     0
+    ],
+    [
+     291.77,
+     1,
+     0
+    ],
+    [
+     292.03,
+     0,
+     0
+    ],
+    [
+     292.28,
+     0,
+     0
+    ],
+    [
+     292.53,
+     0,
+     0
+    ],
+    [
+     292.78,
+     0,
+     0
+    ],
+    [
+     293.04,
+     0,
+     0
+    ],
+    [
+     293.29,
+     0,
+     0
+    ],
+    [
+     293.55,
+     1,
+     0
+    ],
+    [
+     293.8,
+     1,
+     0
+    ],
+    [
+     294.05,
+     0,
+     0
+    ],
+    [
+     294.3,
+     0,
+     0
+    ],
+    [
+     294.56,
+     0,
+     0
+    ],
+    [
+     294.81,
+     0,
+     0
+    ],
+    [
+     295.06,
+     0,
+     0
+    ],
+    [
+     295.31,
+     0,
+     0
+    ],
+    [
+     295.56,
+     1,
+     0
+    ],
+    [
+     295.81,
+     0,
+     0
+    ],
+    [
+     296.06,
+     0,
+     0
+    ],
+    [
+     296.31,
+     0,
+     0
+    ],
+    [
+     296.57,
+     0,
+     0
+    ],
+    [
+     296.82,
+     0,
+     0
+    ],
+    [
+     297.07,
+     0,
+     0
+    ],
+    [
+     297.32,
+     0,
+     0
+    ],
+    [
+     297.58,
+     0,
+     0
+    ],
+    [
+     297.83,
+     0,
+     0
+    ],
+    [
+     298.08,
+     0,
+     0
+    ],
+    [
+     298.33,
+     0,
+     0
+    ],
+    [
+     298.58,
+     0,
+     0
+    ],
+    [
+     298.84,
+     0,
+     0
+    ],
+    [
+     299.09,
+     0,
+     0
+    ],
+    [
+     299.34,
+     0,
+     0
+    ],
+    [
+     299.59,
+     0,
+     0
+    ],
+    [
+     299.84,
+     0,
+     0
+    ],
+    [
+     300.1,
+     0,
+     0
+    ],
+    [
+     300.35,
+     0,
+     0
+    ],
+    [
+     300.6,
+     0,
+     0
+    ],
+    [
+     300.85,
+     0,
+     0
+    ],
+    [
+     301.1,
+     0,
+     0
+    ],
+    [
+     301.35,
+     0,
+     0
+    ],
+    [
+     301.6,
+     0,
+     0
+    ],
+    [
+     301.85,
+     0,
+     0
+    ],
+    [
+     302.1,
+     1,
+     0
+    ],
+    [
+     302.36,
+     1,
+     0
+    ],
+    [
+     302.61,
+     0,
+     0
+    ],
+    [
+     302.86,
+     0,
+     0
+    ],
+    [
+     303.12,
+     0,
+     0
+    ],
+    [
+     303.37,
+     0,
+     0
+    ],
+    [
+     303.62,
+     0,
+     0
+    ],
+    [
+     303.87,
+     0,
+     0
+    ],
+    [
+     304.12,
+     0,
+     0
+    ],
+    [
+     304.38,
+     1,
+     0
+    ],
+    [
+     304.63,
+     1,
+     0
+    ],
+    [
+     304.88,
+     0,
+     0
+    ],
+    [
+     305.13,
+     0,
+     0
+    ],
+    [
+     305.38,
+     1,
+     0
+    ],
+    [
+     305.63,
+     0,
+     0
+    ],
+    [
+     305.88,
+     0,
+     0
+    ],
+    [
+     306.14,
+     0,
+     0
+    ],
+    [
+     306.39,
+     0,
+     0
+    ],
+    [
+     306.64,
+     0,
+     0
+    ],
+    [
+     306.89,
+     1,
+     0
+    ],
+    [
+     307.15,
+     0,
+     0
+    ],
+    [
+     307.4,
+     0,
+     0
+    ],
+    [
+     307.65,
+     0,
+     0
+    ],
+    [
+     307.91,
+     0,
+     0
+    ],
+    [
+     308.16,
+     0,
+     0
+    ],
+    [
+     308.42,
+     0,
+     0
+    ],
+    [
+     308.67,
+     1,
+     0
+    ],
+    [
+     308.92,
+     0,
+     0
+    ],
+    [
+     309.18,
+     0,
+     0
+    ],
+    [
+     309.43,
+     0,
+     0
+    ],
+    [
+     309.68,
+     0,
+     0
+    ],
+    [
+     309.93,
+     0,
+     0
+    ],
+    [
+     310.18,
+     0,
+     0
+    ],
+    [
+     310.43,
+     0,
+     0
+    ],
+    [
+     310.69,
+     0,
+     0
+    ],
+    [
+     310.94,
+     0,
+     0
+    ],
+    [
+     311.19,
+     0,
+     0
+    ],
+    [
+     311.44,
+     0,
+     0
+    ],
+    [
+     311.7,
+     0,
+     0
+    ],
+    [
+     311.95,
+     0,
+     0
+    ],
+    [
+     312.2,
+     0,
+     0
+    ],
+    [
+     312.45,
+     0,
+     0
+    ],
+    [
+     312.71,
+     0,
+     0
+    ],
+    [
+     312.96,
+     0,
+     0
+    ],
+    [
+     313.21,
+     1,
+     0
+    ],
+    [
+     313.46,
+     0,
+     0
+    ],
+    [
+     313.71,
+     0,
+     0
+    ],
+    [
+     313.96,
+     0,
+     0
+    ],
+    [
+     314.21,
+     0,
+     0
+    ],
+    [
+     314.46,
+     0,
+     0
+    ],
+    [
+     314.72,
+     1,
+     0
+    ],
+    [
+     314.97,
+     0,
+     0
+    ],
+    [
+     315.22,
+     0,
+     0
+    ],
+    [
+     315.47,
+     0,
+     0
+    ],
+    [
+     315.73,
+     0,
+     0
+    ],
+    [
+     315.98,
+     1,
+     0
+    ],
+    [
+     316.23,
+     0,
+     0
+    ],
+    [
+     316.48,
+     0,
+     0
+    ],
+    [
+     316.73,
+     0,
+     0
+    ],
+    [
+     316.98,
+     0,
+     0
+    ],
+    [
+     317.23,
+     0,
+     0
+    ],
+    [
+     317.48,
+     0,
+     0
+    ],
+    [
+     317.73,
+     1,
+     0
+    ],
+    [
+     317.99,
+     0,
+     0
+    ],
+    [
+     318.24,
+     0,
+     0
+    ],
+    [
+     318.49,
+     0,
+     0
+    ],
+    [
+     318.74,
+     0,
+     0
+    ],
+    [
+     318.99,
+     1,
+     0
+    ],
+    [
+     319.24,
+     0,
+     0
+    ],
+    [
+     319.5,
+     0,
+     0
+    ],
+    [
+     319.75,
+     0,
+     0
+    ],
+    [
+     320.0,
+     0,
+     0
+    ],
+    [
+     320.25,
+     0,
+     0
+    ],
+    [
+     320.5,
+     1,
+     0
+    ],
+    [
+     320.75,
+     1,
+     0
+    ],
+    [
+     321.01,
+     0,
+     0
+    ],
+    [
+     321.26,
+     0,
+     0
+    ],
+    [
+     321.51,
+     0,
+     0
+    ],
+    [
+     321.76,
+     0,
+     0
+    ],
+    [
+     322.01,
+     0,
+     0
+    ],
+    [
+     322.26,
+     0,
+     0
+    ],
+    [
+     322.52,
+     0,
+     0
+    ],
+    [
+     322.77,
+     0,
+     0
+    ],
+    [
+     323.03,
+     0,
+     0
+    ],
+    [
+     323.28,
+     0,
+     0
+    ],
+    [
+     323.53,
+     0,
+     0
+    ],
+    [
+     323.78,
+     1,
+     0
+    ],
+    [
+     324.03,
+     0,
+     0
+    ],
+    [
+     324.28,
+     0,
+     0
+    ],
+    [
+     324.54,
+     0,
+     0
+    ],
+    [
+     324.79,
+     0,
+     0
+    ],
+    [
+     325.04,
+     0,
+     0
+    ],
+    [
+     325.29,
+     0,
+     0
+    ],
+    [
+     325.54,
+     0,
+     0
+    ],
+    [
+     325.79,
+     0,
+     0
+    ],
+    [
+     326.05,
+     0,
+     0
+    ],
+    [
+     326.32,
+     0,
+     0
+    ],
+    [
+     326.57,
+     0,
+     0
+    ],
+    [
+     326.82,
+     0,
+     0
+    ],
+    [
+     327.08,
+     0,
+     0
+    ],
+    [
+     327.33,
+     0,
+     0
+    ],
+    [
+     327.58,
+     0,
+     0
+    ],
+    [
+     327.83,
+     0,
+     0
+    ],
+    [
+     328.08,
+     0,
+     0
+    ],
+    [
+     328.33,
+     1,
+     0
+    ],
+    [
+     328.58,
+     0,
+     0
+    ],
+    [
+     328.83,
+     0,
+     0
+    ],
+    [
+     329.08,
+     0,
+     0
+    ],
+    [
+     329.34,
+     0,
+     0
+    ],
+    [
+     329.59,
+     0,
+     0
+    ],
+    [
+     329.84,
+     0,
+     0
+    ],
+    [
+     330.09,
+     0,
+     0
+    ],
+    [
+     330.34,
+     0,
+     0
+    ],
+    [
+     330.59,
+     0,
+     0
+    ],
+    [
+     330.85,
+     0,
+     0
+    ],
+    [
+     331.1,
+     0,
+     0
+    ],
+    [
+     331.35,
+     0,
+     0
+    ],
+    [
+     331.6,
+     0,
+     0
+    ],
+    [
+     331.86,
+     1,
+     0
+    ],
+    [
+     332.11,
+     0,
+     0
+    ],
+    [
+     332.36,
+     1,
+     0
+    ],
+    [
+     332.61,
+     0,
+     0
+    ],
+    [
+     332.87,
+     0,
+     0
+    ],
+    [
+     333.12,
+     0,
+     0
+    ],
+    [
+     333.37,
+     0,
+     0
+    ],
+    [
+     333.62,
+     1,
+     0
+    ],
+    [
+     333.88,
+     0,
+     0
+    ],
+    [
+     334.13,
+     0,
+     0
+    ],
+    [
+     334.38,
+     0,
+     0
+    ],
+    [
+     334.63,
+     0,
+     0
+    ],
+    [
+     334.89,
+     0,
+     0
+    ],
+    [
+     335.14,
+     0,
+     0
+    ],
+    [
+     335.39,
+     0,
+     0
+    ],
+    [
+     335.65,
+     0,
+     0
+    ],
+    [
+     335.9,
+     0,
+     0
+    ],
+    [
+     336.16,
+     0,
+     0
+    ],
+    [
+     336.41,
+     0,
+     0
+    ],
+    [
+     336.66,
+     0,
+     0
+    ],
+    [
+     336.91,
+     0,
+     0
+    ],
+    [
+     337.16,
+     0,
+     0
+    ],
+    [
+     337.41,
+     0,
+     0
+    ],
+    [
+     337.66,
+     0,
+     0
+    ],
+    [
+     337.91,
+     0,
+     0
+    ],
+    [
+     338.17,
+     0,
+     0
+    ],
+    [
+     338.42,
+     0,
+     0
+    ],
+    [
+     338.67,
+     0,
+     0
+    ],
+    [
+     338.92,
+     1,
+     0
+    ],
+    [
+     339.18,
+     0,
+     0
+    ],
+    [
+     339.43,
+     0,
+     0
+    ],
+    [
+     339.68,
+     0,
+     0
+    ],
+    [
+     339.93,
+     0,
+     0
+    ],
+    [
+     340.18,
+     1,
+     0
+    ],
+    [
+     340.43,
+     0,
+     0
+    ],
+    [
+     340.69,
+     1,
+     0
+    ],
+    [
+     340.94,
+     0,
+     0
+    ],
+    [
+     341.19,
+     1,
+     0
+    ],
+    [
+     341.44,
+     0,
+     0
+    ],
+    [
+     341.7,
+     0,
+     0
+    ],
+    [
+     341.95,
+     0,
+     0
+    ],
+    [
+     342.2,
+     0,
+     0
+    ],
+    [
+     342.46,
+     0,
+     0
+    ],
+    [
+     342.71,
+     0,
+     0
+    ],
+    [
+     342.96,
+     0,
+     0
+    ],
+    [
+     343.21,
+     1,
+     0
+    ],
+    [
+     343.46,
+     0,
+     0
+    ],
+    [
+     343.72,
+     0,
+     0
+    ],
+    [
+     343.97,
+     0,
+     0
+    ],
+    [
+     344.22,
+     0,
+     0
+    ],
+    [
+     344.47,
+     0,
+     0
+    ],
+    [
+     344.72,
+     0,
+     0
+    ],
+    [
+     344.98,
+     0,
+     0
+    ],
+    [
+     345.23,
+     1,
+     0
+    ],
+    [
+     345.48,
+     0,
+     0
+    ],
+    [
+     345.74,
+     1,
+     0
+    ],
+    [
+     345.99,
+     0,
+     0
+    ],
+    [
+     346.24,
+     0,
+     0
+    ],
+    [
+     346.49,
+     0,
+     0
+    ],
+    [
+     346.75,
+     0,
+     0
+    ],
+    [
+     347.0,
+     0,
+     0
+    ],
+    [
+     347.25,
+     0,
+     0
+    ],
+    [
+     347.51,
+     0,
+     0
+    ],
+    [
+     347.76,
+     0,
+     0
+    ],
+    [
+     348.01,
+     0,
+     0
+    ],
+    [
+     348.26,
+     0,
+     0
+    ],
+    [
+     348.51,
+     0,
+     0
+    ],
+    [
+     348.77,
+     0,
+     0
+    ],
+    [
+     349.02,
+     1,
+     0
+    ],
+    [
+     349.27,
+     0,
+     0
+    ],
+    [
+     349.52,
+     0,
+     0
+    ],
+    [
+     349.77,
+     0,
+     0
+    ],
+    [
+     350.02,
+     0,
+     0
+    ],
+    [
+     350.27,
+     1,
+     0
+    ],
+    [
+     350.52,
+     0,
+     0
+    ],
+    [
+     350.78,
+     0,
+     0
+    ],
+    [
+     351.03,
+     0,
+     0
+    ],
+    [
+     351.28,
+     1,
+     0
+    ],
+    [
+     351.53,
+     0,
+     0
+    ],
+    [
+     351.78,
+     0,
+     0
+    ],
+    [
+     352.03,
+     0,
+     0
+    ],
+    [
+     352.28,
+     0,
+     0
+    ],
+    [
+     352.54,
+     0,
+     0
+    ],
+    [
+     352.79,
+     0,
+     0
+    ],
+    [
+     353.04,
+     1,
+     0
+    ],
+    [
+     353.29,
+     0,
+     0
+    ],
+    [
+     353.54,
+     0,
+     0
+    ],
+    [
+     353.8,
+     0,
+     0
+    ],
+    [
+     354.05,
+     0,
+     0
+    ],
+    [
+     354.3,
+     0,
+     0
+    ],
+    [
+     354.55,
+     0,
+     0
+    ],
+    [
+     354.8,
+     0,
+     0
+    ],
+    [
+     355.05,
+     0,
+     0
+    ],
+    [
+     355.3,
+     0,
+     0
+    ],
+    [
+     355.55,
+     0,
+     0
+    ],
+    [
+     355.8,
+     0,
+     0
+    ],
+    [
+     356.05,
+     0,
+     0
+    ],
+    [
+     356.31,
+     1,
+     0
+    ],
+    [
+     356.56,
+     0,
+     0
+    ],
+    [
+     356.81,
+     0,
+     0
+    ],
+    [
+     357.06,
+     0,
+     0
+    ],
+    [
+     357.31,
+     1,
+     0
+    ],
+    [
+     357.56,
+     0,
+     0
+    ],
+    [
+     357.82,
+     0,
+     0
+    ],
+    [
+     358.07,
+     0,
+     0
+    ],
+    [
+     358.32,
+     0,
+     0
+    ],
+    [
+     358.58,
+     0,
+     0
+    ],
+    [
+     358.83,
+     1,
+     0
+    ],
+    [
+     359.08,
+     0,
+     0
+    ],
+    [
+     359.33,
+     0,
+     0
+    ],
+    [
+     359.59,
+     0,
+     0
+    ],
+    [
+     359.84,
+     0,
+     0
+    ],
+    [
+     360.09,
+     0,
+     0
+    ],
+    [
+     360.34,
+     0,
+     0
+    ],
+    [
+     360.6,
+     0,
+     0
+    ],
+    [
+     360.85,
+     0,
+     0
+    ],
+    [
+     361.1,
+     0,
+     0
+    ],
+    [
+     361.35,
+     0,
+     0
+    ],
+    [
+     361.6,
+     0,
+     0
+    ],
+    [
+     361.86,
+     1,
+     0
+    ],
+    [
+     362.11,
+     0,
+     0
+    ],
+    [
+     362.36,
+     0,
+     0
+    ],
+    [
+     362.61,
+     0,
+     0
+    ],
+    [
+     362.86,
+     0,
+     0
+    ],
+    [
+     363.11,
+     0,
+     0
+    ],
+    [
+     363.36,
+     0,
+     0
+    ],
+    [
+     363.61,
+     0,
+     0
+    ],
+    [
+     363.87,
+     0,
+     0
+    ],
+    [
+     364.12,
+     0,
+     0
+    ],
+    [
+     364.38,
+     1,
+     0
+    ],
+    [
+     364.63,
+     0,
+     0
+    ],
+    [
+     364.88,
+     0,
+     0
+    ],
+    [
+     365.13,
+     0,
+     0
+    ],
+    [
+     365.39,
+     0,
+     0
+    ],
+    [
+     365.64,
+     0,
+     0
+    ],
+    [
+     365.89,
+     0,
+     0
+    ],
+    [
+     366.14,
+     0,
+     0
+    ],
+    [
+     366.39,
+     0,
+     0
+    ],
+    [
+     366.64,
+     0,
+     0
+    ],
+    [
+     366.89,
+     0,
+     0
+    ],
+    [
+     367.15,
+     0,
+     0
+    ],
+    [
+     367.4,
+     0,
+     0
+    ],
+    [
+     367.65,
+     0,
+     0
+    ],
+    [
+     367.9,
+     1,
+     0
+    ],
+    [
+     368.15,
+     0,
+     0
+    ],
+    [
+     368.4,
+     0,
+     0
+    ],
+    [
+     368.65,
+     0,
+     0
+    ],
+    [
+     368.91,
+     0,
+     0
+    ],
+    [
+     369.16,
+     0,
+     0
+    ],
+    [
+     369.41,
+     0,
+     0
+    ],
+    [
+     369.66,
+     1,
+     0
+    ],
+    [
+     369.91,
+     0,
+     0
+    ]
+   ],
+   "series_downsampled_by": 1,
+   "shed_at_window_end": 0,
+   "slope_per_s": -0.669,
+   "stable": true,
+   "window_seconds": [
+    60.0,
+    360.0
+   ]
+  },
+  "complete": true,
+  "completions_per_second": [
+   248,
+   251,
+   250,
+   250,
+   249,
+   251,
+   250,
+   251,
+   248,
+   251,
+   251,
+   248,
+   252,
+   249,
+   249,
+   250,
+   251,
+   250,
+   250,
+   249,
+   251,
+   249,
+   250,
+   250,
+   251,
+   250,
+   250,
+   249,
+   251,
+   249,
+   250,
+   251,
+   249,
+   251,
+   248,
+   250,
+   250,
+   251,
+   249,
+   249,
+   252,
+   250,
+   250,
+   249,
+   249,
+   252,
+   250,
+   249,
+   251,
+   250,
+   251,
+   248,
+   248,
+   251,
+   252,
+   249,
+   252,
+   248,
+   249,
+   249,
+   247,
+   252,
+   254,
+   244,
+   255,
+   240,
+   236,
+   196,
+   229,
+   215,
+   209,
+   187,
+   180,
+   190,
+   217,
+   192,
+   187,
+   202,
+   180,
+   181,
+   188,
+   193,
+   218,
+   177,
+   153,
+   165,
+   312,
+   711,
+   749,
+   346,
+   249,
+   250,
+   250,
+   250,
+   250,
+   250,
+   250,
+   249,
+   251,
+   251,
+   249,
+   249,
+   251,
+   250,
+   250,
+   250,
+   250,
+   250,
+   249,
+   250,
+   251,
+   250,
+   251,
+   249,
+   250,
+   251,
+   249,
+   250,
+   250,
+   250,
+   250,
+   250,
+   251,
+   250,
+   248,
+   251,
+   250,
+   250,
+   249,
+   251,
+   250,
+   250,
+   249,
+   251,
+   250,
+   250,
+   250,
+   250,
+   250,
+   250,
+   251,
+   249,
+   250,
+   250,
+   250,
+   250,
+   250,
+   250,
+   250,
+   250,
+   251,
+   249,
+   250,
+   250,
+   250,
+   250,
+   250,
+   250,
+   251,
+   249,
+   249,
+   251,
+   251,
+   249,
+   250,
+   250,
+   250,
+   250,
+   250,
+   250,
+   249,
+   252,
+   249,
+   250,
+   250,
+   250,
+   250,
+   250,
+   250,
+   250,
+   250,
+   251,
+   249,
+   250,
+   250,
+   251,
+   248,
+   252,
+   248,
+   251,
+   250,
+   251,
+   249,
+   251,
+   249,
+   248,
+   252,
+   250,
+   251,
+   249,
+   251,
+   249,
+   250,
+   250,
+   250,
+   250,
+   250,
+   251,
+   250,
+   249,
+   251,
+   249,
+   250,
+   251,
+   249,
+   250,
+   251,
+   249,
+   249,
+   249,
+   252,
+   250,
+   250,
+   249,
+   251,
+   251,
+   250,
+   249,
+   250,
+   251,
+   249,
+   250,
+   250,
+   251,
+   249,
+   250,
+   250,
+   249,
+   251,
+   251,
+   250,
+   249,
+   250,
+   250,
+   250,
+   250,
+   250,
+   250,
+   250,
+   250,
+   250,
+   250,
+   250,
+   251,
+   250,
+   249,
+   250,
+   250,
+   250,
+   250,
+   250,
+   250,
+   250,
+   251,
+   250,
+   249,
+   250,
+   251,
+   249,
+   250,
+   249,
+   251,
+   250,
+   250,
+   250,
+   250,
+   251,
+   249,
+   250,
+   250,
+   249,
+   251,
+   250,
+   250,
+   251,
+   249,
+   250,
+   250,
+   249,
+   251,
+   250,
+   250,
+   251,
+   249,
+   250,
+   248,
+   251,
+   252,
+   249,
+   251,
+   249,
+   250,
+   250,
+   250,
+   250,
+   250,
+   250,
+   250,
+   250,
+   250,
+   251,
+   250,
+   250,
+   249,
+   250,
+   250,
+   250,
+   251,
+   249,
+   250,
+   250,
+   249,
+   251,
+   250,
+   250,
+   250,
+   250,
+   249,
+   251,
+   250,
+   250,
+   250,
+   250,
+   249,
+   251,
+   250,
+   250,
+   251,
+   249,
+   250,
+   249,
+   252,
+   249,
+   251,
+   249,
+   251,
+   249,
+   250,
+   250,
+   250,
+   250,
+   249,
+   251,
+   250,
+   250,
+   250,
+   250,
+   251,
+   249,
+   251,
+   249,
+   251,
+   249,
+   250,
+   250,
+   250,
+   251,
+   249,
+   250,
+   250,
+   1
+  ],
+  "config": {
+   "backoff": 0.2,
+   "duration_s": 300.0,
+   "max_backlog": 2000,
+   "max_problems": 50,
+   "max_run_s": 1200.0,
+   "max_shed": 100000,
+   "measure_n": 75000,
+   "rate": 250.0,
+   "retries": 0,
+   "timeout": 30.0,
+   "warmup_n": 15000,
+   "warmup_s": 60.0,
+   "workers": 16
+  },
+  "coordinated_omission": {
+   "corrected_scheduled_p99_ms": 3969.518,
+   "generator_lag_ms": {
+    "count": 92500,
+    "max": 149.055,
+    "mean": 0.811,
+    "min": 0.004,
+    "p50": 0.802,
+    "p95": 1.577,
+    "p99": 1.905,
+    "precision": 0.01
+   },
+   "generator_lag_warning": true,
+   "method": "open-loop: latency measured from the scheduled arrival time as well as from the actual send time",
+   "naive_closed_loop_p99_ms": 104.02,
+   "understatement_factor_p99": 38.16
+  },
+  "deadline": {
+   "enforcement": "checked while scheduling (sliced sleeps), draining and catching up; a request already on the wire can outlive it by at most the request timeout",
+   "exceeded": false,
+   "exceeded_during": null,
+   "max_run_s": 1200.0,
+   "stuck_workers_after_grace": 0
+  },
+  "delivered": {
+   "by_phase": {
+    "catchup": 0,
+    "measure": 75000,
+    "tail": 2500,
+    "warmup": 15000
+   },
+   "total": 92500
+  },
+  "delivery_accounting": {
+   "accounting": {
+    "expected_conflict": 1382,
+    "first_attempt_success": 91118,
+    "genuine_failure": 0,
+    "mismatch": 0,
+    "recovered_by_idempotent_retry": 0
+   },
+   "by_injected_anomaly": {
+    "conflicting_event_id": {
+     "expected_conflict": 494
+    },
+    "conflicting_invoice": {
+     "expected_conflict": 384
+    },
+    "conflicting_payment_ref": {
+     "expected_conflict": 504
+    },
+    "duplicate_event": {
+     "ok": 1572
+    },
+    "duplicate_invoice": {
+     "ok": 735
+    },
+    "duplicate_payment": {
+     "ok": 1060
+    },
+    "none": {
+     "ok": 87751
+    }
+   },
+   "by_operation": {
+    "invoice": {
+     "expected_conflict": 384,
+     "ok": 37284
+    },
+    "payment-event": {
+     "expected_conflict": 998,
+     "ok": 53834
+    }
+   },
+   "classes": {
+    "expected_conflict": 1382,
+    "mismatch": 0,
+    "ok": 91118,
+    "unexpected_failure": 0
+   },
+   "failure_examples": [],
+   "http_status": {
+    "200": 735,
+    "201": 36549,
+    "202": 53834,
+    "409": 1382
+   },
+   "mismatch_examples": [],
+   "recovery": {
+    "confirmed_replay": 0,
+    "deliveries": [],
+    "deliveries_with_retries": 0,
+    "expected_rejection_after_retry": 0,
+    "list_truncated": false,
+    "listed": 0,
+    "mismatch_after_retry": 0,
+    "note": "confirmed_replay: the retry's own response says it replayed an earlier committed request (effect NONE); that effect is never counted again. success_after_retry: a correct response after an ambiguous failure; whether the earlier attempt had committed is not established. unknown_outcome: no definite answer, so the effect may or may not exist. Only the dashboard and audit comparison can prove an effect exists exactly once.",
+    "recovered_by_idempotent_retry": 0,
+    "retry_exhausted": 0,
+    "success_after_retry": 0,
+    "unknown_outcome": 0
+   },
+   "sent": 92500,
+   "transport_retries": 0
+  },
+  "errors": [],
+  "events_in_dataset": 92500,
+  "http_status_measure": {
+   "200": 589,
+   "201": 29654,
+   "202": 43629,
+   "409": 1128
+  },
+  "latency_ms": {
+   "dispatch_lag_cohort": {
+    "count": 75000,
+    "max": 5692.352,
+    "mean": 156.798,
+    "min": 0.025,
+    "p50": 0.859,
+    "p95": 1167.371,
+    "p99": 3891.303,
+    "precision": 0.01
+   },
+   "note": "latency of the requests that belong to the measurement-window arrival cohort",
+   "scheduled_cohort": {
+    "count": 75000,
+    "max": 5795.413,
+    "mean": 166.662,
+    "min": 1.484,
+    "p50": 6.351,
+    "p95": 1226.918,
+    "p99": 3969.518,
+    "precision": 0.01
+   },
+   "service_cohort": {
+    "count": 75000,
+    "max": 344.887,
+    "mean": 9.865,
+    "min": 1.186,
+    "p50": 5.692,
+    "p95": 33.125,
+    "p99": 104.02,
+    "precision": 0.01
+   },
+   "service_tail": {
+    "count": 2500,
+    "max": 23.105,
+    "mean": 5.093,
+    "min": 1.398,
+    "p50": 4.712,
+    "p95": 8.56,
+    "p99": 12.871,
+    "precision": 0.01
+   },
+   "service_warmup": {
+    "count": 15000,
+    "max": 132.219,
+    "mean": 8.775,
+    "min": 1.69,
+    "p50": 7.826,
+    "p95": 17.522,
+    "p99": 25.83,
+    "precision": 0.01
+   }
+  },
+  "shed": {
+   "arrivals_shed": 0,
+   "delivered_in_catchup": 0,
+   "saturated": false,
+   "scenarios_shed": 0,
+   "shed_in_measure_window": 0
+  },
+  "throughput": {
+   "cohort_arrivals_per_s": 250.0,
+   "cohort_completed_per_s": 250.0,
+   "completed_as_expected_in_window_per_s": 250.017,
+   "completed_in_window_per_s": 250.017,
+   "note": "Cohort = arrivals scheduled in the window; 'in window' = by the time the request was actually sent or completed. They differ when the system lags. This is delivery throughput (HTTP), NOT completed financial operations per second; see `database`.",
+   "offered_per_s": 250.0,
+   "sent_in_window_per_s": 250.0,
+   "window_seconds": 300.0
+  },
+  "timing": {
+   "dispatch_complete_after_s": 370.022,
+   "drain_after_last_arrival_s": 0.025,
+   "elapsed_s": 370.022,
+   "queues_empty_after_s": 370.022,
+   "t0_epoch": 1797719981.2565038,
+   "t0_monotonic": 1244331.766184541,
+   "t0_to_last_arrival_s": 369.997
+  }
+ },
+ "resources": {
+  "during_measurement_window": {
+   "api_cpu_cores": {
+    "max": 0.363,
+    "mean": 0.158
+   },
+   "api_rss_bytes": {
+    "max": 648888320,
+    "mean": 597453373.44
+   },
+   "db_active_backends": {
+    "max": 8,
+    "mean": 1.6
+   },
+   "db_block_read_bytes_delta": 0,
+   "db_block_write_bytes_delta": 2269000000,
+   "db_cpu_percent_of_one_core": {
+    "max": 210.73,
+    "mean": 50.049
+   },
+   "db_lock_waiters": {
+    "max": 0,
+    "mean": 0.0
+   },
+   "db_mem_bytes": {
+    "max": 255013683,
+    "mean": 225983856.22
+   },
+   "db_ungranted_locks": {
+    "max": 0,
+    "mean": 0.0
+   },
+   "generator_cpu_cores": {
+    "max": 0.105,
+    "mean": 0.069
+   },
+   "generator_load_avg_1m": {
+    "max": 11.74,
+    "mean": 5.738
+   },
+   "interval_s": 3.0,
+   "samples": 100,
+   "truncated": false,
+   "unavailable_after_errors": {}
+  },
+  "observer_overhead": "one `docker stats` and one `docker exec psql` per sample; the generator, the API JVM and the database share one machine, so the generator's CPU competes with the system under test",
+  "samples": [
+   {
+    "api_rss_bytes": 366297088,
+    "db_active_backends": 3,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 58700000,
+    "db_cpu_percent_of_one_core": 58.22,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 92704604,
+    "db_ungranted_locks": 0,
+    "generator_load_avg_1m": 3.64,
+    "t": 0.0
+   },
+   {
+    "api_cpu_cores": 1.173,
+    "api_rss_bytes": 476921856,
+    "db_active_backends": 1,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 90000000,
+    "db_cpu_percent_of_one_core": 41.95,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 97192509,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.058,
+    "generator_load_avg_1m": 3.43,
+    "t": 3.0
+   },
+   {
+    "api_cpu_cores": 0.47,
+    "api_rss_bytes": 561168384,
+    "db_active_backends": 2,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 105000000,
+    "db_cpu_percent_of_one_core": 48.56,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 99195289,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.045,
+    "generator_load_avg_1m": 3.24,
+    "t": 6.0
+   },
+   {
+    "api_cpu_cores": 0.347,
+    "api_rss_bytes": 613449728,
+    "db_active_backends": 2,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 119000000,
+    "db_cpu_percent_of_one_core": 49.06,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 101103697,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.045,
+    "generator_load_avg_1m": 3.24,
+    "t": 9.0
+   },
+   {
+    "api_cpu_cores": 0.3,
+    "api_rss_bytes": 614072320,
+    "db_active_backends": 2,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 134000000,
+    "db_cpu_percent_of_one_core": 61.21,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 103609794,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.043,
+    "generator_load_avg_1m": 3.14,
+    "t": 12.0
+   },
+   {
+    "api_cpu_cores": 0.333,
+    "api_rss_bytes": 614989824,
+    "db_active_backends": 2,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 166000000,
+    "db_cpu_percent_of_one_core": 66.97,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 106220748,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.043,
+    "generator_load_avg_1m": 3.14,
+    "t": 15.0
+   },
+   {
+    "api_cpu_cores": 0.293,
+    "api_rss_bytes": 615514112,
+    "db_active_backends": 3,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 181000000,
+    "db_cpu_percent_of_one_core": 71.84,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 108527616,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.045,
+    "generator_load_avg_1m": 3.37,
+    "t": 18.0
+   },
+   {
+    "api_cpu_cores": 0.27,
+    "api_rss_bytes": 620265472,
+    "db_active_backends": 3,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 196000000,
+    "db_cpu_percent_of_one_core": 72.79,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 111044198,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.069,
+    "generator_load_avg_1m": 3.34,
+    "t": 21.0
+   },
+   {
+    "api_cpu_cores": 0.399,
+    "api_rss_bytes": 623083520,
+    "db_active_backends": 3,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 210000000,
+    "db_cpu_percent_of_one_core": 82.6,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 113246208,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.054,
+    "generator_load_avg_1m": 3.34,
+    "t": 24.01
+   },
+   {
+    "api_cpu_cores": 0.29,
+    "api_rss_bytes": 623689728,
+    "db_active_backends": 3,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 243000000,
+    "db_cpu_percent_of_one_core": 89.64,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 118803660,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.052,
+    "generator_load_avg_1m": 3.39,
+    "t": 27.02
+   },
+   {
+    "api_cpu_cores": 0.237,
+    "api_rss_bytes": 624459776,
+    "db_active_backends": 1,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 257000000,
+    "db_cpu_percent_of_one_core": 92.02,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 120691097,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.069,
+    "generator_load_avg_1m": 3.39,
+    "t": 30.02
+   },
+   {
+    "api_cpu_cores": 0.25,
+    "api_rss_bytes": 625721344,
+    "db_active_backends": 2,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 272000000,
+    "db_cpu_percent_of_one_core": 93.07,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 123102822,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.075,
+    "generator_load_avg_1m": 3.76,
+    "t": 33.02
+   },
+   {
+    "api_cpu_cores": 0.247,
+    "api_rss_bytes": 627326976,
+    "db_active_backends": 2,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 287000000,
+    "db_cpu_percent_of_one_core": 97.61,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 125619404,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.071,
+    "generator_load_avg_1m": 4.18,
+    "t": 36.02
+   },
+   {
+    "api_cpu_cores": 0.256,
+    "api_rss_bytes": 627851264,
+    "db_active_backends": 2,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 302000000,
+    "db_cpu_percent_of_one_core": 109.58,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 127611699,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.077,
+    "generator_load_avg_1m": 4.18,
+    "t": 39.02
+   },
+   {
+    "api_cpu_cores": 0.247,
+    "api_rss_bytes": 628015104,
+    "db_active_backends": 2,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 361000000,
+    "db_cpu_percent_of_one_core": 109.91,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 130128281,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.083,
+    "generator_load_avg_1m": 4.56,
+    "t": 42.02
+   },
+   {
+    "api_cpu_cores": 0.227,
+    "api_rss_bytes": 629522432,
+    "db_active_backends": 5,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 375000000,
+    "db_cpu_percent_of_one_core": 117.68,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 132330291,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.084,
+    "generator_load_avg_1m": 4.56,
+    "t": 45.02
+   },
+   {
+    "api_cpu_cores": 0.207,
+    "api_rss_bytes": 629620736,
+    "db_active_backends": 1,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 390000000,
+    "db_cpu_percent_of_one_core": 133.46,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 134217728,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.09,
+    "generator_load_avg_1m": 4.76,
+    "t": 48.02
+   },
+   {
+    "api_cpu_cores": 0.22,
+    "api_rss_bytes": 629686272,
+    "db_active_backends": 3,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 405000000,
+    "db_cpu_percent_of_one_core": 131.83,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 136734310,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.093,
+    "generator_load_avg_1m": 5.02,
+    "t": 51.02
+   },
+   {
+    "api_cpu_cores": 0.237,
+    "api_rss_bytes": 629997568,
+    "db_active_backends": 5,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 436000000,
+    "db_cpu_percent_of_one_core": 149.83,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 139146035,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.073,
+    "generator_load_avg_1m": 5.02,
+    "t": 54.02
+   },
+   {
+    "api_cpu_cores": 0.243,
+    "api_rss_bytes": 630145024,
+    "db_active_backends": 4,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 451000000,
+    "db_cpu_percent_of_one_core": 147.05,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 141977190,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.08,
+    "generator_load_avg_1m": 5.26,
+    "t": 57.02
+   },
+   {
+    "api_cpu_cores": 0.217,
+    "api_rss_bytes": 630210560,
+    "db_active_backends": 5,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 466000000,
+    "db_cpu_percent_of_one_core": 165.64,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 144284057,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.095,
+    "generator_load_avg_1m": 5.26,
+    "t": 60.02
+   },
+   {
+    "api_cpu_cores": 0.256,
+    "api_rss_bytes": 630734848,
+    "db_active_backends": 3,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 481000000,
+    "db_cpu_percent_of_one_core": 146.09,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 146590924,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.09,
+    "generator_load_avg_1m": 5.24,
+    "t": 63.03
+   },
+   {
+    "api_cpu_cores": 0.247,
+    "api_rss_bytes": 631652352,
+    "db_active_backends": 6,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 512000000,
+    "db_cpu_percent_of_one_core": 208.42,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 148897792,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.087,
+    "generator_load_avg_1m": 5.54,
+    "t": 66.03
+   },
+   {
+    "api_cpu_cores": 0.27,
+    "api_rss_bytes": 632815616,
+    "db_active_backends": 7,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 524000000,
+    "db_cpu_percent_of_one_core": 208.26,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 150994944,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.091,
+    "generator_load_avg_1m": 5.54,
+    "t": 69.03
+   },
+   {
+    "api_cpu_cores": 0.227,
+    "api_rss_bytes": 632897536,
+    "db_active_backends": 7,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 553000000,
+    "db_cpu_percent_of_one_core": 206.57,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 152148377,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.084,
+    "generator_load_avg_1m": 5.97,
+    "t": 72.03
+   },
+   {
+    "api_cpu_cores": 0.236,
+    "api_rss_bytes": 636813312,
+    "db_active_backends": 8,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 564000000,
+    "db_cpu_percent_of_one_core": 201.33,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 154035814,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.081,
+    "generator_load_avg_1m": 5.97,
+    "t": 75.04
+   },
+   {
+    "api_cpu_cores": 0.21,
+    "api_rss_bytes": 636862464,
+    "db_active_backends": 8,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 575000000,
+    "db_cpu_percent_of_one_core": 206.79,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 155818393,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.083,
+    "generator_load_avg_1m": 5.82,
+    "t": 78.04
+   },
+   {
+    "api_cpu_cores": 0.196,
+    "api_rss_bytes": 636878848,
+    "db_active_backends": 6,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 602000000,
+    "db_cpu_percent_of_one_core": 203.52,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 157181542,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.079,
+    "generator_load_avg_1m": 6.15,
+    "t": 81.04
+   },
+   {
+    "api_cpu_cores": 0.207,
+    "api_rss_bytes": 636878848,
+    "db_active_backends": 6,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 613000000,
+    "db_cpu_percent_of_one_core": 206.55,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 159488409,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.083,
+    "generator_load_avg_1m": 6.15,
+    "t": 84.04
+   },
+   {
+    "api_cpu_cores": 0.227,
+    "api_rss_bytes": 637435904,
+    "db_active_backends": 7,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 637000000,
+    "db_cpu_percent_of_one_core": 210.73,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 165989580,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.077,
+    "generator_load_avg_1m": 11.74,
+    "t": 87.04
+   },
+   {
+    "api_cpu_cores": 0.363,
+    "api_rss_bytes": 637517824,
+    "db_active_backends": 1,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 679000000,
+    "db_cpu_percent_of_one_core": 32.89,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 169869312,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.101,
+    "generator_load_avg_1m": 11.74,
+    "t": 90.04
+   },
+   {
+    "api_cpu_cores": 0.173,
+    "api_rss_bytes": 637534208,
+    "db_active_backends": 0,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 694000000,
+    "db_cpu_percent_of_one_core": 34.46,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 172176179,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.082,
+    "generator_load_avg_1m": 10.96,
+    "t": 93.04
+   },
+   {
+    "api_cpu_cores": 0.18,
+    "api_rss_bytes": 637779968,
+    "db_active_backends": 0,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 708000000,
+    "db_cpu_percent_of_one_core": 32.22,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 174168473,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.08,
+    "generator_load_avg_1m": 10.33,
+    "t": 96.04
+   },
+   {
+    "api_cpu_cores": 0.187,
+    "api_rss_bytes": 637796352,
+    "db_active_backends": 1,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 723000000,
+    "db_cpu_percent_of_one_core": 33.15,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 176055910,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.089,
+    "generator_load_avg_1m": 10.33,
+    "t": 99.04
+   },
+   {
+    "api_cpu_cores": 0.187,
+    "api_rss_bytes": 637878272,
+    "db_active_backends": 1,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 770000000,
+    "db_cpu_percent_of_one_core": 33.58,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 178362777,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.08,
+    "generator_load_avg_1m": 9.74,
+    "t": 102.04
+   },
+   {
+    "api_cpu_cores": 0.16,
+    "api_rss_bytes": 637911040,
+    "db_active_backends": 1,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 785000000,
+    "db_cpu_percent_of_one_core": 33.35,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 180774502,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.069,
+    "generator_load_avg_1m": 9.74,
+    "t": 105.05
+   },
+   {
+    "api_cpu_cores": 0.183,
+    "api_rss_bytes": 638042112,
+    "db_active_backends": 2,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 800000000,
+    "db_cpu_percent_of_one_core": 32.65,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 183291084,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.075,
+    "generator_load_avg_1m": 9.28,
+    "t": 108.05
+   },
+   {
+    "api_cpu_cores": 0.18,
+    "api_rss_bytes": 638042112,
+    "db_active_backends": 1,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 815000000,
+    "db_cpu_percent_of_one_core": 34.86,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 184654233,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.085,
+    "generator_load_avg_1m": 8.78,
+    "t": 111.05
+   },
+   {
+    "api_cpu_cores": 0.163,
+    "api_rss_bytes": 638042112,
+    "db_active_backends": 2,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 846000000,
+    "db_cpu_percent_of_one_core": 34.76,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 187380531,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.077,
+    "generator_load_avg_1m": 8.78,
+    "t": 114.05
+   },
+   {
+    "api_cpu_cores": 0.153,
+    "api_rss_bytes": 638074880,
+    "db_active_backends": 2,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 869000000,
+    "db_cpu_percent_of_one_core": 34.21,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 189897113,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.07,
+    "generator_load_avg_1m": 8.39,
+    "t": 117.05
+   },
+   {
+    "api_cpu_cores": 0.177,
+    "api_rss_bytes": 638222336,
+    "db_active_backends": 1,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 883000000,
+    "db_cpu_percent_of_one_core": 31.58,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 191679692,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.074,
+    "generator_load_avg_1m": 8.39,
+    "t": 120.05
+   },
+   {
+    "api_cpu_cores": 0.173,
+    "api_rss_bytes": 638255104,
+    "db_active_backends": 1,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 898000000,
+    "db_cpu_percent_of_one_core": 34.08,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 193881702,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.083,
+    "generator_load_avg_1m": 8.04,
+    "t": 123.05
+   },
+   {
+    "api_cpu_cores": 0.17,
+    "api_rss_bytes": 638255104,
+    "db_active_backends": 1,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 930000000,
+    "db_cpu_percent_of_one_core": 33.41,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 196608000,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.08,
+    "generator_load_avg_1m": 7.56,
+    "t": 126.05
+   },
+   {
+    "api_cpu_cores": 0.19,
+    "api_rss_bytes": 638255104,
+    "db_active_backends": 1,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 945000000,
+    "db_cpu_percent_of_one_core": 35.02,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 199019724,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.091,
+    "generator_load_avg_1m": 7.56,
+    "t": 129.05
+   },
+   {
+    "api_cpu_cores": 0.173,
+    "api_rss_bytes": 638287872,
+    "db_active_backends": 0,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 959000000,
+    "db_cpu_percent_of_one_core": 33.65,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 200907161,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.073,
+    "generator_load_avg_1m": 7.27,
+    "t": 132.05
+   },
+   {
+    "api_cpu_cores": 0.177,
+    "api_rss_bytes": 638287872,
+    "db_active_backends": 2,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 989000000,
+    "db_cpu_percent_of_one_core": 34.7,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 202584883,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.084,
+    "generator_load_avg_1m": 7.27,
+    "t": 135.05
+   },
+   {
+    "api_cpu_cores": 0.167,
+    "api_rss_bytes": 638369792,
+    "db_active_backends": 1,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 1000000000,
+    "db_cpu_percent_of_one_core": 35.89,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 204786892,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.072,
+    "generator_load_avg_1m": 7.09,
+    "t": 138.05
+   },
+   {
+    "api_cpu_cores": 0.177,
+    "api_rss_bytes": 638369792,
+    "db_active_backends": 1,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 1040000000,
+    "db_cpu_percent_of_one_core": 33.86,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 207722905,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.084,
+    "generator_load_avg_1m": 6.68,
+    "t": 141.05
+   },
+   {
+    "api_cpu_cores": 0.19,
+    "api_rss_bytes": 641482752,
+    "db_active_backends": 2,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 1050000000,
+    "db_cpu_percent_of_one_core": 33.5,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 209610342,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.082,
+    "generator_load_avg_1m": 6.68,
+    "t": 144.05
+   },
+   {
+    "api_cpu_cores": 0.183,
+    "api_rss_bytes": 641499136,
+    "db_active_backends": 2,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 1070000000,
+    "db_cpu_percent_of_one_core": 34.33,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 211602636,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.088,
+    "generator_load_avg_1m": 6.39,
+    "t": 147.05
+   },
+   {
+    "api_cpu_cores": 0.18,
+    "api_rss_bytes": 641581056,
+    "db_active_backends": 1,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 1090000000,
+    "db_cpu_percent_of_one_core": 33.72,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 213490073,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.082,
+    "generator_load_avg_1m": 6.39,
+    "t": 150.05
+   },
+   {
+    "api_cpu_cores": 0.173,
+    "api_rss_bytes": 641597440,
+    "db_active_backends": 2,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 1120000000,
+    "db_cpu_percent_of_one_core": 33.63,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 215692083,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.082,
+    "generator_load_avg_1m": 6.2,
+    "t": 153.05
+   },
+   {
+    "api_cpu_cores": 0.177,
+    "api_rss_bytes": 641630208,
+    "db_active_backends": 2,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 1130000000,
+    "db_cpu_percent_of_one_core": 33.67,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 218103808,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.083,
+    "generator_load_avg_1m": 6.02,
+    "t": 156.05
+   },
+   {
+    "api_cpu_cores": 0.177,
+    "api_rss_bytes": 648544256,
+    "db_active_backends": 1,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 1150000000,
+    "db_cpu_percent_of_one_core": 31.96,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 220096102,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.079,
+    "generator_load_avg_1m": 6.02,
+    "t": 159.06
+   },
+   {
+    "api_cpu_cores": 0.173,
+    "api_rss_bytes": 648544256,
+    "db_active_backends": 2,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 1160000000,
+    "db_cpu_percent_of_one_core": 32.36,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 222402969,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.081,
+    "generator_load_avg_1m": 5.86,
+    "t": 162.06
+   },
+   {
+    "api_cpu_cores": 0.173,
+    "api_rss_bytes": 648544256,
+    "db_active_backends": 1,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 1210000000,
+    "db_cpu_percent_of_one_core": 35.45,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 225129267,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.081,
+    "generator_load_avg_1m": 5.86,
+    "t": 165.06
+   },
+   {
+    "api_cpu_cores": 0.173,
+    "api_rss_bytes": 648560640,
+    "db_active_backends": 2,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 1220000000,
+    "db_cpu_percent_of_one_core": 35.11,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 227331276,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.081,
+    "generator_load_avg_1m": 5.63,
+    "t": 168.06
+   },
+   {
+    "api_cpu_cores": 0.167,
+    "api_rss_bytes": 648855552,
+    "db_active_backends": 1,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 1240000000,
+    "db_cpu_percent_of_one_core": 34.58,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 229218713,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.073,
+    "generator_load_avg_1m": 5.5,
+    "t": 171.06
+   },
+   {
+    "api_cpu_cores": 0.187,
+    "api_rss_bytes": 648871936,
+    "db_active_backends": 2,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 1250000000,
+    "db_cpu_percent_of_one_core": 32.81,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 231315865,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.09,
+    "generator_load_avg_1m": 5.5,
+    "t": 174.06
+   },
+   {
+    "api_cpu_cores": 0.187,
+    "api_rss_bytes": 648871936,
+    "db_active_backends": 2,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 1280000000,
+    "db_cpu_percent_of_one_core": 33.15,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 233937305,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.089,
+    "generator_load_avg_1m": 5.46,
+    "t": 177.06
+   },
+   {
+    "api_cpu_cores": 0.167,
+    "api_rss_bytes": 648888320,
+    "db_active_backends": 2,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 1300000000,
+    "db_cpu_percent_of_one_core": 50.57,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 236244172,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.079,
+    "generator_load_avg_1m": 5.46,
+    "t": 180.06
+   },
+   {
+    "api_cpu_cores": 0.127,
+    "api_rss_bytes": 554434560,
+    "db_active_backends": 0,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 1320000000,
+    "db_cpu_percent_of_one_core": 36.76,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 238551040,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.051,
+    "generator_load_avg_1m": 5.34,
+    "t": 183.06
+   },
+   {
+    "api_cpu_cores": 0.12,
+    "api_rss_bytes": 556204032,
+    "db_active_backends": 1,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 1330000000,
+    "db_cpu_percent_of_one_core": 34.23,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 240438476,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.051,
+    "generator_load_avg_1m": 5.15,
+    "t": 186.06
+   },
+   {
+    "api_cpu_cores": 0.1,
+    "api_rss_bytes": 556236800,
+    "db_active_backends": 1,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 1360000000,
+    "db_cpu_percent_of_one_core": 38.26,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 243374489,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.044,
+    "generator_load_avg_1m": 5.15,
+    "t": 189.07
+   },
+   {
+    "api_cpu_cores": 0.13,
+    "api_rss_bytes": 556285952,
+    "db_active_backends": 1,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 1380000000,
+    "db_cpu_percent_of_one_core": 33.38,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 243164774,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.056,
+    "generator_load_avg_1m": 4.9,
+    "t": 192.07
+   },
+   {
+    "api_cpu_cores": 0.147,
+    "api_rss_bytes": 566099968,
+    "db_active_backends": 3,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 1410000000,
+    "db_cpu_percent_of_one_core": 34.6,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 243059916,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.061,
+    "generator_load_avg_1m": 4.9,
+    "t": 195.07
+   },
+   {
+    "api_cpu_cores": 0.14,
+    "api_rss_bytes": 566099968,
+    "db_active_backends": 0,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 1430000000,
+    "db_cpu_percent_of_one_core": 36.34,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 243898777,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.061,
+    "generator_load_avg_1m": 4.51,
+    "t": 198.07
+   },
+   {
+    "api_cpu_cores": 0.11,
+    "api_rss_bytes": 566231040,
+    "db_active_backends": 1,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 1470000000,
+    "db_cpu_percent_of_one_core": 36.38,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 244318208,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.047,
+    "generator_load_avg_1m": 4.55,
+    "t": 201.07
+   },
+   {
+    "api_cpu_cores": 0.137,
+    "api_rss_bytes": 566247424,
+    "db_active_backends": 1,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 1480000000,
+    "db_cpu_percent_of_one_core": 33.4,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 244108492,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.06,
+    "generator_load_avg_1m": 4.55,
+    "t": 204.07
+   },
+   {
+    "api_cpu_cores": 0.14,
+    "api_rss_bytes": 567246848,
+    "db_active_backends": 1,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 1500000000,
+    "db_cpu_percent_of_one_core": 34.79,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 244108492,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.06,
+    "generator_load_avg_1m": 4.58,
+    "t": 207.07
+   },
+   {
+    "api_cpu_cores": 0.133,
+    "api_rss_bytes": 567640064,
+    "db_active_backends": 2,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 1530000000,
+    "db_cpu_percent_of_one_core": 34.6,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 244318208,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.054,
+    "generator_load_avg_1m": 4.58,
+    "t": 210.07
+   },
+   {
+    "api_cpu_cores": 0.143,
+    "api_rss_bytes": 567640064,
+    "db_active_backends": 1,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 1560000000,
+    "db_cpu_percent_of_one_core": 35.6,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 244947353,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.062,
+    "generator_load_avg_1m": 4.38,
+    "t": 213.07
+   },
+   {
+    "api_cpu_cores": 0.147,
+    "api_rss_bytes": 567656448,
+    "db_active_backends": 0,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 1580000000,
+    "db_cpu_percent_of_one_core": 34.15,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 245157068,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.064,
+    "generator_load_avg_1m": 4.19,
+    "t": 216.07
+   },
+   {
+    "api_cpu_cores": 0.2,
+    "api_rss_bytes": 567656448,
+    "db_active_backends": 3,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 1600000000,
+    "db_cpu_percent_of_one_core": 43.37,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 245471641,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.092,
+    "generator_load_avg_1m": 4.19,
+    "t": 219.07
+   },
+   {
+    "api_cpu_cores": 0.243,
+    "api_rss_bytes": 569131008,
+    "db_active_backends": 1,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 1620000000,
+    "db_cpu_percent_of_one_core": 40.3,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 245052211,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.105,
+    "generator_load_avg_1m": 6.33,
+    "t": 222.08
+   },
+   {
+    "api_cpu_cores": 0.147,
+    "api_rss_bytes": 570277888,
+    "db_active_backends": 2,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 1660000000,
+    "db_cpu_percent_of_one_core": 35.25,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 246100787,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.062,
+    "generator_load_avg_1m": 6.33,
+    "t": 225.08
+   },
+   {
+    "api_cpu_cores": 0.147,
+    "api_rss_bytes": 570277888,
+    "db_active_backends": 1,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 1680000000,
+    "db_cpu_percent_of_one_core": 33.98,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 245995929,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.066,
+    "generator_load_avg_1m": 6.15,
+    "t": 228.08
+   },
+   {
+    "api_cpu_cores": 0.137,
+    "api_rss_bytes": 570294272,
+    "db_active_backends": 1,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 1700000000,
+    "db_cpu_percent_of_one_core": 35.89,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 245576499,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.06,
+    "generator_load_avg_1m": 5.89,
+    "t": 231.08
+   },
+   {
+    "api_cpu_cores": 0.153,
+    "api_rss_bytes": 570359808,
+    "db_active_backends": 2,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 1720000000,
+    "db_cpu_percent_of_one_core": 34.23,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 245891072,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.067,
+    "generator_load_avg_1m": 5.89,
+    "t": 234.08
+   },
+   {
+    "api_cpu_cores": 0.137,
+    "api_rss_bytes": 570441728,
+    "db_active_backends": 1,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 1730000000,
+    "db_cpu_percent_of_one_core": 34.71,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 245576499,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.06,
+    "generator_load_avg_1m": 6.62,
+    "t": 237.08
+   },
+   {
+    "api_cpu_cores": 0.14,
+    "api_rss_bytes": 570441728,
+    "db_active_backends": 1,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 1780000000,
+    "db_cpu_percent_of_one_core": 33.64,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 246834790,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.061,
+    "generator_load_avg_1m": 6.62,
+    "t": 240.08
+   },
+   {
+    "api_cpu_cores": 0.153,
+    "api_rss_bytes": 570474496,
+    "db_active_backends": 1,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 1790000000,
+    "db_cpu_percent_of_one_core": 34.47,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 246939648,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.066,
+    "generator_load_avg_1m": 6.49,
+    "t": 243.08
+   },
+   {
+    "api_cpu_cores": 0.11,
+    "api_rss_bytes": 570474496,
+    "db_active_backends": 0,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 1810000000,
+    "db_cpu_percent_of_one_core": 35.72,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 247149363,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.048,
+    "generator_load_avg_1m": 6.21,
+    "t": 246.08
+   },
+   {
+    "api_cpu_cores": 0.113,
+    "api_rss_bytes": 570507264,
+    "db_active_backends": 0,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 1830000000,
+    "db_cpu_percent_of_one_core": 34.9,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 247149363,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.049,
+    "generator_load_avg_1m": 6.21,
+    "t": 249.08
+   },
+   {
+    "api_cpu_cores": 0.123,
+    "api_rss_bytes": 570523648,
+    "db_active_backends": 1,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 1870000000,
+    "db_cpu_percent_of_one_core": 34.4,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 247254220,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.054,
+    "generator_load_avg_1m": 5.87,
+    "t": 252.08
+   },
+   {
+    "api_cpu_cores": 0.157,
+    "api_rss_bytes": 571572224,
+    "db_active_backends": 1,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 1880000000,
+    "db_cpu_percent_of_one_core": 33.98,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 247463936,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.066,
+    "generator_load_avg_1m": 5.87,
+    "t": 255.08
+   },
+   {
+    "api_cpu_cores": 0.133,
+    "api_rss_bytes": 571588608,
+    "db_active_backends": 2,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 1920000000,
+    "db_cpu_percent_of_one_core": 35.64,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 247463936,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.058,
+    "generator_load_avg_1m": 6.04,
+    "t": 258.09
+   },
+   {
+    "api_cpu_cores": 0.11,
+    "api_rss_bytes": 571588608,
+    "db_active_backends": 1,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 1930000000,
+    "db_cpu_percent_of_one_core": 33.72,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 247673651,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.049,
+    "generator_load_avg_1m": 5.64,
+    "t": 261.09
+   },
+   {
+    "api_cpu_cores": 0.14,
+    "api_rss_bytes": 571785216,
+    "db_active_backends": 1,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 1970000000,
+    "db_cpu_percent_of_one_core": 33.61,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 247988224,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.061,
+    "generator_load_avg_1m": 5.64,
+    "t": 264.09
+   },
+   {
+    "api_cpu_cores": 0.15,
+    "api_rss_bytes": 571785216,
+    "db_active_backends": 1,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 1990000000,
+    "db_cpu_percent_of_one_core": 36.22,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 248512512,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.066,
+    "generator_load_avg_1m": 5.43,
+    "t": 267.09
+   },
+   {
+    "api_cpu_cores": 0.143,
+    "api_rss_bytes": 571785216,
+    "db_active_backends": 1,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 2000000000,
+    "db_cpu_percent_of_one_core": 33.88,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 248093081,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.063,
+    "generator_load_avg_1m": 5.43,
+    "t": 270.09
+   },
+   {
+    "api_cpu_cores": 0.097,
+    "api_rss_bytes": 571801600,
+    "db_active_backends": 1,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 2020000000,
+    "db_cpu_percent_of_one_core": 34.53,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 248093081,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.042,
+    "generator_load_avg_1m": 5.23,
+    "t": 273.09
+   },
+   {
+    "api_cpu_cores": 0.12,
+    "api_rss_bytes": 571703296,
+    "db_active_backends": 0,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 2060000000,
+    "db_cpu_percent_of_one_core": 34.04,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 249036800,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.051,
+    "generator_load_avg_1m": 4.97,
+    "t": 276.09
+   },
+   {
+    "api_cpu_cores": 0.147,
+    "api_rss_bytes": 570507264,
+    "db_active_backends": 1,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 2080000000,
+    "db_cpu_percent_of_one_core": 35.23,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 249351372,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.065,
+    "generator_load_avg_1m": 4.97,
+    "t": 279.09
+   },
+   {
+    "api_cpu_cores": 0.123,
+    "api_rss_bytes": 570540032,
+    "db_active_backends": 2,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 2089999999,
+    "db_cpu_percent_of_one_core": 35.96,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 248931942,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.054,
+    "generator_load_avg_1m": 4.66,
+    "t": 282.09
+   },
+   {
+    "api_cpu_cores": 0.113,
+    "api_rss_bytes": 570540032,
+    "db_active_backends": 1,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 2109999999,
+    "db_cpu_percent_of_one_core": 34.92,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 248722227,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.048,
+    "generator_load_avg_1m": 4.66,
+    "t": 285.09
+   },
+   {
+    "api_cpu_cores": 0.133,
+    "api_rss_bytes": 570540032,
+    "db_active_backends": 1,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 2160000000,
+    "db_cpu_percent_of_one_core": 35.42,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 249665945,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.058,
+    "generator_load_avg_1m": 4.76,
+    "t": 288.09
+   },
+   {
+    "api_cpu_cores": 0.137,
+    "api_rss_bytes": 570572800,
+    "db_active_backends": 1,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 2180000000,
+    "db_cpu_percent_of_one_core": 34.84,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 249456230,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.059,
+    "generator_load_avg_1m": 4.46,
+    "t": 291.09
+   },
+   {
+    "api_cpu_cores": 0.143,
+    "api_rss_bytes": 570572800,
+    "db_active_backends": 1,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 2200000000,
+    "db_cpu_percent_of_one_core": 35.32,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 249561088,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.065,
+    "generator_load_avg_1m": 4.46,
+    "t": 294.09
+   },
+   {
+    "api_cpu_cores": 0.13,
+    "api_rss_bytes": 570949632,
+    "db_active_backends": 1,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 2240000000,
+    "db_cpu_percent_of_one_core": 36.34,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 250504806,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.056,
+    "generator_load_avg_1m": 4.26,
+    "t": 297.1
+   },
+   {
+    "api_cpu_cores": 0.156,
+    "api_rss_bytes": 570949632,
+    "db_active_backends": 1,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 2260000000,
+    "db_cpu_percent_of_one_core": 35.02,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 250819379,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.071,
+    "generator_load_avg_1m": 4.26,
+    "t": 300.1
+   },
+   {
+    "api_cpu_cores": 0.13,
+    "api_rss_bytes": 571211776,
+    "db_active_backends": 1,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 2280000000,
+    "db_cpu_percent_of_one_core": 34.88,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 251029094,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.056,
+    "generator_load_avg_1m": 4.08,
+    "t": 303.1
+   },
+   {
+    "api_cpu_cores": 0.117,
+    "api_rss_bytes": 571211776,
+    "db_active_backends": 0,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 2300000000,
+    "db_cpu_percent_of_one_core": 35.19,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 250924236,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.052,
+    "generator_load_avg_1m": 4.16,
+    "t": 306.1
+   },
+   {
+    "api_cpu_cores": 0.137,
+    "api_rss_bytes": 571260928,
+    "db_active_backends": 1,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 2330000000,
+    "db_cpu_percent_of_one_core": 36.09,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 251448524,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.063,
+    "generator_load_avg_1m": 4.16,
+    "t": 309.1
+   },
+   {
+    "api_cpu_cores": 0.123,
+    "api_rss_bytes": 571260928,
+    "db_active_backends": 1,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 2350000000,
+    "db_cpu_percent_of_one_core": 33.67,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 251448524,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.059,
+    "generator_load_avg_1m": 4.06,
+    "t": 312.1
+   },
+   {
+    "api_cpu_cores": 0.12,
+    "api_rss_bytes": 571260928,
+    "db_active_backends": 1,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 2360000000,
+    "db_cpu_percent_of_one_core": 34.08,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 251658240,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.057,
+    "generator_load_avg_1m": 4.06,
+    "t": 315.1
+   },
+   {
+    "api_cpu_cores": 0.123,
+    "api_rss_bytes": 572047360,
+    "db_active_backends": 2,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 2390000000,
+    "db_cpu_percent_of_one_core": 35.59,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 251867955,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.054,
+    "generator_load_avg_1m": 3.74,
+    "t": 318.11
+   },
+   {
+    "api_cpu_cores": 0.12,
+    "api_rss_bytes": 572047360,
+    "db_active_backends": 1,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 2430000000,
+    "db_cpu_percent_of_one_core": 35.3,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 251972812,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.057,
+    "generator_load_avg_1m": 3.52,
+    "t": 321.11
+   },
+   {
+    "api_cpu_cores": 0.143,
+    "api_rss_bytes": 568311808,
+    "db_active_backends": 1,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 2440000000,
+    "db_cpu_percent_of_one_core": 35.76,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 252287385,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.067,
+    "generator_load_avg_1m": 3.52,
+    "t": 324.11
+   },
+   {
+    "api_cpu_cores": 0.14,
+    "api_rss_bytes": 569688064,
+    "db_active_backends": 2,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 2520000000,
+    "db_cpu_percent_of_one_core": 64.28,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 253440819,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.064,
+    "generator_load_avg_1m": 3.4,
+    "t": 327.11
+   },
+   {
+    "api_cpu_cores": 0.117,
+    "api_rss_bytes": 569622528,
+    "db_active_backends": 0,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 2540000000,
+    "db_cpu_percent_of_one_core": 35.11,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 252916531,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.053,
+    "generator_load_avg_1m": 3.4,
+    "t": 330.11
+   },
+   {
+    "api_cpu_cores": 0.133,
+    "api_rss_bytes": 567902208,
+    "db_active_backends": 0,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 2560000000,
+    "db_cpu_percent_of_one_core": 33.85,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 253755392,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.062,
+    "generator_load_avg_1m": 3.28,
+    "t": 333.11
+   },
+   {
+    "api_cpu_cores": 0.153,
+    "api_rss_bytes": 567902208,
+    "db_active_backends": 0,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 2570000000,
+    "db_cpu_percent_of_one_core": 33.32,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 253860249,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.071,
+    "generator_load_avg_1m": 3.18,
+    "t": 336.11
+   },
+   {
+    "api_cpu_cores": 0.113,
+    "api_rss_bytes": 569753600,
+    "db_active_backends": 0,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 2610000000,
+    "db_cpu_percent_of_one_core": 35.25,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 254069964,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.051,
+    "generator_load_avg_1m": 3.18,
+    "t": 339.11
+   },
+   {
+    "api_cpu_cores": 0.117,
+    "api_rss_bytes": 569737216,
+    "db_active_backends": 2,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 2620000000,
+    "db_cpu_percent_of_one_core": 36.35,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 254174822,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.054,
+    "generator_load_avg_1m": 3.33,
+    "t": 342.11
+   },
+   {
+    "api_cpu_cores": 0.143,
+    "api_rss_bytes": 571260928,
+    "db_active_backends": 2,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 2640000000,
+    "db_cpu_percent_of_one_core": 35.11,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 254489395,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.066,
+    "generator_load_avg_1m": 3.33,
+    "t": 345.11
+   },
+   {
+    "api_cpu_cores": 0.133,
+    "api_rss_bytes": 571260928,
+    "db_active_backends": 0,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 2670000000,
+    "db_cpu_percent_of_one_core": 34.07,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 254699110,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.061,
+    "generator_load_avg_1m": 3.38,
+    "t": 348.11
+   },
+   {
+    "api_cpu_cores": 0.143,
+    "api_rss_bytes": 571244544,
+    "db_active_backends": 2,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 2700000000,
+    "db_cpu_percent_of_one_core": 40.12,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 254803968,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.069,
+    "generator_load_avg_1m": 3.19,
+    "t": 351.12
+   },
+   {
+    "api_cpu_cores": 0.113,
+    "api_rss_bytes": 571752448,
+    "db_active_backends": 2,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 2720000000,
+    "db_cpu_percent_of_one_core": 34.64,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 254699110,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.05,
+    "generator_load_avg_1m": 3.19,
+    "t": 354.12
+   },
+   {
+    "api_cpu_cores": 0.13,
+    "api_rss_bytes": 571785216,
+    "db_active_backends": 0,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 2730000000,
+    "db_cpu_percent_of_one_core": 36.33,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 255013683,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.06,
+    "generator_load_avg_1m": 3.17,
+    "t": 357.12
+   },
+   {
+    "api_cpu_cores": 0.15,
+    "api_rss_bytes": 571785216,
+    "db_active_backends": 0,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 2750000000,
+    "db_cpu_percent_of_one_core": 32.51,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 254908825,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.071,
+    "generator_load_avg_1m": 3.17,
+    "t": 360.12
+   },
+   {
+    "api_cpu_cores": 0.113,
+    "api_rss_bytes": 571785216,
+    "db_active_backends": 3,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 2790000000,
+    "db_cpu_percent_of_one_core": 36.55,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 255433113,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.053,
+    "generator_load_avg_1m": 3.08,
+    "t": 363.12
+   },
+   {
+    "api_cpu_cores": 0.143,
+    "api_rss_bytes": 527024128,
+    "db_active_backends": 0,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 2810000000,
+    "db_cpu_percent_of_one_core": 35.53,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 255433113,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.066,
+    "generator_load_avg_1m": 3.15,
+    "t": 366.12
+   },
+   {
+    "api_cpu_cores": 0.13,
+    "api_rss_bytes": 523304960,
+    "db_active_backends": 2,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 2830000000,
+    "db_cpu_percent_of_one_core": 35.24,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 255013683,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.058,
+    "generator_load_avg_1m": 3.15,
+    "t": 369.12
+   }
+  ],
+  "whole_run": {
+   "api_cpu_cores": {
+    "max": 1.173,
+    "mean": 0.184
+   },
+   "api_rss_bytes": {
+    "max": 648888320,
+    "mean": 596850489.806
+   },
+   "db_active_backends": {
+    "max": 8,
+    "mean": 1.782
+   },
+   "db_block_read_bytes_delta": 0,
+   "db_block_write_bytes_delta": 2771300000,
+   "db_cpu_percent_of_one_core": {
+    "max": 210.73,
+    "mean": 57.28
+   },
+   "db_lock_waiters": {
+    "max": 0,
+    "mean": 0.0
+   },
+   "db_mem_bytes": {
+    "max": 255433113,
+    "mean": 208643199.742
+   },
+   "db_ungranted_locks": {
+    "max": 0,
+    "mean": 0.0
+   },
+   "generator_cpu_cores": {
+    "max": 0.105,
+    "mean": 0.068
+   },
+   "generator_load_avg_1m": {
+    "max": 11.74,
+    "mean": 5.375
+   },
+   "interval_s": 3.0,
+   "samples": 124,
+   "truncated": false,
+   "unavailable_after_errors": {}
+  }
+ },
+ "run_id": "20261219t153935-f6b3",
+ "schema": "ledgerbench.result.v2",
+ "software": {
+  "api_jar_sha256": "84d5567fd5d2f9652500ac40f0ca01e63e81f04995ce633bf63801559e43b45e",
+  "harness_version": "1.1.0",
+  "java": "openjdk 25.0.5.1 2026-11-17 LTS\nOpenJDK Runtime Environment Temurin-25.0.5.1+2 (build 25.0.5.1+2-LTS)\nOpenJDK 64-Bit Server VM Temurin-25.0.5.1+2 (build 25.0.5.1+2-LTS, mixed mode, sharing)",
+  "java_home": "<home>/Library/Java/JavaVirtualMachines/jdk-25.0.5.1+2/Contents/Home",
+  "maven_wrapper": "https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/3.10.3/apache-maven-3.10.3-bin.zip",
+  "python": "3.14.6"
+ },
+ "software_git": {
+  "branch": "main",
+  "commit": "7168d8dce5ce19814ff85fed1f0f6ae54b70f625",
+  "dirty": false,
+  "uncommitted_paths": []
+ },
+ "started_utc": "2026-12-19T22:39:35Z",
+ "status": "completed",
+ "system": {
+  "description": "V1 synchronous baseline: HTTP -> JDBC transactions -> PostgreSQL",
+  "name": "sync"
+ },
+ "valid": true,
+ "verdict": {
+  "invalid_reasons": [],
+  "not_sustained_because": [
+   "the load generator itself fell behind its schedule"
+  ],
+  "sustained": false,
+  "valid": true,
+  "verdict": "VALID, not sustained: the load generator itself fell behind its schedule"
+ }
+}

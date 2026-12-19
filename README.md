@@ -4,13 +4,34 @@ An open-source, self-hosted financial reconciliation engine prototype. It import
 and payment events, matches transactions, explains discrepancies and keeps an auditable,
 balanced ledger despite duplicates, delays and worker failures.
 
-> **Status: Stage 1F (LedgerSim, at review; the REST API of 1E.1 is committed).** Invoices, idempotent payment ingestion, exact
-> reconciliation and a double-entry ledger are reachable over a local REST API
+> **Status: Stage 1 complete (correct synchronous MVP and its baseline benchmark, 1A to 1H.1). Stage 2 not started.** Invoices, idempotent payment
+> ingestion, exact reconciliation and a double-entry ledger are reachable over a local REST API
 > ([`docs/api/`](docs/api/README.md)). This is a synthetic-data engineering prototype, not a real-money processor, accounting product or compliance guarantee.
 > The API has no authentication and binds to `127.0.0.1` only.
 
 The full plan is in [`LedgerFlow-Blueprint.md`](LedgerFlow-Blueprint.md). Progress and recorded test
 results are in [`docs/progress.md`](docs/progress.md).
+
+## Measured performance (synchronous baseline, Stage 1H.1)
+
+On one Apple M3 laptop (AC power) hosting the load generator, the API and PostgreSQL 18.7 (container limited to
+2 CPUs / 1 GiB, durability defaults on), with 92,500 synthetic events, a 60 s warm-up, a 300 s window and three trials
+each (median, then range):
+
+| Offered rate | Verdict | Completed /s | HTTP p99 from send | p99 from scheduled arrival |
+|---|---|---|---|---|
+| 200 events/s | sustained, 3 of 3 | 200.0 | 20.1 ms (19.0 to 21.0) | 23.6 ms (22.0 to 24.1) |
+| 250 events/s | sustained 2 of 3; 1 generator-limited | 250.0 | 104 ms (101 to 109) | 3,970 ms (2,887 to 5,091) |
+
+Of the 29 trials run in 1H.1, **28 are valid** (these 6 official trials and 22 exploratory ones), and all audits and the
+final financial validation passed in each. **One exploratory trial is invalid**: the host idle-slept for 258 s during
+it. It is excluded from all figures and kept only as failure evidence.
+
+Steady-state throughput is **at least 250 events/s** under these conditions. The maximum capacity was not measured,
+and these results set no ceiling and promise no higher rate. The 250/s tail latency comes from a startup transient:
+until a fresh database's first autoanalyze, the allocation-total triggers do sequential scans. Read
+[`docs/benchmark-report-1h1.md`](docs/benchmark-report-1h1.md) for the method, the bottleneck evidence and the
+limitations before quoting any of these numbers.
 
 ## Prerequisites
 
@@ -50,10 +71,11 @@ Resetting local data is destructive: `docker compose -f infra/compose.yaml down 
 | `persistence/` | Flyway migrations and explicit JDBC code. No ORM. |
 | `api/` | Spring Boot 4 HTTP service: `/v1` REST API ([OpenAPI](docs/api/openapi.yaml)), `/actuator/health`, `/actuator/prometheus`. |
 | `ledgersim/` | Python standard-library dataset generator and replay CLI: deterministic synthetic workloads with independent ground truth ([README](ledgersim/README.md)). |
+| `benchmarks/` | LedgerBench: open-loop benchmark harness and the 1H.1 trial runner ([README](benchmarks/README.md), [method](docs/benchmarking.md)). |
 | `infra/` | Docker Compose for local infrastructure. |
 | `docs/` | Architecture, ADRs, progress log. |
 
-`worker/`, `ledgersim/`, `frontend/` and `benchmarks/` are added in the stages that need them.
+`worker/` and `frontend/` are added in the stages that need them.
 
 ## Pinned versions
 

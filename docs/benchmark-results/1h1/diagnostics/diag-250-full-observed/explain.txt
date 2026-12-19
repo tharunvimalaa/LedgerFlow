@@ -1,0 +1,232 @@
+--- explain 14:40:00: select coalesce(sum(amount_minor),0) from allocations where invoice_id = '01a2903f-22f2-7355-b190-c39534260d09'
+Aggregate  (cost=69.22..69.23 rows=1 width=32)
+  ->  Seq Scan on allocations  (cost=0.00..69.19 rows=10 width=8)
+        Filter: (invoice_id = '01a2903f-22f2-7355-b190-c39534260d09'::uuid)
+--- explain 14:40:00: select coalesce(sum(amount_minor),0) from allocations where payment_id = '01a2903f-2332-7310-8e98-5b1c27000e5c'
+Aggregate  (cost=70.75..70.76 rows=1 width=32)
+  ->  Seq Scan on allocations  (cost=0.00..70.72 rows=10 width=8)
+        Filter: (payment_id = '01a2903f-2332-7310-8e98-5b1c27000e5c'::uuid)
+--- explain 14:40:15: select coalesce(sum(amount_minor),0) from allocations where invoice_id = '01a2903f-22f2-7355-b190-c39534260d09'
+Aggregate  (cost=130.73..130.74 rows=1 width=32)
+  ->  Seq Scan on allocations  (cost=0.00..130.69 rows=18 width=8)
+        Filter: (invoice_id = '01a2903f-22f2-7355-b190-c39534260d09'::uuid)
+--- explain 14:40:16: select coalesce(sum(amount_minor),0) from allocations where payment_id = '01a2903f-2332-7310-8e98-5b1c27000e5c'
+Aggregate  (cost=130.73..130.74 rows=1 width=32)
+  ->  Seq Scan on allocations  (cost=0.00..130.69 rows=18 width=8)
+        Filter: (payment_id = '01a2903f-2332-7310-8e98-5b1c27000e5c'::uuid)
+--- explain 14:40:31: select coalesce(sum(amount_minor),0) from allocations where invoice_id = '01a2903f-22f2-7355-b190-c39534260d09'
+Aggregate  (cost=187.64..187.65 rows=1 width=32)
+  ->  Seq Scan on allocations  (cost=0.00..187.57 rows=26 width=8)
+        Filter: (invoice_id = '01a2903f-22f2-7355-b190-c39534260d09'::uuid)
+--- explain 14:40:31: select coalesce(sum(amount_minor),0) from allocations where payment_id = '01a2903f-2332-7310-8e98-5b1c27000e5c'
+Aggregate  (cost=187.64..187.65 rows=1 width=32)
+  ->  Seq Scan on allocations  (cost=0.00..187.57 rows=26 width=8)
+        Filter: (payment_id = '01a2903f-2332-7310-8e98-5b1c27000e5c'::uuid)
+--- explain 14:40:47: select coalesce(sum(amount_minor),0) from allocations where invoice_id = '01a2903f-22f2-7355-b190-c39534260d09'
+Aggregate  (cost=232.25..232.26 rows=1 width=32)
+  ->  Seq Scan on allocations  (cost=0.00..232.16 rows=32 width=8)
+        Filter: (invoice_id = '01a2903f-22f2-7355-b190-c39534260d09'::uuid)
+--- explain 14:40:47: select coalesce(sum(amount_minor),0) from allocations where payment_id = '01a2903f-2332-7310-8e98-5b1c27000e5c'
+Aggregate  (cost=233.78..233.79 rows=1 width=32)
+  ->  Seq Scan on allocations  (cost=0.00..233.70 rows=33 width=8)
+        Filter: (payment_id = '01a2903f-2332-7310-8e98-5b1c27000e5c'::uuid)
+--- explain 14:41:04: select coalesce(sum(amount_minor),0) from allocations where invoice_id = '01a2903f-22f2-7355-b190-c39534260d09'
+Aggregate  (cost=263.01..263.02 rows=1 width=32)
+  ->  Seq Scan on allocations  (cost=0.00..262.91 rows=37 width=8)
+        Filter: (invoice_id = '01a2903f-22f2-7355-b190-c39534260d09'::uuid)
+--- explain 14:41:04: select coalesce(sum(amount_minor),0) from allocations where payment_id = '01a2903f-2332-7310-8e98-5b1c27000e5c'
+Aggregate  (cost=263.01..263.02 rows=1 width=32)
+  ->  Seq Scan on allocations  (cost=0.00..262.91 rows=37 width=8)
+        Filter: (payment_id = '01a2903f-2332-7310-8e98-5b1c27000e5c'::uuid)
+--- explain 14:45:37: select coalesce(sum(amount_minor),0) from allocations where invoice_id = '01a2903f-22f2-7355-b190-c39534260d09'
+Aggregate  (cost=29.76..29.77 rows=1 width=32)
+  ->  Index Scan using allocations_invoice_idx on allocations  (cost=0.28..29.75 rows=1 width=8)
+        Index Cond: (invoice_id = '01a2903f-22f2-7355-b190-c39534260d09'::uuid)
+--- explain 14:45:37: select coalesce(sum(amount_minor),0) from allocations where payment_id = '01a2903f-2332-7310-8e98-5b1c27000e5c'
+Aggregate  (cost=29.76..29.77 rows=1 width=32)
+  ->  Index Scan using allocations_one_per_payment_invoice on allocations  (cost=0.28..29.75 rows=1 width=8)
+        Index Cond: (payment_id = '01a2903f-2332-7310-8e98-5b1c27000e5c'::uuid)
+--- explain 14:45:51: select coalesce(sum(amount_minor),0) from allocations where invoice_id = '01a2903f-22f2-7355-b190-c39534260d09'
+Aggregate  (cost=29.77..29.78 rows=1 width=32)
+  ->  Index Scan using allocations_invoice_idx on allocations  (cost=0.29..29.77 rows=1 width=8)
+        Index Cond: (invoice_id = '01a2903f-22f2-7355-b190-c39534260d09'::uuid)
+--- explain 14:45:51: select coalesce(sum(amount_minor),0) from allocations where payment_id = '01a2903f-2332-7310-8e98-5b1c27000e5c'
+Aggregate  (cost=29.77..29.78 rows=1 width=32)
+  ->  Index Scan using allocations_one_per_payment_invoice on allocations  (cost=0.29..29.77 rows=1 width=8)
+        Index Cond: (payment_id = '01a2903f-2332-7310-8e98-5b1c27000e5c'::uuid)
+--- explain 14:46:04: select coalesce(sum(amount_minor),0) from allocations where invoice_id = '01a2903f-22f2-7355-b190-c39534260d09'
+Aggregate  (cost=29.77..29.78 rows=1 width=32)
+  ->  Index Scan using allocations_invoice_idx on allocations  (cost=0.29..29.77 rows=1 width=8)
+        Index Cond: (invoice_id = '01a2903f-22f2-7355-b190-c39534260d09'::uuid)
+--- explain 14:46:04: select coalesce(sum(amount_minor),0) from allocations where payment_id = '01a2903f-2332-7310-8e98-5b1c27000e5c'
+Aggregate  (cost=29.77..29.78 rows=1 width=32)
+  ->  Index Scan using allocations_one_per_payment_invoice on allocations  (cost=0.29..29.77 rows=1 width=8)
+        Index Cond: (payment_id = '01a2903f-2332-7310-8e98-5b1c27000e5c'::uuid)
+--- explain 14:46:18: select coalesce(sum(amount_minor),0) from allocations where invoice_id = '01a2903f-22f2-7355-b190-c39534260d09'
+Aggregate  (cost=29.77..29.78 rows=1 width=32)
+  ->  Index Scan using allocations_invoice_idx on allocations  (cost=0.29..29.77 rows=1 width=8)
+        Index Cond: (invoice_id = '01a2903f-22f2-7355-b190-c39534260d09'::uuid)
+--- explain 14:46:18: select coalesce(sum(amount_minor),0) from allocations where payment_id = '01a2903f-2332-7310-8e98-5b1c27000e5c'
+Aggregate  (cost=29.77..29.78 rows=1 width=32)
+  ->  Index Scan using allocations_payment_idx on allocations  (cost=0.29..29.77 rows=1 width=8)
+        Index Cond: (payment_id = '01a2903f-2332-7310-8e98-5b1c27000e5c'::uuid)
+--- explain 14:46:31: select coalesce(sum(amount_minor),0) from allocations where invoice_id = '01a2903f-22f2-7355-b190-c39534260d09'
+Aggregate  (cost=29.77..29.78 rows=1 width=32)
+  ->  Index Scan using allocations_invoice_idx on allocations  (cost=0.29..29.77 rows=1 width=8)
+        Index Cond: (invoice_id = '01a2903f-22f2-7355-b190-c39534260d09'::uuid)
+--- explain 14:46:31: select coalesce(sum(amount_minor),0) from allocations where payment_id = '01a2903f-2332-7310-8e98-5b1c27000e5c'
+Aggregate  (cost=29.77..29.78 rows=1 width=32)
+  ->  Index Scan using allocations_payment_idx on allocations  (cost=0.29..29.77 rows=1 width=8)
+        Index Cond: (payment_id = '01a2903f-2332-7310-8e98-5b1c27000e5c'::uuid)
+--- explain 14:46:45: select coalesce(sum(amount_minor),0) from allocations where invoice_id = '01a2903f-22f2-7355-b190-c39534260d09'
+Aggregate  (cost=29.79..29.80 rows=1 width=32)
+  ->  Index Scan using allocations_invoice_idx on allocations  (cost=0.29..29.78 rows=1 width=8)
+        Index Cond: (invoice_id = '01a2903f-22f2-7355-b190-c39534260d09'::uuid)
+--- explain 14:46:45: select coalesce(sum(amount_minor),0) from allocations where payment_id = '01a2903f-2332-7310-8e98-5b1c27000e5c'
+Aggregate  (cost=29.79..29.80 rows=1 width=32)
+  ->  Index Scan using allocations_payment_idx on allocations  (cost=0.29..29.78 rows=1 width=8)
+        Index Cond: (payment_id = '01a2903f-2332-7310-8e98-5b1c27000e5c'::uuid)
+--- explain 14:46:58: select coalesce(sum(amount_minor),0) from allocations where invoice_id = '01a2903f-22f2-7355-b190-c39534260d09'
+Aggregate  (cost=29.79..29.80 rows=1 width=32)
+  ->  Index Scan using allocations_invoice_idx on allocations  (cost=0.29..29.78 rows=1 width=8)
+        Index Cond: (invoice_id = '01a2903f-22f2-7355-b190-c39534260d09'::uuid)
+--- explain 14:46:58: select coalesce(sum(amount_minor),0) from allocations where payment_id = '01a2903f-2332-7310-8e98-5b1c27000e5c'
+Aggregate  (cost=30.54..30.55 rows=1 width=32)
+  ->  Index Scan using allocations_one_per_payment_invoice on allocations  (cost=0.41..30.53 rows=1 width=8)
+        Index Cond: (payment_id = '01a2903f-2332-7310-8e98-5b1c27000e5c'::uuid)
+--- explain 14:47:12: select coalesce(sum(amount_minor),0) from allocations where invoice_id = '01a2903f-22f2-7355-b190-c39534260d09'
+Aggregate  (cost=29.79..29.80 rows=1 width=32)
+  ->  Index Scan using allocations_invoice_idx on allocations  (cost=0.29..29.78 rows=1 width=8)
+        Index Cond: (invoice_id = '01a2903f-22f2-7355-b190-c39534260d09'::uuid)
+--- explain 14:47:12: select coalesce(sum(amount_minor),0) from allocations where payment_id = '01a2903f-2332-7310-8e98-5b1c27000e5c'
+Aggregate  (cost=30.54..30.55 rows=1 width=32)
+  ->  Index Scan using allocations_one_per_payment_invoice on allocations  (cost=0.41..30.53 rows=1 width=8)
+        Index Cond: (payment_id = '01a2903f-2332-7310-8e98-5b1c27000e5c'::uuid)
+--- explain 14:47:25: select coalesce(sum(amount_minor),0) from allocations where invoice_id = '01a2903f-22f2-7355-b190-c39534260d09'
+Aggregate  (cost=29.79..29.80 rows=1 width=32)
+  ->  Index Scan using allocations_invoice_idx on allocations  (cost=0.29..29.78 rows=1 width=8)
+        Index Cond: (invoice_id = '01a2903f-22f2-7355-b190-c39534260d09'::uuid)
+--- explain 14:47:25: select coalesce(sum(amount_minor),0) from allocations where payment_id = '01a2903f-2332-7310-8e98-5b1c27000e5c'
+Aggregate  (cost=30.54..30.55 rows=1 width=32)
+  ->  Index Scan using allocations_one_per_payment_invoice on allocations  (cost=0.41..30.53 rows=1 width=8)
+        Index Cond: (payment_id = '01a2903f-2332-7310-8e98-5b1c27000e5c'::uuid)
+--- explain 14:47:38: select coalesce(sum(amount_minor),0) from allocations where invoice_id = '01a2903f-22f2-7355-b190-c39534260d09'
+Aggregate  (cost=30.54..30.55 rows=1 width=32)
+  ->  Index Scan using allocations_invoice_idx on allocations  (cost=0.41..30.53 rows=1 width=8)
+        Index Cond: (invoice_id = '01a2903f-22f2-7355-b190-c39534260d09'::uuid)
+--- explain 14:47:39: select coalesce(sum(amount_minor),0) from allocations where payment_id = '01a2903f-2332-7310-8e98-5b1c27000e5c'
+Aggregate  (cost=30.54..30.55 rows=1 width=32)
+  ->  Index Scan using allocations_one_per_payment_invoice on allocations  (cost=0.41..30.53 rows=1 width=8)
+        Index Cond: (payment_id = '01a2903f-2332-7310-8e98-5b1c27000e5c'::uuid)
+--- explain 14:47:52: select coalesce(sum(amount_minor),0) from allocations where invoice_id = '01a2903f-22f2-7355-b190-c39534260d09'
+Aggregate  (cost=30.54..30.55 rows=1 width=32)
+  ->  Index Scan using allocations_invoice_idx on allocations  (cost=0.41..30.53 rows=1 width=8)
+        Index Cond: (invoice_id = '01a2903f-22f2-7355-b190-c39534260d09'::uuid)
+--- explain 14:47:52: select coalesce(sum(amount_minor),0) from allocations where payment_id = '01a2903f-2332-7310-8e98-5b1c27000e5c'
+Aggregate  (cost=30.54..30.55 rows=1 width=32)
+  ->  Index Scan using allocations_one_per_payment_invoice on allocations  (cost=0.41..30.53 rows=1 width=8)
+        Index Cond: (payment_id = '01a2903f-2332-7310-8e98-5b1c27000e5c'::uuid)
+--- explain 14:48:05: select coalesce(sum(amount_minor),0) from allocations where invoice_id = '01a2903f-22f2-7355-b190-c39534260d09'
+Aggregate  (cost=30.54..30.55 rows=1 width=32)
+  ->  Index Scan using allocations_invoice_idx on allocations  (cost=0.41..30.53 rows=1 width=8)
+        Index Cond: (invoice_id = '01a2903f-22f2-7355-b190-c39534260d09'::uuid)
+--- explain 14:48:05: select coalesce(sum(amount_minor),0) from allocations where payment_id = '01a2903f-2332-7310-8e98-5b1c27000e5c'
+Aggregate  (cost=30.54..30.55 rows=1 width=32)
+  ->  Index Scan using allocations_one_per_payment_invoice on allocations  (cost=0.41..30.53 rows=1 width=8)
+        Index Cond: (payment_id = '01a2903f-2332-7310-8e98-5b1c27000e5c'::uuid)
+--- explain 14:48:19: select coalesce(sum(amount_minor),0) from allocations where invoice_id = '01a2903f-22f2-7355-b190-c39534260d09'
+Aggregate  (cost=30.54..30.55 rows=1 width=32)
+  ->  Index Scan using allocations_invoice_idx on allocations  (cost=0.41..30.53 rows=1 width=8)
+        Index Cond: (invoice_id = '01a2903f-22f2-7355-b190-c39534260d09'::uuid)
+--- explain 14:48:19: select coalesce(sum(amount_minor),0) from allocations where payment_id = '01a2903f-2332-7310-8e98-5b1c27000e5c'
+Aggregate  (cost=30.54..30.55 rows=1 width=32)
+  ->  Index Scan using allocations_one_per_payment_invoice on allocations  (cost=0.41..30.53 rows=1 width=8)
+        Index Cond: (payment_id = '01a2903f-2332-7310-8e98-5b1c27000e5c'::uuid)
+--- explain 14:48:32: select coalesce(sum(amount_minor),0) from allocations where invoice_id = '01a2903f-22f2-7355-b190-c39534260d09'
+Aggregate  (cost=30.54..30.55 rows=1 width=32)
+  ->  Index Scan using allocations_invoice_idx on allocations  (cost=0.41..30.53 rows=1 width=8)
+        Index Cond: (invoice_id = '01a2903f-22f2-7355-b190-c39534260d09'::uuid)
+--- explain 14:48:32: select coalesce(sum(amount_minor),0) from allocations where payment_id = '01a2903f-2332-7310-8e98-5b1c27000e5c'
+Aggregate  (cost=30.54..30.55 rows=1 width=32)
+  ->  Index Scan using allocations_one_per_payment_invoice on allocations  (cost=0.41..30.53 rows=1 width=8)
+        Index Cond: (payment_id = '01a2903f-2332-7310-8e98-5b1c27000e5c'::uuid)
+--- explain 14:48:46: select coalesce(sum(amount_minor),0) from allocations where invoice_id = '01a2903f-22f2-7355-b190-c39534260d09'
+Aggregate  (cost=30.54..30.55 rows=1 width=32)
+  ->  Index Scan using allocations_invoice_idx on allocations  (cost=0.41..30.53 rows=1 width=8)
+        Index Cond: (invoice_id = '01a2903f-22f2-7355-b190-c39534260d09'::uuid)
+--- explain 14:48:46: select coalesce(sum(amount_minor),0) from allocations where payment_id = '01a2903f-2332-7310-8e98-5b1c27000e5c'
+Aggregate  (cost=30.54..30.55 rows=1 width=32)
+  ->  Index Scan using allocations_one_per_payment_invoice on allocations  (cost=0.41..30.53 rows=1 width=8)
+        Index Cond: (payment_id = '01a2903f-2332-7310-8e98-5b1c27000e5c'::uuid)
+--- explain 14:48:59: select coalesce(sum(amount_minor),0) from allocations where invoice_id = '01a2903f-22f2-7355-b190-c39534260d09'
+Aggregate  (cost=30.55..30.56 rows=1 width=32)
+  ->  Index Scan using allocations_invoice_idx on allocations  (cost=0.41..30.55 rows=1 width=8)
+        Index Cond: (invoice_id = '01a2903f-22f2-7355-b190-c39534260d09'::uuid)
+--- explain 14:48:59: select coalesce(sum(amount_minor),0) from allocations where payment_id = '01a2903f-2332-7310-8e98-5b1c27000e5c'
+Aggregate  (cost=30.55..30.56 rows=1 width=32)
+  ->  Index Scan using allocations_one_per_payment_invoice on allocations  (cost=0.41..30.55 rows=1 width=8)
+        Index Cond: (payment_id = '01a2903f-2332-7310-8e98-5b1c27000e5c'::uuid)
+--- explain 14:49:13: select coalesce(sum(amount_minor),0) from allocations where invoice_id = '01a2903f-22f2-7355-b190-c39534260d09'
+Aggregate  (cost=30.55..30.56 rows=1 width=32)
+  ->  Index Scan using allocations_invoice_idx on allocations  (cost=0.41..30.55 rows=1 width=8)
+        Index Cond: (invoice_id = '01a2903f-22f2-7355-b190-c39534260d09'::uuid)
+--- explain 14:49:13: select coalesce(sum(amount_minor),0) from allocations where payment_id = '01a2903f-2332-7310-8e98-5b1c27000e5c'
+Aggregate  (cost=30.55..30.56 rows=1 width=32)
+  ->  Index Scan using allocations_one_per_payment_invoice on allocations  (cost=0.41..30.55 rows=1 width=8)
+        Index Cond: (payment_id = '01a2903f-2332-7310-8e98-5b1c27000e5c'::uuid)
+--- explain 14:49:26: select coalesce(sum(amount_minor),0) from allocations where invoice_id = '01a2903f-22f2-7355-b190-c39534260d09'
+Aggregate  (cost=30.55..30.56 rows=1 width=32)
+  ->  Index Scan using allocations_invoice_idx on allocations  (cost=0.41..30.55 rows=1 width=8)
+        Index Cond: (invoice_id = '01a2903f-22f2-7355-b190-c39534260d09'::uuid)
+--- explain 14:49:26: select coalesce(sum(amount_minor),0) from allocations where payment_id = '01a2903f-2332-7310-8e98-5b1c27000e5c'
+Aggregate  (cost=30.55..30.56 rows=1 width=32)
+  ->  Index Scan using allocations_one_per_payment_invoice on allocations  (cost=0.41..30.55 rows=1 width=8)
+        Index Cond: (payment_id = '01a2903f-2332-7310-8e98-5b1c27000e5c'::uuid)
+--- explain 14:49:40: select coalesce(sum(amount_minor),0) from allocations where invoice_id = '01a2903f-22f2-7355-b190-c39534260d09'
+Aggregate  (cost=30.55..30.56 rows=1 width=32)
+  ->  Index Scan using allocations_invoice_idx on allocations  (cost=0.41..30.55 rows=1 width=8)
+        Index Cond: (invoice_id = '01a2903f-22f2-7355-b190-c39534260d09'::uuid)
+--- explain 14:49:40: select coalesce(sum(amount_minor),0) from allocations where payment_id = '01a2903f-2332-7310-8e98-5b1c27000e5c'
+Aggregate  (cost=30.55..30.56 rows=1 width=32)
+  ->  Index Scan using allocations_one_per_payment_invoice on allocations  (cost=0.41..30.55 rows=1 width=8)
+        Index Cond: (payment_id = '01a2903f-2332-7310-8e98-5b1c27000e5c'::uuid)
+--- explain 14:49:53: select coalesce(sum(amount_minor),0) from allocations where invoice_id = '01a2903f-22f2-7355-b190-c39534260d09'
+Aggregate  (cost=30.55..30.56 rows=1 width=32)
+  ->  Index Scan using allocations_invoice_idx on allocations  (cost=0.41..30.55 rows=1 width=8)
+        Index Cond: (invoice_id = '01a2903f-22f2-7355-b190-c39534260d09'::uuid)
+--- explain 14:49:53: select coalesce(sum(amount_minor),0) from allocations where payment_id = '01a2903f-2332-7310-8e98-5b1c27000e5c'
+Aggregate  (cost=30.55..30.56 rows=1 width=32)
+  ->  Index Scan using allocations_one_per_payment_invoice on allocations  (cost=0.41..30.55 rows=1 width=8)
+        Index Cond: (payment_id = '01a2903f-2332-7310-8e98-5b1c27000e5c'::uuid)
+--- explain 14:50:07: select coalesce(sum(amount_minor),0) from allocations where invoice_id = '01a2903f-22f2-7355-b190-c39534260d09'
+Aggregate  (cost=30.55..30.56 rows=1 width=32)
+  ->  Index Scan using allocations_invoice_idx on allocations  (cost=0.41..30.55 rows=1 width=8)
+        Index Cond: (invoice_id = '01a2903f-22f2-7355-b190-c39534260d09'::uuid)
+--- explain 14:50:07: select coalesce(sum(amount_minor),0) from allocations where payment_id = '01a2903f-2332-7310-8e98-5b1c27000e5c'
+Aggregate  (cost=30.55..30.56 rows=1 width=32)
+  ->  Index Scan using allocations_one_per_payment_invoice on allocations  (cost=0.41..30.55 rows=1 width=8)
+        Index Cond: (payment_id = '01a2903f-2332-7310-8e98-5b1c27000e5c'::uuid)
+--- explain 14:50:21: select coalesce(sum(amount_minor),0) from allocations where invoice_id = '01a2903f-22f2-7355-b190-c39534260d09'
+Aggregate  (cost=30.55..30.56 rows=1 width=32)
+  ->  Index Scan using allocations_invoice_idx on allocations  (cost=0.41..30.55 rows=1 width=8)
+        Index Cond: (invoice_id = '01a2903f-22f2-7355-b190-c39534260d09'::uuid)
+--- explain 14:50:21: select coalesce(sum(amount_minor),0) from allocations where payment_id = '01a2903f-2332-7310-8e98-5b1c27000e5c'
+Aggregate  (cost=30.55..30.56 rows=1 width=32)
+  ->  Index Scan using allocations_one_per_payment_invoice on allocations  (cost=0.41..30.55 rows=1 width=8)
+        Index Cond: (payment_id = '01a2903f-2332-7310-8e98-5b1c27000e5c'::uuid)
+--- explain 14:50:35: select coalesce(sum(amount_minor),0) from allocations where invoice_id = '01a2903f-22f2-7355-b190-c39534260d09'
+Aggregate  (cost=34.39..34.40 rows=1 width=32)
+  ->  Index Scan using allocations_invoice_idx on allocations  (cost=0.41..34.39 rows=2 width=8)
+        Index Cond: (invoice_id = '01a2903f-22f2-7355-b190-c39534260d09'::uuid)
+--- explain 14:50:35: select coalesce(sum(amount_minor),0) from allocations where payment_id = '01a2903f-2332-7310-8e98-5b1c27000e5c'
+Aggregate  (cost=30.55..30.56 rows=1 width=32)
+  ->  Index Scan using allocations_one_per_payment_invoice on allocations  (cost=0.41..30.55 rows=1 width=8)
+        Index Cond: (payment_id = '01a2903f-2332-7310-8e98-5b1c27000e5c'::uuid)
+--- explain 14:50:48: select coalesce(sum(amount_minor),0) from allocations where invoice_id = '01a2903f-22f2-7355-b190-c39534260d09'
+Aggregate  (cost=34.39..34.40 rows=1 width=32)
+  ->  Index Scan using allocations_invoice_idx on allocations  (cost=0.41..34.39 rows=2 width=8)
+        Index Cond: (invoice_id = '01a2903f-22f2-7355-b190-c39534260d09'::uuid)
+--- explain 14:50:48: select coalesce(sum(amount_minor),0) from allocations where payment_id = '01a2903f-2332-7310-8e98-5b1c27000e5c'
+Aggregate  (cost=30.55..30.56 rows=1 width=32)
+  ->  Index Scan using allocations_one_per_payment_invoice on allocations  (cost=0.41..30.55 rows=1 width=8)
+        Index Cond: (payment_id = '01a2903f-2332-7310-8e98-5b1c27000e5c'::uuid)

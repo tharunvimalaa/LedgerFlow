@@ -1,4 +1,7 @@
-# Benchmarking (Stage 1H.0: infrastructure)
+# Benchmarking (Stage 1H.0: infrastructure; 1H.1: synchronous baseline)
+
+The 1H.1 synchronous baseline (the official results, calibration, bottleneck and protocol for Stage 2) is reported in
+[`benchmark-report-1h1.md`](benchmark-report-1h1.md); its results are in `docs/benchmark-results/1h1/`.
 
 1H.0 builds and verifies the benchmark *infrastructure*. It produces no headline numbers: the three results kept in
 `docs/benchmark-results/1h0/` verify the harness and must not be quoted as LedgerFlow performance. Headline runs
@@ -168,6 +171,10 @@ They are kept as evidence of the first infrastructure verification and are not t
 The 400/s rehearsal suggests where the synchronous baseline saturates on this machine for this workload (the database
 container's CPU limit, about 1.9 of 2 CPUs), which will help choose 1H.1's rates, but it is a rehearsal: one trial, a 20 s
 window, no repetitions, 3 s resource samples.
+
+**Correction from 1H.1:** the 400/s rehearsal ran entirely inside a startup transient of each fresh database. Until the
+first autoanalyze of `allocations`, the V2 allocation-total triggers' lookups are sequential scans. So the database CPU
+limit it hit is that transient, not the steady-state capacity. See `docs/benchmark-report-1h1.md`, section 5.
 
 ## Limitations
 

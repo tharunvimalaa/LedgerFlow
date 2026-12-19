@@ -1,0 +1,27 @@
+  57 COMMIT
+  32 UPDATE journal_transactions SET sealed_at = now() WHERE tenant_id = $1 AND id = $2 AND sealed_at IS NULL
+  17 UPDATE payment_ingest SET status = $1, payment_id = $2, journal_id = $3, result_code = $4 WHERE tenant_id = $5 AND id = $6 AND status = 'RECEIVED'
+  14 SELECT id, tenant_id, source, payment_ref, invoice_source, invoice_ref, amount_minor, currency, unapplied_minor, status, reconciliation_state, occurred_at, payl
+  10 UPDATE payments SET unapplied_minor = $1, status = $2, reconciliation_state = $3, version = $4 WHERE tenant_id = $5 AND id = $6 AND version = $7
+   8 INSERT INTO journal_lines (tenant_id, journal_id, line_no, account_code, debit_minor, credit_minor) VALUES ($1, $2, $3, $4, $5, $6)
+   7 INSERT INTO journal_transactions (id, tenant_id, operation_key, kind, currency, reverses_journal_id, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT
+   7 INSERT INTO allocations (id, tenant_id, payment_id, invoice_id, amount_minor, currency, operation_key, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+   5 SELECT id, tenant_id, source, external_ref, amount_minor, currency, issued_at, due_at, allocated_minor, status, version, payload_hash FROM invoices WHERE tenant
+   4 INSERT INTO payment_ingest (id, tenant_id, source, event_id, schema_version, payment_ref, invoice_source, invoice_ref, amount_minor,
+   3 INSERT INTO payments (id, tenant_id, source, payment_ref, invoice_source, invoice_ref, amount_minor, currency, unapplied_minor, status, re
+   2 UPDATE invoices SET allocated_minor = $1, status = $2, version = $3 WHERE tenant_id = $4 AND id = $5 AND version = $6
+   2 SHOW TRANSACTION ISOLATION LEVEL
+   2 SELECT count(*) FROM payments p WHERE ($1 OR p.tenant_id = $2) AND CASE p.reconciliation_state WHEN 'PENDING_EVALUATION' THEN p.unapplied_minor <> p.
+   1 SELECT status, count(*) AS n FROM payment_ingest WHERE tenant_id = $1 GROUP BY status
+   1 SELECT pg_advisory_xact_lock(hashtextextended($1, 0))
+   1 SELECT json_build_object( 'journals', (SELECT json_object_agg(kind, n) FROM (SELECT kind, count(*) n FROM journal_transactions WHE
+   1 SELECT json_build_object( 'active_backends', (SELECT count(*) FROM pg_stat_activity WHERE datname = 'ledgerflow' AND ba
+   1 SELECT count(*) FROM payments p WHERE p.tenant_id = $1 AND p.reconciliation_state = 'NEEDS_REVIEW' AND NOT EXISTS (SELECT 1 FROM reconciliation_exceptions x 
+   1 SELECT count(*) FROM payments p WHERE (SELECT coalesce(sum(a.amount_minor), 0) FROM allocations a WHERE a.payment_id = p.id) > p.amount_minor
+   1 SELECT count(*) FROM payments p WHERE ($1 OR p.tenant_id = $2) AND p.payload_hash <> sha256(convert_to('ledgerflow.payment' || chr(10) || 'v=1' || chr(10) || '
+   1 SELECT count(*) FROM journal_transactions WHERE sealed_at IS NULL
+   1 SELECT count(*) FROM invoices i WHERE i.allocated_minor <> coalesce((SELECT sum(a.amount_minor) FROM allocations a WHERE
+   1 INSERT INTO reconciliation_exceptions (id, tenant_id, payment_id, invoice_source, invoice_ref, reason_code, evidence_json
+   1 INSERT INTO payment_ingest_conflicts (id, tenant_id, kind, source, event_id, schema_version, payment_ref, invoice_source, 
+   1 INSERT INTO invoices (id, tenant_id, source, external_ref, amount_minor, currency, issued_at, due_at, allocated_minor, status, version, pa
+   1 BEGIN
