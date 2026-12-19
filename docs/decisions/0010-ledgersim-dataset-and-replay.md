@@ -145,6 +145,7 @@ existing dataset without `--force`. The default location `ledgersim/out/` is git
   pinned workload are unchanged, because every tenant there has activity.
 
 ## Follow-up requirements (1G and 1H)
+(1G addressed both in ADR-0011: CI runs the Python tests and `LedgerSimFixtureIT` fails without Python; recovery is reported per delivery.)
 - **Python tests in CI are mandatory.** The 68 LedgerSim tests must run in CI on every change;
   until a CI exists, `python3 -m unittest discover -s ledgersim/tests` is part of the review
   checklist. `LedgerSimFixtureIT` is skipped when `python3` is missing, and CI must fail rather

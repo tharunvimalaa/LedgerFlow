@@ -77,7 +77,9 @@ class BusinessPostingAuditIT extends PostgresTestSupport {
 
     @AfterEach
     void dropDatabase() {
-        scratch.close();
+        if (scratch != null) {              // the set-up may have failed before it was created
+            scratch.close();
+        }
     }
 
     private PaymentSubmission sub(String eventId, String paymentRef, long amount) {

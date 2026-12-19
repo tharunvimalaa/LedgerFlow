@@ -135,11 +135,33 @@ def check_dataset(dataset):
     return manifest
 
 
-class Client:
-    """One keep-alive HTTP connection. Idempotent API calls are retried on transport errors and 503."""
+class Reply:
+    """What one logical request finally produced, with its retry history.
 
-    def __init__(self, host, port, timeout=60.0, retries=3):
-        self.host, self.port, self.timeout, self.retries = host, port, timeout, retries
+    history lists every attempt that failed ambiguously ("transport:ConnectionResetError", "http:503"). Normally
+    the final attempt then produced a definite response; with exhausted=True every allowed attempt failed, so
+    the server may or may not have committed the request and the outcome is unknown."""
+    __slots__ = ("status", "doc", "history", "exhausted")
+
+    def __init__(self, status, doc, history=(), exhausted=False):
+        self.status, self.doc, self.history, self.exhausted = status, doc, tuple(history), exhausted
+
+    @property
+    def attempts(self):
+        return len(self.history) + (0 if self.exhausted else 1)
+
+    @property
+    def retried(self):
+        return bool(self.history)
+
+
+class Client:
+    """One keep-alive HTTP connection. Idempotent API calls are resubmitted, byte for byte, on a transport error
+    (a lost response or an uncertain commit) and on 503, up to `retries` more times. The API makes every POST
+    idempotent, so a resubmission after a request that was in fact committed is a replay, never a second effect."""
+
+    def __init__(self, host, port, timeout=60.0, retries=3, backoff=0.2):
+        self.host, self.port, self.timeout, self.retries, self.backoff = host, port, timeout, retries, backoff
         self.retried = 0
         self._conn = None
 
@@ -154,98 +176,204 @@ class Client:
             self._conn = None
 
     def call(self, method, path, tenant, body=None):
+        reply = self.send(method, path, tenant, body)
+        return reply.status, reply.doc
+
+    def send(self, method, path, tenant, body=None):
         headers = {TENANT_HEADER: tenant, "Accept": "application/json, application/problem+json"}
         if body is not None:
             headers["Content-Type"] = "application/json"
+        history = []
         for attempt in range(self.retries + 1):
+            last = attempt == self.retries
             try:
                 conn = self._connection()
                 conn.request(method, path, body=body, headers=headers)
                 resp = conn.getresponse()
                 data = resp.read()
-                if resp.status == 503 and attempt < self.retries:
+                if resp.status == 503:
+                    history.append("http:503")
+                    if last:
+                        return Reply(503, self._json(data), history, exhausted=True)
                     self.retried += 1
-                    time.sleep(0.2 * (attempt + 1))
+                    time.sleep(self.backoff * (attempt + 1))
                     continue
-                try:
-                    doc = json.loads(data) if data else None
-                except ValueError:
-                    doc = None
-                return resp.status, doc
+                return Reply(resp.status, self._json(data), history)
             except (OSError, http.client.HTTPException) as e:
                 self.close()
-                if attempt == self.retries:
-                    return 0, {"transport_error": type(e).__name__}
+                history.append("transport:" + type(e).__name__)
+                if last:
+                    return Reply(0, {"transport_error": type(e).__name__}, history, exhausted=True)
                 self.retried += 1
-                time.sleep(0.2 * (attempt + 1))
+                time.sleep(self.backoff * (attempt + 1))
         raise AssertionError("unreachable")
 
+    @staticmethod
+    def _json(data):
+        try:
+            return json.loads(data) if data else None
+        except ValueError:
+            return None
 
-def classify(expected, status, doc):
-    """Compare one response with its expectation: (class, reason)."""
+
+# Accounting categories: every delivery falls into exactly one.
+FIRST_ATTEMPT_SUCCESS = "first_attempt_success"
+RECOVERED = "recovered_by_idempotent_retry"
+CONFLICT_FIRST = "expected_conflict"
+GENUINE_FAILURE = "genuine_failure"
+CATEGORIES = (FIRST_ATTEMPT_SUCCESS, RECOVERED, CONFLICT_FIRST, MISMATCH, GENUINE_FAILURE)
+RECOVERY_LIST_LIMIT = 200
+
+# Labels for a delivery that needed more than one attempt. Only CONFIRMED_REPLAY is evidence about the earlier attempt.
+CONFIRMED_REPLAY = "confirmed_replay"
+SUCCESS_AFTER_RETRY = "success_after_retry"
+EXPECTED_REJECTION_AFTER_RETRY = "expected_rejection_after_retry"
+MISMATCH_AFTER_RETRY = "mismatch_after_retry"
+UNKNOWN_OUTCOME = "unknown_outcome"
+
+
+def retry_result(cls, reply, via_replay):
+    if cls == MISMATCH:
+        return MISMATCH_AFTER_RETRY
+    if cls == FAILURE:
+        return UNKNOWN_OUTCOME             # exhausted, or a non-definitive failure after an ambiguous attempt
+    if cls == EXPECTED_CONFLICT:
+        return EXPECTED_REJECTION_AFTER_RETRY
+    return CONFIRMED_REPLAY if via_replay else SUCCESS_AFTER_RETRY
+
+
+def _settled_state(reconciliation):
+    """The payment state a first-time reconciliation outcome leaves behind (what 'UNCHANGED_<state>' reports)."""
+    if reconciliation == "MATCHED":
+        return "RECONCILED"
+    if reconciliation == "AWAITING_INVOICE":
+        return "AWAITING_INVOICE"
+    return "NEEDS_REVIEW"       # MATCHED_WITH_RESIDUAL and NEEDS_REVIEW_<reason>
+
+
+def classify(expected, status, doc, recovered=False):
+    """Compare one response with its expectation: (class, reason, via_replay).
+
+    recovered=True means an earlier attempt of this same request failed ambiguously (lost response, uncertain
+    commit, 503), so it may have been committed. The resubmission is then allowed to see the *replay* of its own
+    first delivery: the original expectation, or, for an expected first-time delivery, the identical resubmission
+    result: replayed, financial effect NONE (the one effect belongs to the earlier attempt and is never counted
+    again), and a reconciliation outcome that is either the expected one (the earlier attempt stopped before it)
+    or UNCHANGED_<settled state>. Anything else is still a mismatch. via_replay says whether it was the replay."""
     if status == 0 or status >= 500:
-        return FAILURE, "HTTP %s" % (status or "transport error")
+        return FAILURE, "HTTP %s" % (status or "transport error"), False
     want = expected["status"]
     if status not in (200, 201, 202, 409):
-        return FAILURE, "unexpected HTTP %d" % status
+        return FAILURE, "unexpected HTTP %d" % status, False
     if doc is None:
-        return FAILURE, "HTTP %d without a JSON body" % status
+        return FAILURE, "HTTP %d without a JSON body" % status, False
+    invoice = "reconciliation" not in expected
+    if recovered and invoice and want == 201 and status == 200 and doc.get("outcome") == "REPLAYED":
+        want = 200                                    # the earlier attempt created it; this is its identical replay
+        expected = dict(expected, outcome="REPLAYED")
+        via_replay = True
+    else:
+        via_replay = False
     if status != want:
-        return MISMATCH, "expected HTTP %d, got %d (%s)" % (want, status, doc.get("code") or doc.get("outcome"))
+        return MISMATCH, "expected HTTP %d, got %d (%s)" % (want, status, doc.get("code") or doc.get("outcome")), False
     if status == 409:
         if doc.get("code") != expected["code"]:
-            return MISMATCH, "expected %s, got %s" % (expected["code"], doc.get("code"))
+            return MISMATCH, "expected %s, got %s" % (expected["code"], doc.get("code")), False
         got = (doc.get("ingestion") or {}).get("outcome")
         if "outcome" in expected and got != expected["outcome"]:
-            return MISMATCH, "expected ingestion outcome %s, got %s" % (expected["outcome"], got)
-        return EXPECTED_CONFLICT, None
-    if "reconciliation" not in expected:  # an invoice
+            return MISMATCH, "expected ingestion outcome %s, got %s" % (expected["outcome"], got), False
+        return EXPECTED_CONFLICT, None, False
+    if invoice:
         if doc.get("outcome") != expected["outcome"]:
-            return MISMATCH, "expected %s, got %s" % (expected["outcome"], doc.get("outcome"))
+            return MISMATCH, "expected %s, got %s" % (expected["outcome"], doc.get("outcome")), False
         wake = doc.get("wake_up") or {}
         if wake.get("status") not in (None, "COMPLETED"):
-            return FAILURE, "wake_up %s" % wake.get("status")
-        return OK, None
+            return FAILURE, "wake_up %s" % wake.get("status"), False
+        return OK, None, via_replay
     ing, rec = doc.get("ingestion") or {}, doc.get("reconciliation") or {}
     if rec.get("status") == "FAILED":
-        return FAILURE, "reconciliation FAILED (%s) after durable acceptance" % rec.get("failure_kind")
+        return FAILURE, "reconciliation FAILED (%s) after durable acceptance" % rec.get("failure_kind"), False
+    if recovered and not expected["replayed"] and ing.get("replayed") is True:
+        allowed = {expected["reconciliation"], "UNCHANGED_" + _settled_state(expected["reconciliation"])}
+        for key, got, ok in (("outcome", ing.get("outcome"), expected["outcome"]),
+                             ("effect", ing.get("financial_effect"), "NONE"),
+                             ("reconciliation", rec.get("outcome"), allowed)):
+            if got != ok and not (isinstance(ok, set) and got in ok):
+                return MISMATCH, "replay after retry, %s: expected %s, got %s" % (key, ok, got), False
+        if rec.get("outcome") == expected["reconciliation"]:
+            for key, got in (("applied_minor", rec.get("applied_minor")), ("residual_minor", rec.get("residual_minor"))):
+                if key in expected and got != expected[key]:
+                    return MISMATCH, "%s: expected %s, got %s" % (key, expected[key], got), False
+        return OK, None, True
     for key, got in (("outcome", ing.get("outcome")), ("replayed", ing.get("replayed")),
                      ("effect", ing.get("financial_effect")), ("reconciliation", rec.get("outcome"))):
         if got != expected[key]:
-            return MISMATCH, "%s: expected %s, got %s" % (key, expected[key], got)
+            return MISMATCH, "%s: expected %s, got %s" % (key, expected[key], got), False
     for key, got in (("applied_minor", rec.get("applied_minor")), ("residual_minor", rec.get("residual_minor"))):
         if key in expected and got != expected[key]:
-            return MISMATCH, "%s: expected %s, got %s" % (key, expected[key], got)
-    return OK, None
+            return MISMATCH, "%s: expected %s, got %s" % (key, expected[key], got), False
+    return OK, None, False
 
 
 class Stats:
     def __init__(self):
         self.sent = 0
         self.classes = Counter()
+        self.accounting = Counter()
+        self.retry_results = Counter()        # label of every delivery that needed more than one attempt
+        self.exhausted = 0
         self.http_status = Counter()
         self.by_op = {}
         self.by_injected = {}
         self.retried = 0
         self.mismatches = []
         self.failures = []
+        self.recoveries = []                  # bounded list of recovered / exhausted deliveries
+        self.recoveries_total = 0
 
-    def record(self, ev, exp, status, doc):
-        cls, reason = classify(exp, status, doc)
+    def record(self, ev, exp, reply):
+        cls, reason, via_replay = classify(exp, reply.status, reply.doc, recovered=reply.retried)
         self.sent += 1
         self.classes[cls] += 1
-        self.http_status[str(status)] += 1
+        if cls == FAILURE:
+            category = GENUINE_FAILURE
+        elif cls == MISMATCH:
+            category = MISMATCH
+        elif reply.retried:
+            category = RECOVERED
+        elif cls == EXPECTED_CONFLICT:
+            category = CONFLICT_FIRST
+        else:
+            category = FIRST_ATTEMPT_SUCCESS
+        self.accounting[category] += 1
+        self.http_status[str(reply.status)] += 1
         self.by_op.setdefault(ev["op"], Counter())[cls] += 1
         self.by_injected.setdefault(ev["injected"] or "none", Counter())[cls] += 1
         if cls == MISMATCH and len(self.mismatches) < EXAMPLE_LIMIT:
-            self.mismatches.append({"seq": ev["seq"], "tenant": ev["tenant"], "reason": reason})
+            self.mismatches.append({"seq": ev["seq"], "tenant": ev["tenant"], "reason": reason,
+                                    "attempt_history": list(reply.history)})
         elif cls == FAILURE and len(self.failures) < EXAMPLE_LIMIT:
-            self.failures.append({"seq": ev["seq"], "tenant": ev["tenant"], "reason": reason})
+            self.failures.append({"seq": ev["seq"], "tenant": ev["tenant"], "reason": reason,
+                                  "attempt_history": list(reply.history), "retry_exhausted": reply.exhausted})
+        if reply.exhausted:
+            self.exhausted += 1
+        if reply.retried:
+            result = retry_result(cls, reply, via_replay)
+            self.retry_results[result] += 1
+            self.recoveries_total += 1
+            if len(self.recoveries) < RECOVERY_LIST_LIMIT:
+                self.recoveries.append({
+                    "seq": ev["seq"], "tenant": ev["tenant"], "operation": ev["op"], "attempts": reply.attempts,
+                    "failed_attempts": list(reply.history), "final_http_status": reply.status, "class": cls,
+                    "result": result})
         return cls
 
     def merge(self, other):
         self.sent += other.sent
         self.classes.update(other.classes)
+        self.accounting.update(other.accounting)
+        self.retry_results.update(other.retry_results)
+        self.exhausted += other.exhausted
         self.http_status.update(other.http_status)
         for src, dst in ((other.by_op, self.by_op), (other.by_injected, self.by_injected)):
             for k, c in src.items():
@@ -253,6 +381,8 @@ class Stats:
         self.retried += other.retried
         self.mismatches = (self.mismatches + other.mismatches)[:EXAMPLE_LIMIT]
         self.failures = (self.failures + other.failures)[:EXAMPLE_LIMIT]
+        self.recoveries_total += other.recoveries_total
+        self.recoveries = sorted(self.recoveries + other.recoveries, key=lambda r: r["seq"])[:RECOVERY_LIST_LIMIT]
 
     def problems(self):
         return self.classes[MISMATCH] + self.classes[FAILURE]
@@ -261,6 +391,28 @@ class Stats:
         return {
             "sent": self.sent,
             "classes": {k: self.classes.get(k, 0) for k in (OK, EXPECTED_CONFLICT, MISMATCH, FAILURE)},
+            # One category per delivery; the five numbers add up to `sent`.
+            "accounting": {k: self.accounting.get(k, 0) for k in CATEGORIES},
+            "recovery": {
+                # What is established about each delivery that needed more than one attempt. Nothing here says
+                # *when* an effect was committed: a response after a retry cannot tell, except a replay response.
+                "recovered_by_idempotent_retry": self.accounting.get(RECOVERED, 0),
+                "confirmed_replay": self.retry_results.get(CONFIRMED_REPLAY, 0),
+                "success_after_retry": self.retry_results.get(SUCCESS_AFTER_RETRY, 0),
+                "expected_rejection_after_retry": self.retry_results.get(EXPECTED_REJECTION_AFTER_RETRY, 0),
+                "mismatch_after_retry": self.retry_results.get(MISMATCH_AFTER_RETRY, 0),
+                "unknown_outcome": self.retry_results.get(UNKNOWN_OUTCOME, 0),
+                "retry_exhausted": self.exhausted,
+                "deliveries_with_retries": self.recoveries_total,
+                "listed": len(self.recoveries),
+                "list_truncated": self.recoveries_total > len(self.recoveries),
+                "deliveries": self.recoveries,
+                "note": "confirmed_replay: the retry's own response says it replayed an earlier committed request (effect "
+                        "NONE); that effect is never counted again. success_after_retry: a correct response after an "
+                        "ambiguous failure; whether the earlier attempt had committed is not established. "
+                        "unknown_outcome: no definite answer, so the effect may or may not exist. Only the dashboard "
+                        "and audit comparison can prove an effect exists exactly once.",
+            },
             "http_status": dict(sorted(self.http_status.items())),
             "by_operation": {k: dict(v) for k, v in sorted(self.by_op.items())},
             "by_injected_anomaly": {k: dict(v) for k, v in sorted(self.by_injected.items())},
@@ -320,7 +472,8 @@ def ensure_clean_tenants(client, tenants):
                       "verification to differ)" % ", ".join(dirty[:5]))
 
 
-def run_replay(dataset, host, port, mode="sequential", workers=1, max_problems=50, progress=0, timeout=60.0):
+def run_replay(dataset, host, port, mode="sequential", workers=1, max_problems=50, progress=0, timeout=60.0,
+               retries=3, backoff=0.2):
     # The CLI has already run check_dataset (full re-hash). Here the manifest is validated structurally and
     # _pairs enforces line-by-line alignment and the exact event count, so a short or misaligned stream raises.
     manifest = validate_manifest(load_manifest(dataset))
@@ -329,11 +482,11 @@ def run_replay(dataset, host, port, mode="sequential", workers=1, max_problems=5
     started = time.monotonic()
     stats = Stats()
     if mode == "sequential":
-        client = Client(host, port, timeout)
+        client = Client(host, port, timeout, retries, backoff)
         try:
             for ev, exp in _pairs(dataset, manifest['tenants'], total):
-                status, doc = client.call("POST", _path(ev), ev["tenant"], json.dumps(ev["body"]).encode("utf-8"))
-                stats.record(ev, exp, status, doc)
+                reply = client.send("POST", _path(ev), ev["tenant"], json.dumps(ev["body"]).encode("utf-8"))
+                stats.record(ev, exp, reply)
                 if progress and stats.sent % progress == 0:
                     print("  replayed %d / %d" % (stats.sent, total), flush=True)
                 if stats.problems() > max_problems:
@@ -350,7 +503,7 @@ def run_replay(dataset, host, port, mode="sequential", workers=1, max_problems=5
         errors = []
 
         def work(i):
-            client = Client(host, port, timeout)
+            client = Client(host, port, timeout, retries, backoff)
             try:
                 while True:
                     item = queues[i].get()
@@ -359,8 +512,8 @@ def run_replay(dataset, host, port, mode="sequential", workers=1, max_problems=5
                     ev, exp = item
                     if abort.is_set():
                         continue  # drain
-                    status, doc = client.call("POST", _path(ev), ev["tenant"], json.dumps(ev["body"]).encode("utf-8"))
-                    if per_worker[i].record(ev, exp, status, doc) in (MISMATCH, FAILURE):
+                    reply = client.send("POST", _path(ev), ev["tenant"], json.dumps(ev["body"]).encode("utf-8"))
+                    if per_worker[i].record(ev, exp, reply) in (MISMATCH, FAILURE):
                         with lock:
                             problems[0] += 1
                             if problems[0] > max_problems:

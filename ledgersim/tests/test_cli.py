@@ -47,6 +47,11 @@ class CliTest(TempDirCase):
         r = cli("replay", out, "--base-url", "http://203.0.113.5:8080", "--execute", "--target-is-disposable-database")
         self.assertEqual(r.returncode, 2)
         self.assertIn("local demonstration environment", r.stderr)
+        for bad in ("11", "-1"):
+            r = cli("replay", out, "--base-url", "http://127.0.0.1:9", "--execute", "--target-is-disposable-database",
+                    "--retries", bad)
+            self.assertEqual(r.returncode, 2, bad)
+            self.assertIn("--retries", r.stderr)
         self.assertFalse(os.path.exists(os.path.join(out, "replay-report.json")))
 
     def test_replay_refuses_a_dataset_that_does_not_match_its_manifest(self):

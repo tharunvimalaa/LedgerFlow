@@ -191,24 +191,58 @@ output is written in 1 MiB chunks while the SHA-256 is computed incrementally. R
 Every response is classified: `ok` (as expected), `expected_conflict` (an expected 409 with the
 expected code), `mismatch` (a well-formed response that differs from the expectation, such as a 202
 where a 409 was expected), or `unexpected_failure` (5xx, 400/404, transport errors, or a 202 whose
-reconciliation `FAILED` after durable acceptance). Transport errors and 503s are retried (3 times)
-because every call is idempotent. The JSON report (`replay-report.json`) counts classes, HTTP
-statuses, per operation and per injected anomaly, the retries, and the first 20 examples of each
-problem. `elapsed_seconds` is wall-clock time of that run; it is not a benchmark, and dataset size is
+reconciliation `FAILED` after durable acceptance). The JSON report (`replay-report.json`) counts classes,
+HTTP statuses, per operation and per injected anomaly, and the first 20 examples of each problem. `elapsed_seconds` is wall-clock time of that run; it is not a benchmark, and dataset size is
 not throughput.
+
+### Retries and recovery accounting
+
+Transport errors (a lost response, a reset connection, a timeout) and 503s are answered with an
+**identical resubmission** of the same request, up to `--retries` times (default 3, at most 10, with
+`--retry-backoff` seconds times the attempt number). That is safe only because every POST is
+idempotent: if the first attempt had in fact committed, the resubmission is a replay and writes nothing.
+
+Every delivery lands in exactly one `accounting` category; the five numbers add up to `sent`:
+
+| category | meaning |
+|---|---|
+| `first_attempt_success` | the first attempt answered as expected |
+| `expected_conflict` | the first attempt answered an expected 409 |
+| `recovered_by_idempotent_retry` | an earlier attempt failed ambiguously; a later attempt answered as expected |
+| `mismatch` | a definite answer that differs from the expectation (also after retries) |
+| `genuine_failure` | 5xx other than a recovered 503, 4xx other than expected, a reconciliation `FAILED`, or retries exhausted |
+
+A recovered delivery is never reported as a first-attempt success and never as a new financial effect.
+Its retry may legitimately see the replay of its own first attempt (a payment event: still 202,
+`replayed: true`, effect `NONE`, reconciliation `UNCHANGED_<state>` or the expected outcome; an invoice:
+200 `REPLAYED`). Nothing else is accepted. The `recovery` block counts, and lists per delivery (seq, attempts,
+failed attempts, `result`), exactly what is established, with one label each:
+
+| `result` | established |
+|---|---|
+| `confirmed_replay` | the retry's own response says it replayed an earlier committed request |
+| `success_after_retry` | a correct response after an ambiguous failure; **whether the earlier attempt had committed is not established** (a 503 or a dropped connection says nothing about it) |
+| `expected_rejection_after_retry` | the expected 409, after an ambiguous failure |
+| `mismatch_after_retry` | a definite answer that differs from the expectation |
+| `unknown_outcome` | no definite answer (retries exhausted, or a failure after an ambiguous attempt): the effect may or may not exist |
+
+No label says "first commit". Only the dashboard comparison (`--verify`) and the audits can show that an effect
+exists exactly once.
 
 ## Tests
 
 ```sh
-cd ledgersim && python3 -m unittest discover -s tests          # 68 tests, about 30 s
+python3 -m unittest discover -s ledgersim/tests                 # 76 tests, about 40 s (also from ledgersim/)
 ./mvnw -pl api -am verify -Dit.test=LedgerSimFixtureIT          # replay into a disposable PostgreSQL
 ```
 
-`LedgerSimFixtureIT` (part of `./mvnw verify`; skipped with a message if `python3` is missing)
+`LedgerSimFixtureIT` (part of `./mvnw verify`) **fails, never skips, if `python3` is missing**. It
 generates 1,000 and 10,000 event fixtures, replays them into a Testcontainers database through the real
 API, compares every response and dashboard with the ground truth, replays the 1,000-event
-dataset a second time to show nothing more is written, and then runs `BusinessPostingAudit` and
-`LedgerAudit`.
+dataset a second time to show nothing more is written, and then runs `BusinessPostingAudit`,
+`LedgerAudit` and the dataset-derived `FinancialValidation`. Two more tests replay through a proxy that
+drops responses after the API accepted a request and answers 503s (recovery), and that exhausts the retries of an
+accepted request (unknown outcome, effect still exactly once). See `docs/testing.md`.
 
 ## Limitations
 
@@ -224,5 +258,4 @@ dataset a second time to show nothing more is written, and then runs `BusinessPo
 - Python's per-line JSON handling makes generation CPU-bound; no optimisation was attempted.
 - `--min-amount` must be at least 10: smaller invoices cannot support partial payments and
   installments, so the generator refuses them instead of producing broken scenarios.
-- A retried request (after a transport error or 503) is counted only in `transport_retries`;
-  the report does not yet list which deliveries were recovered by an idempotent retry (follow-up for 1G/1H).
+- The `recovery.deliveries` list is capped at 200 entries (`list_truncated` says so); the counts are always complete.

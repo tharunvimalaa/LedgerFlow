@@ -86,6 +86,9 @@ def build_parser():
     r.add_argument("--allow-nonempty-tenants", action="store_true")
     r.add_argument("--report", help="write the JSON report here (default: <dataset>/replay-report.json)")
     r.add_argument("--progress", type=int, default=0)
+    r.add_argument("--retries", type=int, default=3,
+                   help="identical resubmissions after a transport error or 503 (0 to 10); the API is idempotent")
+    r.add_argument("--retry-backoff", type=float, default=0.2, help="seconds, multiplied by the attempt number")
 
     v = sub.add_parser("verify", help="compare tenants' dashboards with the dataset's ground truth (read-only)")
     v.add_argument("dataset")
@@ -153,13 +156,16 @@ def _run(a):
         return 0 if not a.execute else 2
     if a.mode == "keyed" and not 1 <= a.workers <= 64:
         raise Refused("--workers must be in [1, 64]")
+    if not 0 <= a.retries <= 10 or not 0 <= a.retry_backoff <= 10:
+        raise Refused("--retries must be in [0, 10] and --retry-backoff in [0, 10] seconds")
     client = Client(host, port)
     try:
         if not a.allow_nonempty_tenants:
             ensure_clean_tenants(client, manifest["tenants"])
     finally:
         client.close()
-    report = run_replay(a.dataset, host, port, a.mode, a.workers, a.max_problems, a.progress)
+    report = run_replay(a.dataset, host, port, a.mode, a.workers, a.max_problems, a.progress,
+                        retries=a.retries, backoff=a.retry_backoff)
     report["plan"] = plan
     report["manifest_workload_sha256"] = manifest["workload_sha256"]
     ok = (report["complete"] and report["classes"]["mismatch"] == 0 and report["classes"]["unexpected_failure"] == 0
@@ -169,7 +175,8 @@ def _run(a):
         ok = ok and report["verification"]["differences"] == 0
     target = Path(a.report) if a.report else Path(a.dataset) / "replay-report.json"
     target.write_text(json.dumps(report, indent=1, sort_keys=True) + "\n", encoding="utf-8")
-    print(json.dumps({k: report[k] for k in ("sent", "complete", "classes", "elapsed_seconds") if k in report}
+    print(json.dumps({k: report[k] for k in ("sent", "complete", "classes", "accounting", "elapsed_seconds") if k in report}
+                     | {"recovery": {k: v for k, v in report["recovery"].items() if k not in ("deliveries", "note")}}
                      | ({"verification_differences": report["verification"]["differences"]} if a.verify else {}),
                      indent=1))
     print("report: %s" % target)

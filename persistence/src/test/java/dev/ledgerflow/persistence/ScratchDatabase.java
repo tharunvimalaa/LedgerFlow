@@ -49,9 +49,14 @@ final class ScratchDatabase implements AutoCloseable {
     ScratchDatabase(String prefix) {
         this.name = prefix + "_" + ProcessHandle.current().pid() + "_" + SEQ.incrementAndGet();
         PostgresTestSupport.ADMIN.sql("CREATE DATABASE " + name).update();
-        PostgresTestSupport.bootstrap(name);
-        this.ownerDs = PostgresTestSupport.migratorDataSource(name);
-        Flyway.configure().dataSource(ownerDs).load().migrate();
+        try {
+            PostgresTestSupport.bootstrap(name);
+            this.ownerDs = PostgresTestSupport.migratorDataSource(name);
+            Flyway.configure().dataSource(ownerDs).load().migrate();
+        } catch (RuntimeException | Error e) {
+            close();                // a constructor that fails has no owner to close it: never leak the database
+            throw e;
+        }
         this.owner = JdbcClient.create(ownerDs);
         this.admin = JdbcClient.create(PostgresTestSupport.adminDataSource(name));
         DataSource ds = PostgresTestSupport.runtimeDataSource(name);

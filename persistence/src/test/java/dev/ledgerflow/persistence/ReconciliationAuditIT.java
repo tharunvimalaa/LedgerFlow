@@ -107,7 +107,9 @@ class ReconciliationAuditIT extends PostgresTestSupport {
 
     @AfterEach
     void dropDatabase() {
-        db.close();
+        if (db != null) {              // the set-up may have failed before it was created
+            db.close();
+        }
     }
 
     // ---- invoices and their issuance journals --------------------------------------------------

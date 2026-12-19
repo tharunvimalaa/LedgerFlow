@@ -12,20 +12,75 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # Explicit toolchain versions. Java must satisfy the enforcer rule [25,26). LedgerSim is developed and tested on
+  # Python 3.14 (3.14.6 locally); the interpreter's version is checked below, so a runner that cannot provide it
+  # fails the job instead of silently testing something else.
+  JAVA_VERSION: "25"
+  PYTHON_VERSION: "3.14"
+
 jobs:
-  build:
-    # GitHub-hosted runners are free for public repositories and include Docker,
-    # which Testcontainers needs for the *IT integration tests.
+  ledgersim-python:
+    # The LedgerSim unit tests: generator, oracle, replay client, retry accounting. Standard library only.
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Require the configured Python (never fall back to another interpreter)
+        run: |
+          python3 --version
+          python3 --version | grep -E "^Python ${PYTHON_VERSION//./\\.}\." \
+            || { echo "::error::python3 is not ${PYTHON_VERSION}.x"; exit 1; }
+      - name: LedgerSim tests
+        run: |
+          mkdir -p ci-reports
+          python3 -W error::ResourceWarning -m unittest discover -s ledgersim/tests -v 2>&1 | tee ci-reports/ledgersim-unittest.txt
+          test "${PIPESTATUS[0]}" -eq 0
+        shell: bash
+      - name: Keep the Python test log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ledgersim-python-test-log
+          path: ci-reports/
+          if-no-files-found: error
+          retention-days: 14
+
+  maven:
+    # Unit tests (surefire) and Docker-backed integration tests (failsafe, Testcontainers). The LedgerSim fixture
+    # integration tests call python3, so the same interpreter is required here; if it is missing they FAIL.
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "25"
+          java-version: ${{ env.JAVA_VERSION }}
           cache: maven
-      - name: Build and run unit + integration tests
-        run: ./mvnw -B -ntp verify
+      - name: Toolchain
+        run: |
+          python3 --version
+          java -version
+          docker version --format '{{.Server.Version}}'
+      - name: Build and run all unit and integration tests
+        # -Dledgerflow.python.expected makes LedgerSimFixtureIT assert the interpreter version as well.
+        run: ./mvnw -B -ntp clean verify -Dledgerflow.python.expected=${{ env.PYTHON_VERSION }}
       - name: Validate compose file
         run: docker compose -f infra/compose.yaml config -q
+      - name: Keep the test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: maven-test-reports
+          path: |
+            **/target/surefire-reports/
+            **/target/failsafe-reports/
+          if-no-files-found: error
+          retention-days: 14

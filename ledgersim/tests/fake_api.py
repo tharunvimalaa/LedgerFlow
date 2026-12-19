@@ -39,6 +39,8 @@ class FakeApi:
         self.faults = faults or {}          # seq -> ("status", http status) | ("swap", doc)
         self.dashboards = dashboards or {}
         self.requests = []                  # (tenant, path, body) in arrival order
+        self.committed = {}                 # body -> {"exp", "lost"}: committed requests whose response was lost
+        self.replays = 0
         self.lock = threading.Lock()
         api = self
 
@@ -62,27 +64,64 @@ class FakeApi:
                     return self._send(200, api.dashboards[tenant])
                 self._send(400, {"code": "UNKNOWN_TENANT"})
 
+            def _drop(self):
+                self.close_connection = True
+                self.connection.close()
+
             def do_POST(self):
                 body = self.rfile.read(int(self.headers["Content-Length"]))
                 key = json.dumps(json.loads(body), sort_keys=True)
                 with api.lock:
                     api.requests.append((self.headers.get("X-LedgerFlow-Tenant"), self.path, json.loads(body)))
-                    exp = api.expect[key].popleft()
+                    committed = api.committed.get(key)
+                    exp = committed["exp"] if committed else api.expect[key].popleft()
                 fault = api.faults.get(exp["seq"])
+                if committed:
+                    # An identical resubmission of a request whose first attempt was committed: a replay.
+                    if committed["lost"] > 0:
+                        committed["lost"] -= 1
+                        return self._drop()
+                    with api.lock:
+                        api.committed.pop(key)
+                        api.replays += 1
+                    return self._send(*api.replay_of(exp))
                 if fault and fault[0] == "status":
                     return self._send(fault[1], {"code": "INTERNAL_ERROR"})
-                if fault and fault[0] == "transport":
+                if fault and fault[0] in ("transport", "unavailable"):
+                    # Nothing was committed: the same request is served again on the client's next attempt.
                     with api.lock:
-                        api.expect[key].appendleft(exp)   # the client's retry of this request is served normally
-                    api.faults.pop(exp["seq"], None)
-                    self.close_connection = True
-                    self.connection.close()
-                    return
+                        api.expect[key].appendleft(exp)
+                        left = (fault[1] if len(fault) > 1 else 1) - 1
+                        api.faults[exp["seq"]] = (fault[0], left)
+                        if left <= 0:
+                            api.faults.pop(exp["seq"])
+                    if fault[0] == "unavailable":
+                        return self._send(503, {"code": "SERVICE_UNAVAILABLE"})
+                    return self._drop()
+                if fault and fault[0] == "lose_response":
+                    # Processed and committed, but the response never arrives. Further identical attempts are replays.
+                    with api.lock:
+                        api.committed[key] = {"exp": exp, "lost": (fault[1] if len(fault) > 1 else 1) - 1}
+                        api.faults.pop(exp["seq"])
+                    return self._drop()
                 self._send(*(fault[1:] if fault else api.respond(exp)))
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.port = self.server.server_address[1]
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+
+    @staticmethod
+    def replay_of(exp):
+        """What the real API answers to an identical resubmission of an already committed delivery."""
+        if "reconciliation" in exp:                       # payment event: still 202, replayed, no effect
+            rec = exp["reconciliation"]
+            state = ("RECONCILED" if rec == "MATCHED" else rec if rec == "AWAITING_INVOICE" else "NEEDS_REVIEW")
+            ing = {"outcome": exp["outcome"], "replayed": True, "financial_effect": "NONE"}
+            return 202, {"ingestion": ing, "reconciliation": {"status": "COMPLETED", "outcome": "UNCHANGED_" + state},
+                         "payment_state": "CURRENT"}
+        if exp["status"] == 201:                          # invoice created: identical replay is 200 REPLAYED
+            return 200, {"outcome": "REPLAYED", "wake_up": {"status": "COMPLETED"}}
+        return FakeApi.respond(exp)
 
     @staticmethod
     def respond(exp):

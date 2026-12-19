@@ -220,28 +220,46 @@ class ReconciliationConcurrencyIT extends ReconciliationTestSupport {
         issue(t, "inv-1", 1_000);
         UUID id = ingestOnly(t, "pay-1", INV, 1_000);
         java.util.concurrent.CountDownLatch held = new java.util.concurrent.CountDownLatch(1);
-        // Another transaction holds the reference lock for longer than one lock_timeout (5 s), less than two.
+        java.util.concurrent.CountDownLatch retryStarted = new java.util.concurrent.CountDownLatch(1);
+        // Another transaction holds the reference lock through the whole first attempt (one lock_timeout, 5 s) and
+        // lets go only when the retry has started. Releasing on that event, rather than after a fixed sleep, makes
+        // the ordering independent of how slow the machine is: the first attempt must time out, the retry must win.
         CompletableFuture<Void> holder = CompletableFuture.runAsync(() -> TX.executeWithoutResult(s -> {
             ReferenceLocks.lock(JDBC, t, INV);
             held.countDown();
             try {
-                Thread.sleep(7_000);
+                assertThat(retryStarted.await(60, TimeUnit.SECONDS)).as("the retry started").isTrue();
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
         }));
         assertThat(held.await(10, TimeUnit.SECONDS)).isTrue();
+        java.util.concurrent.atomic.AtomicInteger attempts = new java.util.concurrent.atomic.AtomicInteger();
+        ReconciliationService service = new ReconciliationService(TXM, JDBC, Clock.systemUTC(), point -> {
+            if (point == Point.ATTEMPT_STARTED && attempts.incrementAndGet() == 2) {
+                retryStarted.countDown();
+            }
+        });
         long start = System.nanoTime();
-        ReconciliationOutcome outcome = reconciliation.reconcile(t, id);
+        ReconciliationOutcome outcome;
+        try {
+            outcome = service.reconcile(t, id);
+        } finally {
+            retryStarted.countDown();           // never leave the holder waiting if the call failed
+        }
         long waitedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
         holder.get(30, TimeUnit.SECONDS);
 
         assertThat(outcome.code()).isEqualTo("MATCHED");
         assertThat(waitedMs).as("the first attempt timed out, a retry succeeded").isGreaterThanOrEqualTo(5_000);
+        assertThat(attempts).as("exactly one retry").hasValue(2);
         assertThat(allocationsOf(t, id)).hasSize(1);
     }
 
-    /** {@code future} must still be running after a pause: it is waiting for our locks. */
+    /**
+     * {@code future} must still be running after a pause: it is waiting for our locks. A pause cannot prove a
+     * negative, so this can only let a defect pass on a slow machine, never fail a correct implementation.
+     */
     private static void assertBlocked(CompletableFuture<?> future) {
         try {
             future.get(750, TimeUnit.MILLISECONDS);

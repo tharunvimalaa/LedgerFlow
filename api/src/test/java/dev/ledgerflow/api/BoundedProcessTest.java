@@ -50,7 +50,11 @@ class BoundedProcessTest {
                 temp.resolve("tree.txt"));
         assertThat(r.timedOut()).isTrue();
         long childPid = Long.parseLong(java.nio.file.Files.readString(pidFile).trim());
-        Thread.sleep(500);
+        // The kill is asynchronous: poll for the grandchild's exit, bounded, instead of guessing a fixed pause.
+        long deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+        while (ProcessHandle.of(childPid).map(ProcessHandle::isAlive).orElse(false) && System.nanoTime() < deadline) {
+            Thread.sleep(50);
+        }
         assertThat(ProcessHandle.of(childPid).map(ProcessHandle::isAlive).orElse(false)).as("grandchild is gone").isFalse();
     }
 }

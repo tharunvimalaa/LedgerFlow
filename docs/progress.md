@@ -5,6 +5,93 @@
 Subphases: 1A domain + persistence · 1B posting · 1C idempotency · 1D reconciliation ·
 1E APIs · 1F LedgerSim · 1G test suite and audit · 1H baseline benchmark.
 
+### 1G: test hardening, CI readiness and independent financial validation (2026-12-19), conditionally approved; corrections applied
+
+Committed locally (not pushed). No migration or production code changed: V1 to V5 are untouched (`git status` shows
+only tests, build files, docs and LedgerSim). The live `ledgerflow-postgres` was not used; every database in
+these runs was a Testcontainers instance. No benchmarking, no Kafka. Design: ADR-0011. Testing guide:
+`docs/testing.md`.
+
+**What was done**
+1. **CI** (`.github/workflows/ci.yml`): job `ledgersim-python` (76 tests, `-W error::ResourceWarning`) and job
+   `maven` (`clean verify`, Docker/Testcontainers kept). Temurin 25 and Python 3.14, set once in `env`; both jobs check
+   the interpreter version. Reports and the Python log are uploaded with `if: always()`. A missing Python
+   now **fails** `LedgerSimFixtureIT` (it used to skip). Checked locally: with `python3` removed from `PATH` the test
+   fails with an explanatory message, and `-Dledgerflow.python.expected=3.99` fails it too. **CI is configured but
+   has not run remotely**; no remote exists. The YAML parses (Ruby `YAML.load_file`); `actionlint` is not installed,
+   so the workflow has not been linted.
+2. **Mockito agent**: explicit `-javaagent` for surefire and failsafe in `api`, via `maven-dependency-plugin:properties`,
+   plus `-Xshare:off`. The full build log has no Mockito self-attach, dynamic-agent or class-data-sharing line
+   (it had three before).
+3. **Determinism**: `aLockTimeoutIsRetriedWithinTheBound` no longer depends on a fixed 7 s sleep; the grandchild-kill
+   test polls instead of sleeping; `ScratchDatabase` drops itself if construction fails and the two `@AfterEach`
+   hooks tolerate a failed set-up; surefire/failsafe forks are killed after 30 minutes. All existing assertions and
+   database constraints are kept (one assertion added). Details and the one accepted timing check:
+   `docs/testing.md`.
+4. **Replay retry accounting** (`ledgersim/replay.py`, `cli.py`): every delivery is `first_attempt_success`,
+   `expected_conflict`, `recovered_by_idempotent_retry`, `mismatch` or `genuine_failure` (the five add up to `sent`).
+   Retries are identical resubmissions (`--retries`, `--retry-backoff`). A retried delivery may see the replay of its own
+   first attempt, in that exact shape only, and is never counted as a new effect. Exhaustion is a genuine failure with an
+   unknown outcome. The report lists each recovered delivery. The `classes` block is unchanged.
+5. **Final financial validation**: `FinancialValidation` (a raw-SQL validator over one repeatable-read snapshot,
+   compared with the dataset) plus the two existing audits, on both fixtures and both new fault tests;
+   `FinancialValidationIT` shows each check can fail.
+
+**Requirement → evidence**
+| Requirement | Where it is shown |
+|---|---|
+| lost response after acceptance | Python `RetryAccountingTest` (one payment of every reconciliation outcome plus an invoice); `LedgerSimFixtureIT` through `FaultInjectingProxy`: responses dropped after the real API accepted the request |
+| temporary 503s | Python test (two 503s then success: `success_after_retry`, no confirmed replay); real-system test (a 503 on every 13th POST, offset) |
+| retry exhaustion | Python test (503 and lost-response variants, exhausted at 3 attempts) and zero-retry test; real-system test: exhausted after the first attempt committed, reported as a failure with `unknown_outcome` while the ledger equals the truth, and a later identical resubmission is a replay that changes nothing |
+| a recovery is not a new effect | `classify` rejects a second `RECEIPT_POSTED`, another outcome or reconciliation, a replay shown by an ordinary delivery, and a first-time posting with a wrong applied amount (`test_the_replay_allowance_is_narrow`); the ledger equals the truth after the lossy replay |
+| strict ground truth and audits kept | the fault tests run `--verify`, `BusinessPostingAudit`, `LedgerAudit`, `FinancialValidation` and raw row counts against the truth |
+| no missing or duplicate effects, no cross-tenant allocation, no over-allocation or drift, accepted events accounted for, pending states explainable, exact balances, replays do not change totals | the table in `docs/testing.md`, with which checks need a drained workload |
+| validator can fail | `FinancialValidationIT`: 12 introduced defects and a cross-tenant link, all reported (each rolled back) |
+
+**Verification (actual results)**
+- Python, from the repository root: `python3 -W error::ResourceWarning -m unittest discover -s ledgersim/tests`: **76 tests, OK**
+  (68 before; +7 in `RetryAccountingTest`, +1 mismatch-after-retry; the `--retries` refusal extends an existing CLI test).
+- `./mvnw -B -ntp clean verify -Dledgerflow.python.expected=3.14`, no exclusions: **BUILD SUCCESS**, 5:41 min (re-run after the review corrections).
+
+| module | surefire (unit) | failsafe (integration) | failures / errors / skipped |
+|---|---|---|---|
+| domain | 118 | 0 | 0 |
+| persistence | 5 | 311 | 0 |
+| api | 31 | 112 | 0 |
+| **Total** | **154** | **423** | **0** (577 tests) |
+
+  The count was 560 after 1F; +17 are 15 in `FinancialValidationIT` (12 defect cases, a clean ledger, a cross-tenant link, and the
+  in-flight versus drained flag) and 2 fault-injection tests in `LedgerSimFixtureIT`. No test was added for redundancy.
+
+**Findings while building the validator** (kept honest)
+- The first defect run showed the database refuses several defects even to a superuser with triggers off
+  (`invoices_allocation_bounds`, `invoices_status_consistent`, `payments_status_consistent`,
+  `payments_reconciled_fully_applied`). The tests drop the CHECK constraint inside the rolled-back transaction
+  to prove the validator still sees the defect. That also shows the constraints are a second line of defence.
+- No financial discrepancy was found: the new validator, both audits and the oracle agreed on every fixture.
+
+**Limitations**
+- CI has not run; the Python patch version is the `3.14` series, not 3.14.6, and the first run may need runner fixes.
+  The Actions are pinned by major tag, not by commit SHA.
+- Faults are injected at the HTTP layer only; no database or API process crash is simulated.
+- The recovered-delivery list is capped at 200 entries (counts are exact).
+- Only the 1,000 and 10,000 event datasets go through the API; 100K and larger belong to 1H.
+- `python3` is now a build requirement for `./mvnw verify`.
+
+**Review corrections (conditional approval, both applied)**
+1. **In-flight versus final validation.** `FinancialValidation.validate(..., drained)` is split into `validateInFlight`
+   (no dataset; ledger compared with the business records persisted now; `PENDING_EVALUATION` and an
+   `AWAITING_INVOICE` payment whose invoice just committed are allowed) and `validateFinal` (in-flight plus every dataset
+   figure and the strict drained rules). New test: a correct but incomplete workload passes in flight and fails final
+   validation, then passes once the rest arrives. Each real integrity defect of the 12 is also detected in flight; the
+   two transient states are asserted not to be defects in flight.
+2. **Recovery labels.** "first commit on retry" was an unproven inference and is gone. Labels now state only what is
+   established: `confirmed_replay`, `success_after_retry` (commit timing not established), `expected_rejection_after_retry`,
+   `mismatch_after_retry`, `unknown_outcome`. New Python test: a wrong answer after a retry is `mismatch_after_retry`.
+   ADR-0011 is finalised (accepted).
+
+**Next: 1H (baseline benchmark), not started. Stopped at the 1G review gate.**
+
 ### 1F: LedgerSim, deterministic synthetic dataset generator and replay CLI (2026-12-19), approved with robustness corrections
 
 Committed locally after the corrections below; not pushed. Python 3 standard library only, in `ledgersim/`.

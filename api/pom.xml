@@ -72,9 +72,38 @@
 
     <build>
         <plugins>
+            <!--
+              Mockito's inline mock maker needs a Java agent. Self-attaching one at runtime is deprecated and
+              will be refused by future JDKs, so the build loads it explicitly for every test JVM:
+              the dependency plugin resolves the mockito-core jar path into a property, and surefire and
+              failsafe pass it as -javaagent. -Xshare:off silences the unavoidable JVM notice that class-data
+              sharing is off once a boot-classpath agent is present (it is the documented companion flag).
+            -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-dependency-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>resolve-mockito-agent</id>
+                        <goals>
+                            <goal>properties</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <argLine>-javaagent:${org.mockito:mockito-core:jar} -Xshare:off</argLine>
+                </configuration>
+            </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-failsafe-plugin</artifactId>
+                <configuration>
+                    <argLine>-javaagent:${org.mockito:mockito-core:jar} -Xshare:off</argLine>
+                </configuration>
             </plugin>
             <plugin>
                 <groupId>org.springframework.boot</groupId>

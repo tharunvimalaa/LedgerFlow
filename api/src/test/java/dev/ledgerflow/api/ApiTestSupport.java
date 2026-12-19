@@ -17,11 +17,16 @@ import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.function.Function;
+import javax.sql.DataSource;
 import org.junit.jupiter.api.AfterEach;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.containers.Container.ExecResult;
@@ -56,6 +61,7 @@ public abstract class ApiTestSupport {
 
     /** The application's restricted role, for fixtures and audits. */
     static final JdbcClient RUNTIME;
+    static final DataSource RUNTIME_DATA_SOURCE;
     /** The schema owner: only for tests that must change privileges, always restored. */
     static final JdbcClient MIGRATOR;
 
@@ -74,8 +80,8 @@ public abstract class ApiTestSupport {
             Thread.currentThread().interrupt();
             throw new IllegalStateException(e);
         }
-        RUNTIME = JdbcClient.create(new DriverManagerDataSource(POSTGRES.getJdbcUrl(), "ledgerflow_runtime",
-                RUNTIME_PASSWORD));
+        RUNTIME_DATA_SOURCE = new DriverManagerDataSource(POSTGRES.getJdbcUrl(), "ledgerflow_runtime", RUNTIME_PASSWORD);
+        RUNTIME = JdbcClient.create(RUNTIME_DATA_SOURCE);
         MIGRATOR = JdbcClient.create(new DriverManagerDataSource(POSTGRES.getJdbcUrl(), "ledgerflow_migrator",
                 MIGRATOR_PASSWORD));
     }
@@ -194,6 +200,14 @@ public abstract class ApiTestSupport {
 
     static String payment(String eventId, String paymentRef, String invoiceRef, long amount) {
         return payment(eventId, paymentRef, invoiceRef, Long.toString(amount));
+    }
+
+    /** Runs {@code reads} in one read-only, repeatable-read transaction: every query sees the same snapshot. */
+    static <T> T inSnapshot(Function<JdbcClient, T> reads) {
+        TransactionTemplate tx = new TransactionTemplate(new DataSourceTransactionManager(RUNTIME_DATA_SOURCE));
+        tx.setReadOnly(true);
+        tx.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
+        return tx.execute(status -> reads.apply(JdbcClient.create(RUNTIME_DATA_SOURCE)));
     }
 
     static long count(String table, TenantId t) {
