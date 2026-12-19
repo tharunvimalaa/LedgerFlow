@@ -17,9 +17,9 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
 /**
- * Upgrade paths from V2 to the latest schema, each in its own disposable container. The V3
- * safeguards must refuse to upgrade data that V2 accepted but V3 can neither validate nor allow,
- * and must leave the schema unchanged at V2 when they refuse.
+ * Upgrade paths, each in its own disposable container. The V3 and V4 safeguards must refuse data
+ * the earlier schema accepted but the new one can neither validate nor allow, and must leave the
+ * schema unchanged at the earlier version when they refuse.
  */
 class MigrationUpgradeIT {
 
@@ -40,13 +40,18 @@ class MigrationUpgradeIT {
 
     /** Starts a fresh container at schema V2, applies {@code seedV2}, then hands over for the upgrade. */
     private static void withV2Database(Consumer<Db> seedV2, Consumer<Db> upgrade) {
+        withDatabaseAt("2", seedV2, upgrade);
+    }
+
+    /** Starts a fresh container at schema {@code version}, applies {@code seed}, then hands over. */
+    private static void withDatabaseAt(String version, Consumer<Db> seed, Consumer<Db> upgrade) {
         try (PostgreSQLContainer pg = new PostgreSQLContainer(IMAGE)) {
             pg.start();
             DataSource ds = new DriverManagerDataSource(pg.getJdbcUrl(), pg.getUsername(), pg.getPassword());
             Db db = new Db(ds, JdbcClient.create(ds), new TransactionTemplate(new DataSourceTransactionManager(ds)));
-            db.flyway("2").migrate();
-            assertThat(db.currentVersion()).isEqualTo("2");
-            seedV2.accept(db);
+            db.flyway(version).migrate();
+            assertThat(db.currentVersion()).isEqualTo(version);
+            seed.accept(db);
             upgrade.accept(db);
         }
     }
@@ -90,16 +95,16 @@ class MigrationUpgradeIT {
     }
 
     @Test
-    void upgradeSucceedsWhenV2DataIsCompatible() {
+    void upgradeToV3SucceedsWhenV2DataIsCompatible() {
         withV2Database(db -> {
             tenant(db);
             UUID inv = invoice(db, "inv-1", 100);
             allocate(db, payment(db, "pay-1", 60), inv, 60, "alloc-1");
             allocate(db, payment(db, "pay-2", 40), inv, 40, "alloc-2");
         }, db -> {
-            db.flyway(null).migrate();
-            assertThat(db.flyway(null).info().pending()).isEmpty();
-            assertThat(Integer.parseInt(db.currentVersion())).isGreaterThanOrEqualTo(3);
+            // Target V3: V4 refuses these payments (no ingestion history); see the V4 tests below.
+            db.flyway("3").migrate();
+            assertThat(db.currentVersion()).isEqualTo("3");
             assertThat(db.jdbc().sql("SELECT count(*) FROM allocations").query(Long.class).single())
                     .as("existing data preserved").isEqualTo(2);
         });
@@ -153,6 +158,97 @@ class MigrationUpgradeIT {
         }, db -> {
             db.flyway(null).migrate();
             assertThat(db.flyway(null).info().pending()).isEmpty();
+        });
+    }
+
+    // ---- V3 -> V4 (Stage 1C) ------------------------------------------------------------------
+
+    @Test
+    void v4RefusesIngestRowsWrittenBeforeCanonicalHashingAndLeavesSchemaAtV3() {
+        withDatabaseAt("3", db -> {
+            tenant(db);
+            db.jdbc().sql("""
+                    INSERT INTO payment_ingest (id, tenant_id, source, event_id, payment_ref, amount_minor, currency,
+                                                occurred_at, payload_hash, status)
+                    VALUES (gen_random_uuid(), 't1', 'ledgersim', 'evt-1', 'pay-1', 100, 'USD', now(), sha256('x'::bytea),
+                            'RECEIVED')""").update();
+        }, db -> {
+            assertThatThrownBy(() -> db.flyway(null).migrate())
+                    .isInstanceOf(FlywayException.class)
+                    .hasStackTraceContaining("V4 upgrade refused: 1 payment_ingest row(s)");
+            assertThat(db.currentVersion()).as("transactional DDL rolled back").isEqualTo("3");
+            assertThat(db.jdbc().sql("""
+                    SELECT count(*) FROM information_schema.tables WHERE table_name = 'payment_ingest_conflicts'""")
+                    .query(Long.class).single()).as("no partial V4 schema").isZero();
+        });
+    }
+
+    @Test
+    void v4RefusesPaymentsWithoutIngestionHistory() {
+        withDatabaseAt("3", db -> {
+            tenant(db);
+            payment(db, "pay-1", 100);
+        }, db -> {
+            assertThatThrownBy(() -> db.flyway(null).migrate())
+                    .isInstanceOf(FlywayException.class)
+                    .hasStackTraceContaining("V4 upgrade refused: 1 payment(s) and 0 payment receipt journal(s)");
+            assertThat(db.currentVersion()).isEqualTo("3");
+            assertThat(db.jdbc().sql("SELECT count(*) FROM payments").query(Long.class).single())
+                    .as("V3 data untouched").isOne();
+        });
+    }
+
+    @Test
+    void v4RefusesPaymentReceiptJournalsWithoutIngestionHistory() {
+        withDatabaseAt("3", db -> {
+            tenant(db);
+            // A valid, sealed V3 receipt journal, balanced on the right accounts, but no payment and no delivery.
+            sealedJournal(db, "payment-received/ledgersim/pay-1", "PAYMENT_RECEIVED", "CASH", "UNAPPLIED_RECEIPTS");
+        }, db -> {
+            assertThatThrownBy(() -> db.flyway(null).migrate())
+                    .isInstanceOf(FlywayException.class)
+                    .hasStackTraceContaining("V4 upgrade refused: 0 payment(s) and 1 payment receipt journal(s)");
+            assertThat(db.currentVersion()).isEqualTo("3");
+        });
+    }
+
+    @Test
+    void v4RefusesReceiptJournalsHiddenUnderAnotherKind() {
+        withDatabaseAt("3", db -> {
+            tenant(db);
+            sealedJournal(db, "payment-received/ledgersim/pay-1", "INVOICE_ISSUED", "ACCOUNTS_RECEIVABLE", "REVENUE");
+        }, db -> assertThatThrownBy(() -> db.flyway(null).migrate())
+                .isInstanceOf(FlywayException.class)
+                .hasStackTraceContaining("1 payment receipt journal(s)"));
+    }
+
+    @Test
+    void v4UpgradesV3InvoicesAndTheirJournals() {
+        withDatabaseAt("3", db -> {
+            tenant(db);
+            invoice(db, "inv-1", 100);
+            sealedJournal(db, "invoice-issued/billing/inv-1", "INVOICE_ISSUED", "ACCOUNTS_RECEIVABLE", "REVENUE");
+        }, db -> {
+            db.flyway(null).migrate();
+            assertThat(db.flyway(null).info().pending()).isEmpty();
+            assertThat(db.jdbc().sql("SELECT count(*) FROM journal_transactions").query(Long.class).single()).isOne();
+            assertThat(new LedgerAudit(db.jdbc()).run().nonZero()).isEmpty();
+            assertThat(new BusinessPostingAudit(db.jdbc()).run().nonZero()).isEmpty();
+        });
+    }
+
+    /** A sealed two-line journal written with raw SQL through the V3 lifecycle. */
+    private static void sealedJournal(Db db, String key, String kind, String debitAccount, String creditAccount) {
+        db.tx().executeWithoutResult(s -> {
+            UUID j = db.jdbc().sql("""
+                    INSERT INTO journal_transactions (id, tenant_id, operation_key, kind, currency)
+                    VALUES (gen_random_uuid(), 't1', :k, :kind, 'USD') RETURNING id""")
+                    .param("k", key).param("kind", kind).query(UUID.class).single();
+            db.jdbc().sql("""
+                    INSERT INTO journal_lines (tenant_id, journal_id, line_no, account_code, debit_minor, credit_minor)
+                    VALUES ('t1', :j, 1, :d, 100, 0), ('t1', :j, 2, :c, 0, 100)""")
+                    .param("j", j).param("d", debitAccount).param("c", creditAccount).update();
+            db.jdbc().sql("UPDATE journal_transactions SET sealed_at = now() WHERE id = :j").param("j", j).update();
         });
     }
 }

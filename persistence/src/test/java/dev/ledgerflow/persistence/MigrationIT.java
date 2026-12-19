@@ -32,6 +32,9 @@ class MigrationIT extends PostgresTestSupport {
     /** SHA-256 of V3 as reviewed and committed in Stage 1B. */
     private static final String V3_SHA256 = "c03fa2217a31106bbb258adaeec691afbcca6f5b9ded1ac29f837a721dcfdd1a";
 
+    /** SHA-256 of V4 as reviewed and committed in Stage 1C. */
+    private static final String V4_SHA256 = "0f3c1b6c2dc2516cc350f0c17e60d3079cb04bc621f3a5cadbf36afa72202c41";
+
     @Test
     void everyDiscoveredMigrationIsAppliedAndNoneIsPendingOrFailed() {
         MigrationInfo[] all = flyway().info().all();
@@ -74,6 +77,8 @@ class MigrationIT extends PostgresTestSupport {
         assertThat(sha256("/db/migration/V1__baseline.sql")).as("V1 must never be edited").isEqualTo(V1_SHA256);
         assertThat(sha256("/db/migration/V2__ledger_core_schema.sql")).as("V2 must never be edited").isEqualTo(V2_SHA256);
         assertThat(sha256("/db/migration/V3__journal_sealing.sql")).as("V3 must never be edited").isEqualTo(V3_SHA256);
+        assertThat(sha256("/db/migration/V4__idempotent_payment_ingestion.sql")).as("V4 must never be edited")
+                .isEqualTo(V4_SHA256);
     }
 
     private String sha256(String resource) throws IOException, NoSuchAlgorithmException {

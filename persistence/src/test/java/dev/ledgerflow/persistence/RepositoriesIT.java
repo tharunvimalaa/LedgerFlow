@@ -13,8 +13,10 @@ import dev.ledgerflow.domain.ledger.Allocation;
 import dev.ledgerflow.domain.money.CurrencyCode;
 import dev.ledgerflow.domain.money.Money;
 import dev.ledgerflow.domain.payment.Payment;
+import dev.ledgerflow.domain.payment.PaymentCanonicalForm;
 import dev.ledgerflow.domain.payment.PaymentEvent;
 import dev.ledgerflow.domain.payment.PaymentEventStatus;
+import dev.ledgerflow.domain.payment.PaymentSubmission;
 import dev.ledgerflow.domain.payment.ReconciliationState;
 import dev.ledgerflow.domain.reconciliation.ExceptionReason;
 import dev.ledgerflow.domain.reconciliation.ReconciliationIssue;
@@ -110,21 +112,24 @@ class RepositoriesIT extends PostgresTestSupport {
     @Test
     void paymentAndEventRoundTrip() {
         TenantId t = newTenant();
-        Payment pay = newPayment(t, "pay-1", billing("inv-1"), 500);
-        PaymentEvent evt = PaymentEvent.received(Ids.newId(), t, "ledgersim", "evt-1", "pay-1", billing("inv-1"), usd(500),
-                T0, T0.plusSeconds(2), HASH);
+        PaymentSubmission sub = PaymentSubmission.v1(t, "ledgersim", "evt-1", "pay-1", billing("inv-1"), usd(500), T0);
+        Payment pay = Payment.receive(Ids.newId(), t, "ledgersim", "pay-1", billing("inv-1"), usd(500), T0,
+                PaymentCanonicalForm.businessHash(PaymentCanonicalForm.V1, sub));
+        PaymentEvent evt = PaymentEvent.received(Ids.newId(), sub, T0.plusSeconds(2));
         TX.executeWithoutResult(s -> {
             payments.insert(pay);
             events.insert(evt);
-            events.markResolved(evt.resolved(PaymentEventStatus.PROCESSED, pay.id(), "AWAITING_INVOICE"));
+            // A duplicate delivery needs no journal; acceptance (PROCESSED) is covered by PaymentIngestionIT.
+            events.markResolved(evt.resolved(PaymentEventStatus.DUPLICATE_PAYMENT, pay.id(), null));
         });
 
         assertThat(payments.findByIdentity(t, "ledgersim", "pay-1")).contains(pay);
         PaymentEvent stored = events.findByEventKey(t, "ledgersim", "evt-1").orElseThrow();
-        assertThat(stored.status()).isEqualTo(PaymentEventStatus.PROCESSED);
-        assertThat(stored.paymentId()).isEqualTo(pay.id());
+        assertThat(stored).isEqualTo(evt.resolved(PaymentEventStatus.DUPLICATE_PAYMENT, pay.id(), null));
+        assertThat(stored.resultCode()).isEqualTo("DUPLICATE_PAYMENT");
         assertThat(stored.receivedAt()).isEqualTo(T0.plusSeconds(2));
-        assertThat(events.markResolved(evt.resolved(PaymentEventStatus.DUPLICATE_PAYMENT, pay.id(), "DUPLICATE")))
+        assertThat(events.findByPayment(t, pay.id())).containsExactly(stored);
+        assertThat(events.markResolved(evt.resolved(PaymentEventStatus.CONFLICT, pay.id(), null)))
                 .as("an event resolves only once").isFalse();
     }
 

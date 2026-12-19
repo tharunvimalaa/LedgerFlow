@@ -13,6 +13,7 @@ import dev.ledgerflow.domain.reconciliation.IssueStatus;
 import dev.ledgerflow.domain.reconciliation.ReconciliationIssue;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -50,6 +51,49 @@ public class ReconciliationIssueRepository {
                 .param("created", toDb(issue.createdAt()))
                 .param("resolved", toDb(issue.resolvedAt()))
                 .update();
+    }
+
+    /**
+     * Opens the review item for a recorded ingestion conflict, unless one already exists: either
+     * for this conflict (same operation key), or an open item for the same payment and reason (the
+     * V2 one-open-per-payment-and-reason index). Every conflict row stays individually visible in
+     * {@code payment_ingest_conflicts}. The evidence JSON is built by the database from the stored
+     * conflict row, so it always matches the durable evidence.
+     *
+     * @return true if this call opened a new review item
+     */
+    boolean openForIngestConflict(TenantId tenant, UUID issueId, UUID conflictId, ExceptionReason reason,
+                                  String operationKey, Instant createdAt) {
+        return jdbc.sql("""
+                INSERT INTO reconciliation_exceptions (id, tenant_id, payment_id, reason_code, evidence_json, status,
+                                                       operation_key, created_at)
+                SELECT :id, c.tenant_id, c.payment_id, :reason,
+                       jsonb_build_object(
+                           'conflict_id', c.id,
+                           'kind', c.kind,
+                           'source', c.source,
+                           'event_id', c.event_id,
+                           'payment_ref', c.payment_ref,
+                           'attempted_amount_minor', c.amount_minor,
+                           'attempted_currency', c.currency,
+                           'attempted_occurred_at', c.occurred_at,
+                           'hash_version', c.hash_version,
+                           'attempted_event_hash', encode(c.event_hash, 'hex'),
+                           'attempted_business_hash', encode(c.business_hash, 'hex'),
+                           'expected_hash', encode(c.expected_hash, 'hex'),
+                           'existing_ingest_id', c.existing_ingest_id,
+                           'conflicting_ingest_id', c.conflicting_ingest_id),
+                       'OPEN', :key, :created
+                  FROM payment_ingest_conflicts c
+                 WHERE c.tenant_id = :tenant AND c.id = :conflict
+                ON CONFLICT DO NOTHING""")
+                .param("id", issueId)
+                .param("reason", reason.name())
+                .param("key", operationKey)
+                .param("created", toDb(createdAt))
+                .param("tenant", tenant.value())
+                .param("conflict", conflictId)
+                .update() == 1;
     }
 
     public Optional<ReconciliationIssue> findById(TenantId tenant, UUID id) {

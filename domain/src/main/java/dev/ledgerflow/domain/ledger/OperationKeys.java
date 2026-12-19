@@ -33,6 +33,11 @@ public final class OperationKeys {
         return "allocation/" + paymentId + "/" + invoiceId;
     }
 
+    /** One review item per recorded ingestion conflict (identity reuse with different content). */
+    public static String ingestConflict(UUID conflictId) {
+        return "ingest-conflict/" + conflictId;
+    }
+
     /** A journal is compensated at most once. */
     public static String compensation(UUID originalJournalId) {
         return "compensation/" + originalJournalId;

@@ -1,6 +1,6 @@
 # LedgerFlow architecture
 
-Status: Stage 0. This describes the target shape and what exists today. The blueprint
+Status: Stage 1C (approved). This describes the target shape and what exists today. The blueprint
 (`LedgerFlow-Blueprint.md`, sections 3 to 5) is the detailed source.
 
 ## Shape: modular monolith first
@@ -35,7 +35,37 @@ flowchart TD
 Correctness never depends on the broker: duplicate prevention lives in PostgreSQL unique keys and
 atomic writes (outbox + idempotent consumer). Kafka delivery is at-least-once.
 
-## What exists now (Stage 1B, under review)
+## What exists now (Stage 1C)
+
+Additions in 1C (ADR-0006):
+- Domain: `PaymentSubmission` (validated incoming event), `PaymentCanonicalForm` (versioned
+  canonical event and business hashes), `PaymentEvent` (recomputes and verifies its hashes),
+  `PaymentIngestConflict`, and the `EVENT_ID_CONFLICT` review reason.
+- Migration V4:
+  - ingest lifecycle: inserted as RECEIVED, resolved once, then immutable
+  - the resolution trigger compares the payment's business fields (null-safe) and hashes, and
+    requires the exact CASH and UNAPPLIED_RECEIPTS receipt lines
+  - the upgrade refuses pre-existing ingest rows, payments and receipt journals
+  - one accepted delivery per payment
+  - insert-only `payment_ingest_conflicts` evidence table
+- `PaymentIngestionService`: one owned transaction per event. Duplicates are decided by
+  `ON CONFLICT DO NOTHING` on the unique keys. Conflicts are recorded and committed as results.
+  Unexpected failures roll back the whole call.
+- `BusinessPostingAudit`: 14 independent SQL checks of payment receipts, deliveries and conflict
+  evidence, including a SQL re-implementation of the canonical hash.
+
+```
+event --claim (tenant,source,event_id)--> new? --no--> same event hash? --yes--> original result
+                                           |                            \--no--> EVENT_ID_REUSED evidence + review
+                                           yes
+                                           v
+          claim payment (tenant,source,payment_ref) --new--> post PAYMENT_RECEIVED journal, resolve PROCESSED
+                                           |--same business hash--> resolve DUPLICATE_PAYMENT (no journal)
+                                           \--different----------> resolve CONFLICT + PAYMENT_REF_REUSED evidence + review
+```
+Accepted payments stay UNAPPLIED / PENDING_EVALUATION. Matching and allocation come in 1D.
+
+## Stage 1B
 
 Additions in 1B: `Postings` (domain), migration V3 (journal sealing, ADR-0005), `PostingService`
 (posts in the caller's transaction, idempotent) and `LedgerAudit` (independent SQL audit).

@@ -12,5 +12,7 @@ public enum ExceptionReason {
     /** Payment exceeded the invoice's outstanding balance; the residual stays unapplied. */
     OVERPAYMENT,
     /** Same business payment identity arrived with different business fields. */
-    CONFLICTING_DUPLICATE
+    CONFLICTING_DUPLICATE,
+    /** Same transport event identity arrived with a different payload (V4). The original event stands. */
+    EVENT_ID_CONFLICT
 }

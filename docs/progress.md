@@ -5,6 +5,130 @@
 Subphases: 1A domain + persistence · 1B posting · 1C idempotency · 1D reconciliation ·
 1E APIs · 1F LedgerSim · 1G test suite and audit · 1H baseline benchmark.
 
+### 1C: transactional, idempotent payment ingestion (2026-12-19), approved with corrections
+
+**Plan as executed**
+1. Domain (no Spring):
+   - `PaymentSubmission`: the validated incoming event.
+   - `PaymentCanonicalForm`: versioned event hash and business hash. Explicit `~` for null,
+     length-prefixed fields, UTC timestamps with six fractional digits, years 1970 to 9999.
+   - `PaymentEvent`, reworked: it recomputes and verifies its hashes, and enforces the status,
+     payment and journal rules.
+   - `PaymentIngestConflict`, `ExceptionReason.EVENT_ID_CONFLICT`, `OperationKeys.ingestConflict`.
+2. `V4__idempotent_payment_ingestion.sql` (V1 to V3 untouched):
+   - upgrade safeguard
+   - new `payment_ingest` columns: `schema_version`, `hash_version`, `business_hash`, `journal_id`
+   - outcome-consistency CHECK
+   - insert-as-RECEIVED trigger and resolve-once trigger, with checks against the payment and its
+     receipt journal
+   - no delete or truncate of ingest rows
+   - one accepted delivery per payment
+   - insert-only `payment_ingest_conflicts` table
+   - review reason `EVENT_ID_CONFLICT`
+3. `PaymentIngestionService`:
+   - owns a READ COMMITTED transaction and refuses to run inside the caller's
+   - claims the event key, then the payment key, each with `ON CONFLICT DO NOTHING`
+   - posts through `PostingService`
+   - commits conflicts as results; unexpected failures roll back the whole call
+   - package-private fault hooks
+   - supporting types: `IngestionResult`, `PaymentIngestConflictRepository`,
+     `ReconciliationIssueRepository.openForIngestConflict`
+4. `BusinessPostingAudit`: 14 SQL checks, whole database or one tenant, including a SQL
+   re-implementation of canonical hash v1. ADR-0006; architecture doc updated.
+
+**Checks run** (`./mvnw -B clean verify`: BUILD SUCCESS, 48.6 s)
+| Module / suite | Tests | Covers (requirement no.) |
+|---|---|---|
+| domain | 102 | incl. new `PaymentCanonicalFormTest` (16): golden vectors computed independently with `shasum`, null handling, length prefixes, every business field, eventId and receipt time excluded, instants from other offsets hash equally, 1 µs changes the hash, nanoseconds rejected, range, versions (6). `PaymentTest` +2 for event and conflict rules |
+| `PaymentIngestionIT` | 25 | acceptance (unapplied, pending, receipt journal lines and balances); identical replay of accepted, duplicate and conflicting deliveries (1); duplicate payment under new event ids (2); event-id and payment-ref conflicts, retry recorded once, every field difference, evidence committed (3); tenant and source isolation (5); crash at 4 acceptance points, duplicate and conflict paths, then replay succeeds (7, 8); orphan receipt journal aborts with no partial writes; shuffled mixed workload: 10 payments, 80 deliveries, exactly 10 receipts (9) |
+| `PaymentIngestionConcurrencyIT` | 14 | 8 threads behind a barrier: identical, same payment under new ids, conflicting payload for one event id, conflicting fields for one payment ref (each repeated 3×), mixed, parallel distinct payments (4) |
+| `IngestionSchemaIT` | 17 | raw SQL: insert only as RECEIVED, terminal rows immutable in every column, payload immutable before resolution, no delete or truncate, resolution must agree with the payment's hash, identity and journal, one accepted delivery per payment, evidence insert-only and must show a difference, new review reason |
+| `BusinessPostingAuditIT` | 14 | a fresh database per test, dropped afterwards. Clean baseline with all four outcomes, then 12 deliberate defects. Each must raise exactly the expected checks: missing receipt, wrong accounts, wrong amount, orphaned receipt, extra receipt under a made-up key, tampered payment, delivery and evidence, reclassified duplicate and conflict, deleted review item, unresolved event. Also: a second accepted delivery is refused even with triggers off, and SQL and Java hashes agree on 4 edge cases (10) |
+| `MigrationUpgradeIT` | 9 | see review corrections |
+| Other persistence suites | 99 | `RepositoriesIT` 10, `SchemaConstraintsIT` 28, `AllocationConcurrencyIT` 4, `MigrationIT` 8 (V1 to V3 SHA-256 unchanged), `PostingServiceIT` 18, `JournalIntegrityIT` 31 |
+| api `ApiHealthIT` | 3 | boots and migrates through V4 |
+| **Total (before review corrections)** | **275** | **0 failures** |
+
+After every ingestion test, the structural `LedgerAudit` (whole database) and the
+`BusinessPostingAudit` (each tenant the test used) must report zero violations.
+
+**Additional verification**
+- Mutation checks, run on temporary edits and then restored (SHA-256 verified):
+  - A: service treats every payment-ref collision as a duplicate → the V4 trigger rejects it;
+    `PaymentIngestionIT` 1 failure and 5 errors.
+  - B: as A, with the V4 hash check also removed → `PaymentIngestionIT` 5 failures and 1 error
+    (outcome assertions and the audit).
+  - C: Java existence check instead of `ON CONFLICT` on the event key → `PaymentIngestionConcurrencyIT`
+    7 errors (`DuplicateKeyException`).
+- Flakiness: `PaymentIngestionConcurrencyIT` ran 5 extra times; all 5 passed.
+
+**Changes to earlier tests (adapting to V4, not weakening them)**
+- `RepositoriesIT.paymentAndEventRoundTrip` now uses the new `PaymentEvent` and resolves as
+  DUPLICATE_PAYMENT, because PROCESSED now requires a receipt journal. Acceptance is covered by
+  `PaymentIngestionIT`.
+- `SchemaConstraintsIT`: raw inserts gain the V4 columns. The two "resolved event" tests insert
+  RECEIVED and then resolve by UPDATE, because V4 forbids inserting a resolved event. They now
+  assert the V4 trigger's message, which fires before the V2 FK.
+- `PaymentTest` event tests are rewritten for the new `PaymentEvent` signature.
+
+**Review corrections (applied before commit; V4 was only ever applied to disposable test containers)**
+1. V4 resolution trigger compares the immutable business fields null-safely (`IS NOT DISTINCT FROM`:
+   invoice_source, invoice_ref, amount_minor, currency, occurred_at), in addition to the hashes.
+   PROCESSED and DUPLICATE_PAYMENT need equal fields and an equal hash; CONFLICT needs both to differ.
+2. PROCESSED requires the linked receipt journal to have exactly two lines: one CASH debit and one
+   UNAPPLIED_RECEIPTS credit, each for the payment amount. It must also be in the payment's currency,
+   sealed, and not a compensation.
+3. The V4 upgrade safeguard also refuses pre-existing payments and payment receipt journals
+   (kind PAYMENT_RECEIVED or a `payment-received/` key), which cannot have an ingestion history.
+   `MigrationUpgradeIT` changes:
+   - the V2 compatible-data test now targets V3
+   - new tests: payments refused, receipt journal refused, receipt journal under another kind refused
+   - V3 invoices and their journals upgrade to V4 with both audits clean
+4. Raw SQL tests in `IngestionSchemaIT` (+5):
+   - copied business hash with one changed field (amount, 1 µs, invoice_ref null to value and value
+     to null, invoice_source value to null) is refused as a duplicate, as a conflict and as an
+     accepted delivery
+   - equal fields with different hashes are refused as both duplicate and conflict
+   - balanced journals on wrong accounts are refused: wrong credit account, wrong debit account,
+     swapped sides, split credit, split debit
+   - a receipt journal for the wrong amount is refused
+   - controls: a faithful copy and the exact journal are accepted
+
+   `BusinessPostingAuditIT`: V4 now refuses the wrong-accounts defect, so the test asserts that
+   refusal first, then links the journal with triggers off and checks that the audit still flags it.
+5. ADR-0006 accepted. It records the approved decisions, and that Stage 2 revisits the transaction
+   boundary and the unresolved-event threshold. V4 SHA-256
+   `0f3c1b6c2dc2516cc350f0c17e60d3079cb04bc621f3a5cadbf36afa72202c41` is pinned in `MigrationIT`.
+   V1 to V3 are unchanged byte for byte (`git diff` empty; pinned hashes pass).
+
+**Mutation checks of the corrections** (temporary edits, then restored, SHA-256 verified)
+- D: field comparison reduced to the hash only → 3 `IngestionSchemaIT` copied-hash tests fail.
+- E: receipt line checks removed → 2 `IngestionSchemaIT` tests and
+  `BusinessPostingAuditIT.detectsAReceiptJournalOnTheWrongAccounts` fail.
+
+**Final verification** (`./mvnw -B clean verify`: BUILD SUCCESS, 53.3 s)
+| Module | Tests | Failures |
+|---|---|---|
+| domain | 102 | 0 |
+| persistence | 178 (RepositoriesIT 10, SchemaConstraintsIT 28, AllocationConcurrencyIT 4, BusinessPostingAuditIT 14, PaymentIngestionConcurrencyIT 14, MigrationUpgradeIT 9, MigrationIT 8, PostingServiceIT 18, IngestionSchemaIT 17, PaymentIngestionIT 25, JournalIntegrityIT 31) | 0 |
+| api | 3 | 0 |
+| **Total** | **283** | **0** |
+
+**Approved decisions** (ADR-0006): grouped review items (one open per payment and reason),
+canonical hash versioning (`payments.payload_hash` = business hash v1), a synchronous
+unresolved-event audit, and the service owning its transaction.
+
+**Stage 2 must revisit**
+- The transaction boundary: async acceptance, then worker resolution, with the same guarantees.
+- The `unresolved_ingest_events` check: change it to an age threshold.
+
+**Known limitations**
+- Superusers can still bypass triggers. `BusinessPostingAuditIT` shows that the audit detects such
+  tampering, and that the unique indexes still hold.
+- Still open from 1B: Mockito agent warning (1G), the local Compose database is still at V1, and
+  separate runtime and migration roles are a 1E prerequisite.
+- No REST endpoint, Kafka, matching or allocation was added (scope). Next: 1D, not started.
+
 ### 1B: double-entry posting engine (2026-12-18), approved with corrections
 
 **Plan as executed**

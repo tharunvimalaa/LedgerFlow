@@ -86,26 +86,69 @@ class PaymentTest {
         assertThatThrownBy(() -> payment(0, REF)).isInstanceOf(IllegalArgumentException.class);
     }
 
+    private static PaymentSubmission submission(InvoiceReference invoiceRef) {
+        return PaymentSubmission.v1(TENANT, "ledgersim", "evt-1", "pay-1", invoiceRef, usd(100), T0);
+    }
+
     @Test
     void eventStartsReceivedAndResolvesOnce() {
-        PaymentEvent e = PaymentEvent.received(Ids.newId(), TENANT, "ledgersim", "evt-1", "pay-1", REF,
-                usd(100), T0, T0.plusSeconds(1), HASH);
+        PaymentEvent e = PaymentEvent.received(Ids.newId(), submission(REF), T0.plusSeconds(1));
         assertThat(e.status()).isEqualTo(PaymentEventStatus.RECEIVED);
         assertThat(e.paymentId()).isNull();
+        assertThat(e.resultCode()).isNull();
+        assertThat(e.hashVersion()).isEqualTo(PaymentCanonicalForm.CURRENT_VERSION);
 
-        PaymentEvent done = e.resolved(PaymentEventStatus.PROCESSED, ID, "MATCHED");
+        PaymentEvent done = e.resolved(PaymentEventStatus.PROCESSED, ID, Ids.newId());
         assertThat(done.status()).isEqualTo(PaymentEventStatus.PROCESSED);
-        assertThatThrownBy(() -> done.resolved(PaymentEventStatus.DUPLICATE_PAYMENT, ID, "DUPLICATE"))
+        assertThat(done.resultCode()).isEqualTo("PAYMENT_ACCEPTED");
+        assertThatThrownBy(() -> done.resolved(PaymentEventStatus.DUPLICATE_PAYMENT, ID, null))
                 .isInstanceOf(IllegalStateException.class);
     }
 
     @Test
-    void resolvedEventRequiresPaymentAndResult() {
-        PaymentEvent e = PaymentEvent.received(Ids.newId(), TENANT, "ledgersim", "evt-1", "pay-1", null,
-                usd(100), T0, T0, HASH);
-        assertThatThrownBy(() -> e.resolved(PaymentEventStatus.PROCESSED, null, "MATCHED"))
+    void resolvedEventRequiresPaymentAndJournalAsTheStatusDemands() {
+        PaymentEvent e = PaymentEvent.received(Ids.newId(), submission(null), T0);
+        assertThatThrownBy(() -> e.resolved(PaymentEventStatus.PROCESSED, null, Ids.newId()))
                 .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> e.resolved(PaymentEventStatus.RECEIVED, ID, "X"))
+        assertThatThrownBy(() -> e.resolved(PaymentEventStatus.PROCESSED, ID, null))
+                .as("an accepted delivery always has its receipt journal").isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> e.resolved(PaymentEventStatus.DUPLICATE_PAYMENT, ID, Ids.newId()))
+                .as("a duplicate never posts").isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> e.resolved(PaymentEventStatus.CONFLICT, null, null))
                 .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> e.resolved(PaymentEventStatus.RECEIVED, ID, null))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void eventHashesAreRecomputedAndNeverTrusted() {
+        PaymentEvent e = PaymentEvent.received(Ids.newId(), submission(REF), T0);
+        assertThatThrownBy(() -> new PaymentEvent(e.id(), e.submission(), e.receivedAt(), 1, HASH, e.businessHash(),
+                PaymentEventStatus.RECEIVED, null, null))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("eventHash");
+        assertThatThrownBy(() -> new PaymentEvent(e.id(), e.submission(), e.receivedAt(), 1, e.eventHash(), HASH,
+                PaymentEventStatus.RECEIVED, null, null))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("businessHash");
+        assertThatThrownBy(() -> new PaymentEvent(e.id(), e.submission(), e.receivedAt(), 2, e.eventHash(),
+                e.businessHash(), PaymentEventStatus.RECEIVED, null, null))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("hash version");
+    }
+
+    @Test
+    void conflictEvidenceMustDescribeARealDifference() {
+        PaymentEvent original = PaymentEvent.received(Ids.newId(), submission(REF), T0);
+        PaymentEvent sameAgain = PaymentEvent.received(Ids.newId(), submission(REF), T0.plusSeconds(5));
+        assertThatThrownBy(() -> new PaymentIngestConflict(Ids.newId(), PaymentIngestConflict.Kind.EVENT_ID_REUSED,
+                sameAgain, original.eventHash(), original.id(), null, ID, T0))
+                .as("an identical event is a replay").isInstanceOf(IllegalArgumentException.class);
+        PaymentEvent stored = sameAgain.resolved(PaymentEventStatus.CONFLICT, ID, null);
+        assertThatThrownBy(() -> new PaymentIngestConflict(Ids.newId(), PaymentIngestConflict.Kind.PAYMENT_REF_REUSED,
+                stored, original.businessHash(), null, stored.id(), ID, T0))
+                .as("identical business fields are a duplicate").isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new PaymentIngestConflict(Ids.newId(), PaymentIngestConflict.Kind.PAYMENT_REF_REUSED,
+                stored, HASH, original.id(), null, ID, T0))
+                .as("links must match the kind").isInstanceOf(IllegalArgumentException.class);
+        assertThat(PaymentIngestConflict.Kind.EVENT_ID_REUSED.reviewReason().name()).isEqualTo("EVENT_ID_CONFLICT");
+        assertThat(PaymentIngestConflict.Kind.PAYMENT_REF_REUSED.reviewReason().name()).isEqualTo("CONFLICTING_DUPLICATE");
     }
 }

@@ -1,6 +1,5 @@
 package dev.ledgerflow.domain.payment;
 
-import dev.ledgerflow.domain.common.Identifiers;
 import dev.ledgerflow.domain.common.PayloadHash;
 import dev.ledgerflow.domain.common.TenantId;
 import dev.ledgerflow.domain.common.Timestamps;
@@ -8,72 +7,115 @@ import dev.ledgerflow.domain.invoice.InvoiceReference;
 import dev.ledgerflow.domain.money.Money;
 import java.time.Instant;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.UUID;
 
 /**
- * One transport delivery of a payment, identified by (tenant, source, eventId). Stored as received
- * in {@code payment_ingest}. Its identity is separate from the business payment it describes:
- * the same payment can arrive under several event ids.
+ * One transport delivery of a payment, identified by (tenant, source, eventId), stored as received
+ * in {@code payment_ingest}. Its identity is separate from the business payment it describes: the
+ * same payment can arrive under several event ids.
  *
- * @param payloadHash hash of the canonical full event, used to detect conflicting reuse of an eventId
- * @param paymentId   business payment this event resolved to; null only while {@link PaymentEventStatus#RECEIVED}
- * @param resultCode  stable outcome code of evaluation; null only while RECEIVED
+ * <p>The hashes are never trusted from the caller or the database: the constructor recomputes them
+ * from the submission and rejects a mismatch, so a loaded event is always self-consistent.
+ *
+ * @param hashVersion  canonical form version of both hashes ({@link PaymentCanonicalForm})
+ * @param eventHash    hash of the whole submitted event: detects conflicting reuse of an eventId
+ * @param businessHash hash of the business payment fields: detects conflicting reuse of a paymentRef
+ * @param paymentId    business payment this event resolved to; null only while RECEIVED
+ * @param journalId    payment receipt journal this event posted; set only for PROCESSED
  */
 public record PaymentEvent(
         UUID id,
-        TenantId tenantId,
-        String source,
-        String eventId,
-        String paymentRef,
-        InvoiceReference invoiceRef,
-        Money amount,
-        Instant occurredAt,
+        PaymentSubmission submission,
         Instant receivedAt,
-        PayloadHash payloadHash,
+        int hashVersion,
+        PayloadHash eventHash,
+        PayloadHash businessHash,
         PaymentEventStatus status,
         UUID paymentId,
-        String resultCode) {
+        UUID journalId) {
 
     public PaymentEvent {
         Objects.requireNonNull(id, "id");
-        Objects.requireNonNull(tenantId, "tenantId");
-        Identifiers.requireSource(source);
-        Identifiers.requireReference("eventId", eventId);
-        Identifiers.requireReference("paymentRef", paymentRef);
-        Objects.requireNonNull(amount, "amount");
-        Objects.requireNonNull(payloadHash, "payloadHash");
-        Objects.requireNonNull(status, "status");
-        Timestamps.requireMicros("occurredAt", occurredAt);
+        Objects.requireNonNull(submission, "submission");
         Timestamps.requireMicros("receivedAt", receivedAt);
-        if (!amount.isPositive()) {
-            throw new IllegalArgumentException("payment amount must be positive");
+        Objects.requireNonNull(eventHash, "eventHash");
+        Objects.requireNonNull(businessHash, "businessHash");
+        Objects.requireNonNull(status, "status");
+        if (!PaymentCanonicalForm.isSupported(hashVersion)) {
+            throw new IllegalArgumentException("unsupported hash version " + hashVersion);
         }
-        boolean resolved = status != PaymentEventStatus.RECEIVED;
-        if (resolved && (paymentId == null || resultCode == null)) {
-            throw new IllegalArgumentException(status + " requires paymentId and resultCode");
+        if (!eventHash.equals(PaymentCanonicalForm.eventHash(hashVersion, submission))) {
+            throw new IllegalArgumentException("eventHash does not match the event's canonical form");
+        }
+        if (!businessHash.equals(PaymentCanonicalForm.businessHash(hashVersion, submission))) {
+            throw new IllegalArgumentException("businessHash does not match the payment's canonical form");
+        }
+        switch (status) {
+            case RECEIVED -> {
+                if (paymentId != null || journalId != null) {
+                    throw new IllegalArgumentException("a RECEIVED event has no payment or journal yet");
+                }
+            }
+            case PROCESSED -> {
+                if (paymentId == null || journalId == null) {
+                    throw new IllegalArgumentException("PROCESSED requires the payment and its receipt journal");
+                }
+            }
+            case DUPLICATE_PAYMENT, CONFLICT -> {
+                if (paymentId == null || journalId != null) {
+                    throw new IllegalArgumentException(status + " requires the existing payment and no journal");
+                }
+            }
         }
     }
 
-    public static PaymentEvent received(UUID id, TenantId tenantId, String source, String eventId, String paymentRef,
-                                        InvoiceReference invoiceRef, Money amount, Instant occurredAt, Instant receivedAt,
-                                        PayloadHash payloadHash) {
-        return new PaymentEvent(id, tenantId, source, eventId, paymentRef, invoiceRef, amount, occurredAt, receivedAt,
-                payloadHash, PaymentEventStatus.RECEIVED, null, null);
+    /** A delivery just received, hashed with the current canonical form, not yet evaluated. */
+    public static PaymentEvent received(UUID id, PaymentSubmission submission, Instant receivedAt) {
+        int version = PaymentCanonicalForm.CURRENT_VERSION;
+        return new PaymentEvent(id, submission, receivedAt, version,
+                PaymentCanonicalForm.eventHash(version, submission),
+                PaymentCanonicalForm.businessHash(version, submission),
+                PaymentEventStatus.RECEIVED, null, null);
     }
 
-    public PaymentEvent resolved(PaymentEventStatus newStatus, UUID resolvedPaymentId, String code) {
+    /** Records the terminal outcome. Only a RECEIVED event can be resolved, exactly once. */
+    public PaymentEvent resolved(PaymentEventStatus newStatus, UUID resolvedPaymentId, UUID receiptJournalId) {
         if (newStatus == PaymentEventStatus.RECEIVED) {
             throw new IllegalArgumentException("cannot resolve back to RECEIVED");
         }
         if (status != PaymentEventStatus.RECEIVED) {
             throw new IllegalStateException("event already resolved as " + status);
         }
-        return new PaymentEvent(id, tenantId, source, eventId, paymentRef, invoiceRef, amount, occurredAt, receivedAt,
-                payloadHash, newStatus, resolvedPaymentId, code);
+        return new PaymentEvent(id, submission, receivedAt, hashVersion, eventHash, businessHash, newStatus,
+                resolvedPaymentId, receiptJournalId);
     }
 
-    public Optional<InvoiceReference> invoiceRefOptional() {
-        return Optional.ofNullable(invoiceRef);
+    public TenantId tenantId() {
+        return submission.tenantId();
+    }
+
+    public String source() {
+        return submission.source();
+    }
+
+    public String eventId() {
+        return submission.eventId();
+    }
+
+    public String paymentRef() {
+        return submission.paymentRef();
+    }
+
+    public InvoiceReference invoiceRef() {
+        return submission.invoiceRef();
+    }
+
+    public Money amount() {
+        return submission.amount();
+    }
+
+    /** Stable outcome code stored with the event; null while RECEIVED. */
+    public String resultCode() {
+        return status.resultCode();
     }
 }

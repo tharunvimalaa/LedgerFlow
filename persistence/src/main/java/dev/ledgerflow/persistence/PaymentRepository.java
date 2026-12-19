@@ -34,13 +34,30 @@ public class PaymentRepository {
         this.jdbc = Objects.requireNonNull(jdbc);
     }
 
+    private static final String INSERT = """
+            INSERT INTO payments (id, tenant_id, source, payment_ref, invoice_source, invoice_ref, amount_minor,
+                                  currency, unapplied_minor, status, reconciliation_state, occurred_at,
+                                  payload_hash, version)
+            VALUES (:id, :tenant, :source, :ref, :invoiceSource, :invoiceRef, :amount, :currency,
+                    :unapplied, :status, :state, :occurred, :hash, :version)""";
+
     public void insert(Payment payment) {
-        jdbc.sql("""
-                INSERT INTO payments (id, tenant_id, source, payment_ref, invoice_source, invoice_ref, amount_minor,
-                                      currency, unapplied_minor, status, reconciliation_state, occurred_at,
-                                      payload_hash, version)
-                VALUES (:id, :tenant, :source, :ref, :invoiceSource, :invoiceRef, :amount, :currency,
-                        :unapplied, :status, :state, :occurred, :hash, :version)""")
+        bind(jdbc.sql(INSERT), payment).update();
+    }
+
+    /**
+     * Claims the business payment identity (tenant, source, paymentRef). Blocks on a concurrent
+     * uncommitted insert of the same identity until it ends. Enforced by the unique key, not by a
+     * prior lookup.
+     *
+     * @return true if this call inserted the payment
+     */
+    boolean insertIfAbsent(Payment payment) {
+        return bind(jdbc.sql(INSERT + " ON CONFLICT (tenant_id, source, payment_ref) DO NOTHING"), payment).update() == 1;
+    }
+
+    private static JdbcClient.StatementSpec bind(JdbcClient.StatementSpec spec, Payment payment) {
+        return spec
                 .param("id", payment.id())
                 .param("tenant", payment.tenantId().value())
                 .param("source", payment.source())
@@ -54,8 +71,7 @@ public class PaymentRepository {
                 .param("state", payment.reconciliationState().name())
                 .param("occurred", toDb(payment.occurredAt()))
                 .param("hash", payment.payloadHash().bytes())
-                .param("version", payment.version())
-                .update();
+                .param("version", payment.version());
     }
 
     public Optional<Payment> findById(TenantId tenant, UUID id) {

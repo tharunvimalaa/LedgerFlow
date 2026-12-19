@@ -41,6 +41,17 @@ class SchemaConstraintsIT extends PostgresTestSupport {
                 .query(UUID.class).single();
     }
 
+    /** A RECEIVED transport event (V4 columns included); its hashes are placeholders. */
+    private static UUID receivedEvent(TenantId t, String eventId) {
+        return JDBC.sql("""
+                INSERT INTO payment_ingest (id, tenant_id, source, event_id, payment_ref, amount_minor, currency,
+                                            occurred_at, payload_hash, status, schema_version, hash_version,
+                                            business_hash)
+                VALUES (gen_random_uuid(), :t, 'ledgersim', :e, 'pay-1', 100, 'USD', now(), sha256('x'::bytea),
+                        'RECEIVED', 1, 1, sha256('x'::bytea))
+                RETURNING id""").param("t", t.value()).param("e", eventId).query(UUID.class).single();
+    }
+
     private static void allocate(TenantId t, UUID paymentId, UUID invoiceId, long amount, String key) {
         JDBC.sql("""
                 INSERT INTO allocations (id, tenant_id, payment_id, invoice_id, amount_minor, currency, operation_key)
@@ -140,8 +151,10 @@ class SchemaConstraintsIT extends PostgresTestSupport {
             TenantId t = newTenant();
             String sql = """
                     INSERT INTO payment_ingest (id, tenant_id, source, event_id, payment_ref, amount_minor, currency,
-                                                occurred_at, payload_hash, status)
-                    VALUES (gen_random_uuid(), :t, 'ledgersim', 'evt-1', 'pay-1', 100, 'USD', now(), sha256('x'::bytea), 'RECEIVED')""";
+                                                occurred_at, payload_hash, status, schema_version, hash_version,
+                                                business_hash)
+                    VALUES (gen_random_uuid(), :t, 'ledgersim', 'evt-1', 'pay-1', 100, 'USD', now(), sha256('x'::bytea),
+                            'RECEIVED', 1, 1, sha256('y'::bytea))""";
             JDBC.sql(sql).param("t", t.value()).update();
             assertThatThrownBy(() -> JDBC.sql(sql).param("t", t.value()).update())
                     .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("payment_ingest_event_key");
@@ -150,13 +163,13 @@ class SchemaConstraintsIT extends PostgresTestSupport {
         @Test
         void resolvedEventMustReferenceAPayment() {
             TenantId t = newTenant();
+            // Since V4 an event is inserted RECEIVED and resolved by UPDATE; resolving without a payment fails.
+            UUID event = receivedEvent(t, "evt-1");
             assertThatThrownBy(() -> JDBC.sql("""
-                    INSERT INTO payment_ingest (id, tenant_id, source, event_id, payment_ref, amount_minor, currency,
-                                                occurred_at, payload_hash, status, result_code)
-                    VALUES (gen_random_uuid(), :t, 'ledgersim', 'evt-1', 'pay-1', 100, 'USD', now(), sha256('x'::bytea),
-                            'PROCESSED', 'MATCHED')""").param("t", t.value()).update())
+                    UPDATE payment_ingest SET status = 'DUPLICATE_PAYMENT', result_code = 'DUPLICATE_PAYMENT'
+                     WHERE id = :id""").param("id", event).update())
                     .isInstanceOf(DataIntegrityViolationException.class)
-                    .hasMessageContaining("payment_ingest_resolved_has_payment");
+                    .hasMessageContaining("not found in tenant");
         }
 
         @Test
@@ -231,12 +244,12 @@ class SchemaConstraintsIT extends PostgresTestSupport {
         void eventCannotPointAtAnotherTenantsPayment() {
             TenantId a = newTenant();
             UUID paymentB = payment(newTenant(), "pay-1", 100);
+            UUID event = receivedEvent(a, "evt-1");
             assertThatThrownBy(() -> JDBC.sql("""
-                    INSERT INTO payment_ingest (id, tenant_id, source, event_id, payment_ref, amount_minor, currency,
-                                                occurred_at, payload_hash, status, payment_id, result_code)
-                    VALUES (gen_random_uuid(), :t, 'ledgersim', 'evt-1', 'pay-1', 100, 'USD', now(), sha256('x'::bytea),
-                            'PROCESSED', :p, 'MATCHED')""").param("t", a.value()).param("p", paymentB).update())
-                    .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("payment_ingest_payment_fk");
+                    UPDATE payment_ingest SET status = 'DUPLICATE_PAYMENT', result_code = 'DUPLICATE_PAYMENT',
+                           payment_id = :p
+                     WHERE id = :id""").param("p", paymentB).param("id", event).update())
+                    .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("not found in tenant");
         }
     }
 
