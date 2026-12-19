@@ -60,10 +60,18 @@ class MigrationUpgradeIT {
         db.jdbc().sql("INSERT INTO tenants (id) VALUES ('t1')").update();
     }
 
+    /** A raw-SQL invoice with its canonical v1 hash (1D audits it), as written before V4. */
     private static UUID invoice(Db db, String ref, long amount) {
         return db.jdbc().sql("""
-                INSERT INTO invoices (id, tenant_id, source, external_ref, amount_minor, currency, issued_at, status, payload_hash)
-                VALUES (gen_random_uuid(), 't1', 'billing', :ref, :a, 'USD', now(), 'OPEN', sha256('x'::bytea)) RETURNING id""")
+                INSERT INTO invoices (id, tenant_id, source, external_ref, amount_minor, currency, issued_at, due_at,
+                                      status, payload_hash)
+                SELECT v.id, v.tenant_id, v.source, v.external_ref, v.amount_minor, v.currency, v.issued_at, v.due_at,
+                       'OPEN', %s
+                  FROM (SELECT gen_random_uuid() AS id, 't1'::text AS tenant_id, 'billing'::text AS source,
+                               CAST(:ref AS text) AS external_ref, CAST(:a AS bigint) AS amount_minor,
+                               'USD'::text AS currency, TIMESTAMPTZ '2026-01-01 10:00:00Z' AS issued_at,
+                               CAST(NULL AS timestamptz) AS due_at) v
+                RETURNING id""".formatted(BusinessPostingAudit.invoiceHashV1("v")))
                 .param("ref", ref).param("a", amount).query(UUID.class).single();
     }
 

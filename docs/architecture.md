@@ -35,7 +35,54 @@ flowchart TD
 Correctness never depends on the broker: duplicate prevention lives in PostgreSQL unique keys and
 atomic writes (outbox + idempotent consumer). Kafka delivery is at-least-once.
 
-## What exists now (Stage 1C)
+## What exists now (Stage 1D)
+
+Additions in 1D (ADR-0007). No schema change: V1 to V4 are untouched and there is no V5.
+- Domain:
+  - `InvoiceSubmission`
+  - `InvoiceCanonicalForm` (v1), built on `CanonicalText`, which the payment form now shares unchanged
+  - `ExactMatching`: pure matching rules
+  - the `Unchanged` reconciliation outcome
+  - `OperationKeys.review`
+- `InvoiceIssuanceService`: one owned transaction per issuance. The invoice and its
+  INVOICE_ISSUED journal commit together. Retries are REPLAYED or CONFLICT, decided by
+  `ON CONFLICT` and a field and hash comparison. After commit, it wakes waiting payments, bounded.
+- `ReconciliationService`:
+  - `reconcile`: one owned transaction per payment. Locks the reference, then the invoice, then
+    the payment. In one commit it writes the allocation row, both counters, the payment state, the
+    ALLOCATION journal and any review item. Lock timeouts and deadlocks are retried, bounded.
+  - `reconcileAwaiting`: the wake-up after an invoice is created.
+  - `sweep`: bounded recovery of pending work, one page at a time with a continuation cursor, so
+    a payment that keeps failing cannot starve later ones. Failures are reported with a
+    classification and a retryable flag.
+- `PaymentIntake`: the 1C ingestion transaction, then a separate reconciliation transaction. Only
+  accepted and duplicate deliveries reconcile; conflicting deliveries never do.
+- `ReferenceLocks`: a transaction-scoped advisory lock on (tenant, source, external_ref). It
+  closes the missing-invoice race.
+- `BusinessPostingAudit` grows to 33 checks. New: issuance and allocation journals, the invoice
+  hash in SQL, counters, reconciliation states, review items, cross-tenant links, and per-tenant
+  AR, UNAPPLIED_RECEIPTS, CASH and REVENUE balances, all over `numeric`.
+
+```
+invoice ──lock ref──> claim (tenant,source,ref) ─new─> post AR/REVENUE ─commit─> wake AWAITING payments (≤ limit)
+                                                  ├─identical──> REPLAYED ─────────────> wake (finishes a crashed wake-up)
+                                                  └─different──> CONFLICT (original kept)
+
+payment ──1C ingest (commit: PENDING_EVALUATION)──> reconcile:
+   evaluated already? ─yes─> Unchanged
+   no ref ─────────────────> NEEDS_REVIEW + MISSING_REFERENCE
+   ref without source ─────> NEEDS_REVIEW + UNQUALIFIED_REFERENCE
+   lock ref, lock invoice, lock payment
+   no invoice ─────────────> AWAITING_INVOICE
+   allocate min(unapplied, outstanding) + UNAPPLIED_RECEIPTS/AR journal
+       residual > 0 ───────> NEEDS_REVIEW + OVERPAYMENT (residual stays unapplied)
+       otherwise ──────────> RECONCILED
+
+sweep(limit, cursor): PENDING_EVALUATION, or AWAITING_INVOICE whose invoice now exists → reconcile;
+                     failures are reported and passed over, and the next pass retries them
+```
+
+## Stage 1C
 
 Additions in 1C (ADR-0006):
 - Domain: `PaymentSubmission` (validated incoming event), `PaymentCanonicalForm` (versioned
@@ -63,7 +110,7 @@ event --claim (tenant,source,event_id)--> new? --no--> same event hash? --yes-->
                                            |--same business hash--> resolve DUPLICATE_PAYMENT (no journal)
                                            \--different----------> resolve CONFLICT + PAYMENT_REF_REUSED evidence + review
 ```
-Accepted payments stay UNAPPLIED / PENDING_EVALUATION. Matching and allocation come in 1D.
+In 1C, accepted payments stay UNAPPLIED / PENDING_EVALUATION. 1D reconciles them in a separate transaction.
 
 ## Stage 1B
 

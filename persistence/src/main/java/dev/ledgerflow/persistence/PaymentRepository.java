@@ -16,6 +16,7 @@ import dev.ledgerflow.domain.payment.PaymentStatus;
 import dev.ledgerflow.domain.payment.ReconciliationState;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -112,6 +113,61 @@ public class PaymentRepository {
                 .param("source", invoiceSource)
                 .param("ref", invoiceRef)
                 .query(PaymentRepository::map)
+                .list();
+    }
+
+    /** A payment with reconciliation work, at its position in the fixed order (occurred_at, tenant_id, id). */
+    public record PendingPayment(TenantId tenantId, UUID paymentId, Instant occurredAt) {
+    }
+
+    private static PendingPayment pending(ResultSet rs, int row) throws SQLException {
+        return new PendingPayment(TenantId.of(rs.getString("tenant_id")), uuid(rs, "id"), instant(rs, "occurred_at"));
+    }
+
+    /** Payments waiting for this qualified invoice reference, in deterministic order, at most {@code limit}. */
+    public List<PendingPayment> findAwaitingInvoice(TenantId tenant, InvoiceReference reference, int limit) {
+        return jdbc.sql("""
+                        SELECT tenant_id, id, occurred_at FROM payments
+                         WHERE tenant_id = :tenant AND invoice_source = :source AND invoice_ref = :ref
+                           AND reconciliation_state = 'AWAITING_INVOICE'
+                         ORDER BY occurred_at, id
+                         LIMIT :limit""")
+                .param("tenant", tenant.value())
+                .param("source", reference.source())
+                .param("ref", reference.externalRef())
+                .param("limit", limit)
+                .query(PaymentRepository::pending)
+                .list();
+    }
+
+    /**
+     * Payments with pending reconciliation work: never evaluated (PENDING_EVALUATION, e.g. after a
+     * crash between ingestion and matching), or AWAITING_INVOICE although their invoice now exists
+     * (e.g. a crash after invoice creation, before its wake-up). Ordered by (occurred_at,
+     * tenant_id, id), strictly after {@code after} if given, at most {@code limit};
+     * {@code tenant} null means every tenant.
+     */
+    public List<PendingPayment> findPendingWork(TenantId tenant, ReconciliationService.SweepCursor after, int limit) {
+        return jdbc.sql("""
+                        SELECT p.tenant_id, p.id, p.occurred_at FROM payments p
+                         WHERE (CAST(:all AS boolean) OR p.tenant_id = :tenant)
+                           AND (CAST(:first AS boolean)
+                                OR (p.occurred_at, p.tenant_id, p.id) > (CAST(:afterAt AS timestamptz), :afterTenant, CAST(:afterId AS uuid)))
+                           AND (p.reconciliation_state = 'PENDING_EVALUATION'
+                                OR (p.reconciliation_state = 'AWAITING_INVOICE'
+                                    AND EXISTS (SELECT 1 FROM invoices i
+                                                 WHERE i.tenant_id = p.tenant_id AND i.source = p.invoice_source
+                                                   AND i.external_ref = p.invoice_ref)))
+                         ORDER BY p.occurred_at, p.tenant_id, p.id
+                         LIMIT :limit""")
+                .param("all", tenant == null)
+                .param("tenant", tenant == null ? "" : tenant.value())
+                .param("first", after == null)
+                .param("afterAt", after == null ? null : toDb(after.occurredAt()))
+                .param("afterTenant", after == null ? "" : after.tenantId().value())
+                .param("afterId", after == null ? null : after.paymentId())
+                .param("limit", limit)
+                .query(PaymentRepository::pending)
                 .list();
     }
 

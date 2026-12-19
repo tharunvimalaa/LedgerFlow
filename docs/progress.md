@@ -5,6 +5,186 @@
 Subphases: 1A domain + persistence · 1B posting · 1C idempotency · 1D reconciliation ·
 1E APIs · 1F LedgerSim · 1G test suite and audit · 1H baseline benchmark.
 
+### 1D: deterministic invoice reconciliation and allocation (2026-12-19), approved with corrections
+
+**Plan as executed**
+1. Domain (no Spring):
+   - `InvoiceSubmission`
+   - `InvoiceCanonicalForm` v1, with `shasum` golden vectors
+   - `CanonicalText`, the encoder now shared with the payment form; the 1C payment golden vectors
+     are unchanged and pass
+   - `ExactMatching`: pure decision rules
+   - `ReconciliationOutcome.Unchanged`
+   - `OperationKeys.review`
+2. Persistence, with no migration (V1 to V4 untouched, no V5; reasons in ADR-0007):
+   - `InvoiceIssuanceService`
+   - `ReconciliationService`: `reconcile`, `reconcileAwaiting`, the bounded `sweep`
+   - `PaymentIntake`
+   - `ReferenceLocks`: advisory lock on the invoice identity
+   - `ReconciliationFaults`: test-only hooks
+   - `EvidenceJson`
+   - `TransientFailures`: which failures may be retried
+   - repository additions:
+     - `InvoiceRepository.insertIfAbsent` and `lockByReference`
+     - `PaymentRepository.findIdsAwaitingInvoice` and `findPendingWork`
+     - `ReconciliationIssueRepository.openIfAbsent`
+3. `BusinessPostingAudit`: 14 → 33 checks. Invoice and allocation journals, the invoice hash in
+   SQL, counters and statuses, states and review items, cross-tenant links, and per-tenant
+   AR / UNAPPLIED_RECEIPTS / CASH / REVENUE balances, all over `numeric`.
+4. ADR-0007; architecture doc updated.
+
+**Requirement → evidence**
+| Requirement | Where it is shown |
+|---|---|
+| 1 idempotent, atomic issuance; canonical hash | `InvoiceIssuanceIT` (created + exact journal lines, identical retry ×3, retry of a partly paid invoice, 3 conflicting variants keep the original and write nothing, other tenant or source independent, crash before the journal rolls back, 16 concurrent identical → 1 CREATED, 12 concurrent conflicting → 1 version kept and 8 CONFLICT); `InvoiceCanonicalFormTest` (7: golden vectors, null due date, every field, length prefixes, stored vs submitted, versions, domain bounds) |
+| 2 exact matching, every case | `ReconciliationIT` (exact, partial, multiple payments, overpayment with residual and evidence, payment against a paid invoice, missing reference, unqualified reference not guessed, other source not matched, identity unchanged); `ExactMatchingTest` (9) |
+| 2 AWAITING_INVOICE; payment before invoice and the reverse | `ReconciliationIT.paymentBeforeInvoice…`, `invoiceBeforePayment…`, oldest-first wake-up |
+| 3 one transaction, lock order, one allocation per pair, repetition has no effect | `ReconciliationRecoveryIT.aCrashMidAllocationRollsEverythingBack` at 5 points; `ReconciliationIT.repeatedReconciliation…` (footprint, including versions, unchanged); `ReconciliationConcurrencyIT` (12 workers on one payment → 1 allocation) |
+| 3 missing-invoice race | `ReconciliationConcurrencyIT`: two deterministic interleavings (each side paused while it holds the lock; the other must block) and 25 racing rounds with no sweep |
+| 3 bounded retries | `ReconciliationConcurrencyIT.aLockTimeoutIsRetriedWithinTheBound`: the lock is held for 7 s; the first attempt times out at 5 s and a retry succeeds |
+| 3 multiple payments racing one invoice | 20 × 700 against 10,000: 14 full, one split 200 / 500, 5 untouched, 15 allocations and journals |
+| 4 crash after ingestion; recovery | `ReconciliationRecoveryIT`: sweep or redelivery after a crash between transactions; crash before any invoice exists; crash after the invoice commits, recovered by the sweep or an issuance retry; bounded, oldest-first sweep in pages of 3; waiting with no invoice is not pending work |
+| 4 rollback after partial allocation work | crash at LOCKS_HELD, ALLOCATION_INSERTED, COUNTERS_UPDATED, JOURNAL_POSTED and BEFORE_COMMIT: footprint, rows and versions unchanged, then the retry succeeds once; a review decision crash also rolls back |
+| 5 independent audit; defects detected | `ReconciliationAuditIT` (21, a fresh database per test): clean baseline with every outcome, then 19 deliberate defects, each with an exact expected set; a duplicate allocation for a pair is refused even with triggers off; balances beyond `Long.MAX_VALUE` (3 × 4e18) audit clean, and +1 minor unit there is detected |
+| 5 cross-tenant isolation | `ReconciliationIT.tenantsNeverMatchEachOther` and `anotherTenantsPaymentCannotBeReconciled`; the audit's cross-tenant check against a tampered link |
+| 6 large deterministic fixture | `SyntheticReconciliationFixtureIT` (see below) |
+
+**Large synthetic fixture.** Fixed seed, 3 tenants, 897 shuffled steps:
+- 276 invoices and 568 business payments
+- identical redeliveries, and duplicates under new event ids
+- missing and unqualified references, and other-source references
+- 43 crashes before matching and 14 before wake-up
+- then one paged sweep
+
+Result: 424 allocations, 112 review items, 84 payments still awaiting. Checks:
+1. global audits clean
+2. matches a Java model computed only from the plan: per-invoice allocated =
+   min(amount, Σ payments naming it), exact sets of AWAITING / MISSING / UNQUALIFIED payments, one
+   payment and journal per business record, and per-tenant UNAPPLIED_RECEIPTS
+3. a second sequential run is identical payment by payment
+4. an 8-thread run matches the order-independent results
+
+**Mutation checks** (temporary edit, targeted suites, restored with SHA-256 verified)
+| Mutation | Result |
+|---|---|
+| M1 no reference lock in matching | caught: both interleaving tests fail. The 25 racing rounds did **not** catch it on that run, so the deterministic tests are the real evidence |
+| M2 no reference lock in issuance | caught: the same 2 tests fail |
+| M3 early "already evaluated" check removed | **survived**, as expected: `ExactMatching` checks the state again on the locked row |
+| M3b that authoritative state check removed | caught: `oneProcessingOfAPayment…` throws on re-evaluation |
+| M4 allocate the whole payment instead of min | caught: `ExactMatchingTest`; with unit tests skipped, 1 failure and 6 errors across `ReconciliationIT` and `ReconciliationConcurrencyIT` |
+| M5 no review item for a residual | caught: 4 `ReconciliationIT` failures, and the fixture's audit (`residuals_without_review`) |
+| M6 every existing invoice identity treated as a replay | caught: 5 `InvoiceIssuanceIT` failures |
+| M7 audit stops comparing payment counters | caught: 3 `ReconciliationAuditIT` failures |
+| M8 audit stops checking that the matched invoice is the referenced one | caught: `detectsAGuessedMatch…` fails |
+
+**Changes to earlier tests** (all because new checks now see more, none weakened)
+- `BusinessPostingAuditIT`: 6 defect tests now also expect the new balance checks they trip.
+  For example, a payment without a receipt also leaves CASH and UNAPPLIED_RECEIPTS off.
+- `MigrationUpgradeIT`: the raw V3 invoice fixture now carries its canonical v1 hash, because
+  the audit now checks invoice hashes. The test still requires both audits to be clean.
+- `ReconciliationTypesTest`: the exhaustive switch includes `Unchanged`.
+- `AllocationConcurrencyIT`: javadoc only (it no longer stands in for the 1D service).
+
+**Checks run** (`./mvnw -B clean verify`)
+Final run: BUILD SUCCESS, 1:57 min.
+| Module | Tests | Failures |
+|---|---|---|
+| domain | 118 (+16: `ExactMatchingTest` 9, `InvoiceCanonicalFormTest` 7) | 0 |
+| persistence unit | 2 (`TransientFailuresTest`) | 0 |
+| persistence integration | 251. New: `ReconciliationIT` 18, `InvoiceIssuanceIT` 12, `ReconciliationConcurrencyIT` 8, `ReconciliationRecoveryIT` 13, `ReconciliationAuditIT` 21, `SyntheticReconciliationFixtureIT` 1. Unchanged counts: RepositoriesIT 10, SchemaConstraintsIT 28, AllocationConcurrencyIT 4, BusinessPostingAuditIT 14, PaymentIngestionConcurrencyIT 14, MigrationUpgradeIT 9, MigrationIT 8, PostingServiceIT 18, IngestionSchemaIT 17, PaymentIngestionIT 25, JournalIntegrityIT 31 | 0 |
+| api | 3 | 0 |
+| **Total** | **374** | **0** |
+
+After every 1D test, the structural `LedgerAudit` (whole database) and the `BusinessPostingAudit`
+(each tenant the test used) must report zero violations. Migrations: `git diff` of
+`db/migration` is empty, and the pinned V1 to V4 SHA-256 values pass.
+
+**Defect found and fixed during verification.** The new retry test showed that PostgreSQL's lock
+timeout (SQLState `55P03`) reaches the code as Spring's `UncategorizedSQLException`, not as a
+`ConcurrencyFailureException`. So the bounded retry never applied to lock timeouts.
+`TransientFailures` now decides by SQLState (`55P03`, `40P01`, `40001`) as well as by exception
+type, and both services use it. `TransientFailuresTest` covers the classification, including
+non-retryable integrity violations.
+
+**Flakiness.** `ReconciliationConcurrencyIT` and `InvoiceIssuanceIT` were run 5 more times after
+the fix; all 5 passed. Before the fix, the retry test failed in all 3 runs that included it, as
+described above. Mutation checks M1 to M8 ran before the retry fix; the fix does not touch the
+code they mutate.
+
+**Review decisions**
+- Invoice conflicts return `CONFLICT` without a durable evidence row: approved for the MVP.
+- Database-level journal enforcement becomes a 1E prerequisite (see "Next").
+
+**Review corrections** (applied before commit)
+1. **No sweep starvation.** `sweep(tenant, limit, cursor)` pages through a pass in the fixed order
+   (occurred_at, tenant_id, id), strictly after the cursor the previous page returned
+   (`BatchReport.next`, null at the end of the pass).
+   - A failing payment is passed over in that pass and keeps its pending state.
+   - It is tried again only in a new pass, so there is never a tight retry loop.
+   - `sweep(tenant, limit)` is the first page.
+2. **Structured failures.** `BatchReport.failures` lists `Failure` entries: tenant, payment,
+   `FailureKind`, `retryable`, SQLState, exception type, message. The kinds are
+   `RETRIES_EXHAUSTED` and `TRANSIENT_DATABASE_ERROR` (retryable), and `INTEGRITY_VIOLATION`,
+   `INVARIANT_VIOLATION` and `UNEXPECTED` (not retryable). Classification is in `TransientFailures`.
+3. **Conflicts never reconcile.** `PaymentIntake` reconciles only after ACCEPTED (new or replayed)
+   and DUPLICATE_PAYMENT. PAYMENT_CONFLICT and EVENT_CONFLICT return no reconciliation outcome.
+4. **Tests.** New `ReconciliationFailureIT` (5); `TransientFailuresTest` +3.
+   - A permanently failing oldest payment, with page size 1: the 3 later payments are all
+     reconciled in the same pass, the failure is attempted once per pass, it stays pending with no
+     effect, and it is recovered once the defect is gone. Also: a failure in the middle of a page
+     does not stop the rest of that page.
+   - Retry exhaustion: another transaction holds an uncommitted journal under the allocation's key.
+     The lock timeout is 300 ms here, through a package-private constructor; production stays at 5 s.
+     Each of the 3 attempts writes the allocation row and both counters, then times out (55P03).
+     Afterwards the footprint, versions, payment and invoice are unchanged, with no allocation,
+     journal or review item. The sweep reports `RETRIES_EXHAUSTED` (retryable), and recovery then
+     allocates exactly once.
+   - Conflicting deliveries: the original payment is pending after a crash. A PAYMENT_CONFLICT, an
+     EVENT_CONFLICT and their replays all return no reconciliation outcome and create no
+     allocation. The sweep then matches the original for its own amount. A legitimate duplicate
+     under a new event id may still recover the pending payment.
+   - Test-only hooks: `ReconciliationFaults` gained `ATTEMPT_STARTED` and a payment-aware overload.
+   - The fixture's recovery pass now pages with the cursor.
+5. **ADR-0007 accepted.** It now records that replaying an issuance never duplicates the invoice
+   or its journal, but may legitimately finish pending wake-up work. It also records the
+   conflict-delivery rule, the cursor and the failure kinds.
+
+**Mutation checks of the corrections** (temporary edit, restored, SHA-256 verified)
+- N1 the sweep ignores the cursor → the starvation test fails (the pass never gets past the
+  failing payment).
+- N2 conflicts start reconciliation → the conflict test fails.
+- N3 exhaustion classified as non-retryable → the exhaustion test fails.
+
+**Final verification** (`./mvnw -B clean verify`: BUILD SUCCESS, 2:00 min)
+| Module | Tests | Failures |
+|---|---|---|
+| domain | 118 | 0 |
+| persistence unit | 5 | 0 |
+| persistence integration | 256 (+5 `ReconciliationFailureIT`) | 0 |
+| api | 3 | 0 |
+| **Total** | **382** | **0** |
+
+`ReconciliationFailureIT` and `ReconciliationConcurrencyIT` were run 3 more times; all 3 passed.
+Migrations: `git diff` of `db/migration` is empty (V1 to V4 unchanged, no V5).
+
+**Known limitations**
+- Reconciliation runs synchronously after ingestion, in its own transaction. Stage 2 moves it onto
+  workers.
+- NEEDS_REVIEW is terminal in 1D. Resolving review items, refunds and manual allocation come later.
+- Still open from earlier stages: the Mockito agent warning (1G), the local Compose database still
+  at V1, and separate runtime and migration roles (a 1E prerequisite).
+- No REST endpoint, frontend, Kafka, refund or performance work was added (scope).
+
+**Next: 1E (not started). Prerequisite before any 1E work:**
+- A new migration adding deferred, database-level enforcement of:
+  - issuance journal completeness: every invoice has its exact INVOICE_ISSUED journal at commit
+  - allocation journal completeness: every allocation has its exact ALLOCATION journal at commit
+  - exact posting correctness: accounts, sides and amounts
+  - matching integrity: an allocation links a payment only to the invoice its source-qualified
+    reference names, in the same tenant
+- The existing test fixtures are adapted without weakening any constraint.
+- Then the separate runtime and migration roles, as already noted.
+
 ### 1C: transactional, idempotent payment ingestion (2026-12-19), approved with corrections
 
 **Plan as executed**
@@ -127,7 +307,7 @@ unresolved-event audit, and the service owning its transaction.
   tampering, and that the unique indexes still hold.
 - Still open from 1B: Mockito agent warning (1G), the local Compose database is still at V1, and
   separate runtime and migration roles are a 1E prerequisite.
-- No REST endpoint, Kafka, matching or allocation was added (scope). Next: 1D, not started.
+- No REST endpoint, Kafka, matching or allocation was added (scope).
 
 ### 1B: double-entry posting engine (2026-12-18), approved with corrections
 

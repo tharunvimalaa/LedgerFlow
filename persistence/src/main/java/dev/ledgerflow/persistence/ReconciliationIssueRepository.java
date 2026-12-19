@@ -54,6 +54,31 @@ public class ReconciliationIssueRepository {
     }
 
     /**
+     * Inserts the review item unless its operation key (or an open item for the same payment and
+     * reason) already exists. Returns true if this call inserted it.
+     */
+    boolean openIfAbsent(ReconciliationIssue issue) {
+        return jdbc.sql("""
+                INSERT INTO reconciliation_exceptions (id, tenant_id, payment_id, invoice_source, invoice_ref, reason_code,
+                                                       evidence_json, status, operation_key, created_at, resolved_at)
+                VALUES (:id, :tenant, :payment, :invoiceSource, :invoiceRef, :reason, CAST(:evidence AS jsonb),
+                        :status, :key, :created, :resolved)
+                ON CONFLICT DO NOTHING""")
+                .param("id", issue.id())
+                .param("tenant", issue.tenantId().value())
+                .param("payment", issue.paymentId())
+                .param("invoiceSource", invoiceSource(issue.invoiceRef()))
+                .param("invoiceRef", invoiceExternalRef(issue.invoiceRef()))
+                .param("reason", issue.reason().name())
+                .param("evidence", issue.evidenceJson())
+                .param("status", issue.status().name())
+                .param("key", issue.operationKey())
+                .param("created", toDb(issue.createdAt()))
+                .param("resolved", toDb(issue.resolvedAt()))
+                .update() == 1;
+    }
+
+    /**
      * Opens the review item for a recorded ingestion conflict, unless one already exists: either
      * for this conflict (same operation key), or an open item for the same payment and reason (the
      * V2 one-open-per-payment-and-reason index). Every conflict row stays individually visible in

@@ -30,12 +30,29 @@ public class InvoiceRepository {
         this.jdbc = Objects.requireNonNull(jdbc);
     }
 
+    private static final String INSERT = """
+            INSERT INTO invoices (id, tenant_id, source, external_ref, amount_minor, currency, issued_at, due_at,
+                                  allocated_minor, status, version, payload_hash)
+            VALUES (:id, :tenant, :source, :ref, :amount, :currency, :issued, :due,
+                    :allocated, :status, :version, :hash)""";
+
     public void insert(Invoice invoice) {
-        jdbc.sql("""
-                INSERT INTO invoices (id, tenant_id, source, external_ref, amount_minor, currency, issued_at, due_at,
-                                      allocated_minor, status, version, payload_hash)
-                VALUES (:id, :tenant, :source, :ref, :amount, :currency, :issued, :due,
-                        :allocated, :status, :version, :hash)""")
+        bind(jdbc.sql(INSERT), invoice).update();
+    }
+
+    /**
+     * Claims the invoice identity (tenant, source, externalRef). Blocks on a concurrent uncommitted
+     * insert of the same identity until it ends. Enforced by the unique key, not a prior lookup.
+     *
+     * @return true if this call inserted the invoice
+     */
+    boolean insertIfAbsent(Invoice invoice) {
+        return bind(jdbc.sql(INSERT + " ON CONFLICT (tenant_id, source, external_ref) DO NOTHING"), invoice)
+                .update() == 1;
+    }
+
+    private static JdbcClient.StatementSpec bind(JdbcClient.StatementSpec spec, Invoice invoice) {
+        return spec
                 .param("id", invoice.id())
                 .param("tenant", invoice.tenantId().value())
                 .param("source", invoice.source())
@@ -47,8 +64,22 @@ public class InvoiceRepository {
                 .param("allocated", invoice.allocated().amountMinor())
                 .param("status", invoice.status().name())
                 .param("version", invoice.version())
-                .param("hash", invoice.payloadHash().bytes())
-                .update();
+                .param("hash", invoice.payloadHash().bytes());
+    }
+
+    /** Reads and row-locks the invoice a qualified reference names, if it exists in this tenant. */
+    public Optional<Invoice> lockByReference(TenantId tenant, InvoiceReference reference) {
+        if (!reference.isQualified()) {
+            throw new IllegalArgumentException("unqualified invoice references are never matched: " + reference);
+        }
+        return jdbc.sql("SELECT " + COLUMNS + """
+                         FROM invoices WHERE tenant_id = :tenant AND source = :source AND external_ref = :ref
+                        FOR UPDATE""")
+                .param("tenant", tenant.value())
+                .param("source", reference.source())
+                .param("ref", reference.externalRef())
+                .query(InvoiceRepository::map)
+                .optional();
     }
 
     public Optional<Invoice> findById(TenantId tenant, UUID id) {

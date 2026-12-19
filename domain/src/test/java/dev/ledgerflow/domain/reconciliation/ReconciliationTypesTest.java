@@ -51,6 +51,7 @@ class ReconciliationTypesTest {
             case ReconciliationOutcome.AwaitingInvoice a -> "awaiting";
             case ReconciliationOutcome.NeedsReview n -> "review";
             case ReconciliationOutcome.Duplicate d -> "duplicate";
+            case ReconciliationOutcome.Unchanged u -> "unchanged";
         };
         assertThat(label).isEqualTo("duplicate");
     }

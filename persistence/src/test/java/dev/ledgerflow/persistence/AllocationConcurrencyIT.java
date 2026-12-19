@@ -30,9 +30,10 @@ import org.springframework.dao.DataAccessException;
 import org.springframework.transaction.TransactionException;
 
 /**
- * Many payments racing to allocate against one invoice. The test harness here is a minimal stand-in
- * for the Stage 1D allocation service; the point is what the database guarantees under contention,
- * including for naive code that takes no locks at all.
+ * Many payments racing to allocate against one invoice, written directly against the repositories.
+ * The point is what the database guarantees under contention, including for naive code that takes
+ * no locks at all. The Stage 1D service itself ({@link ReconciliationService}) is raced in
+ * {@code ReconciliationConcurrencyIT}.
  */
 class AllocationConcurrencyIT extends PostgresTestSupport {
 

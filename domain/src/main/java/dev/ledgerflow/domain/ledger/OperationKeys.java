@@ -1,6 +1,7 @@
 package dev.ledgerflow.domain.ledger;
 
 import dev.ledgerflow.domain.common.Identifiers;
+import dev.ledgerflow.domain.reconciliation.ExceptionReason;
 import java.util.UUID;
 
 /**
@@ -36,6 +37,11 @@ public final class OperationKeys {
     /** One review item per recorded ingestion conflict (identity reuse with different content). */
     public static String ingestConflict(UUID conflictId) {
         return "ingest-conflict/" + conflictId;
+    }
+
+    /** One review item per payment and reason: a payment is evaluated into review at most once. */
+    public static String review(UUID paymentId, ExceptionReason reason) {
+        return "review/" + paymentId + "/" + reason.name();
     }
 
     /** A journal is compensated at most once. */

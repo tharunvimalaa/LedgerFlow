@@ -124,7 +124,10 @@ class BusinessPostingAuditIT extends PostgresTestSupport {
         new PaymentRepository(db).insert(payment("pay-9", 50)); // buggy writer: no journal, no delivery
         assertThat(violations()).containsExactlyInAnyOrderEntriesOf(Map.of(
                 "payments_missing_receipt_journal", 1L,
-                "payments_without_exactly_one_accepted_event", 1L));
+                "payments_without_exactly_one_accepted_event", 1L,
+                // 1D balance checks see the same defect: cash received with no receipt posted.
+                "cash_balance_off", 1L,
+                "unapplied_receipts_balance_off", 1L));
     }
 
     @Test
@@ -147,7 +150,10 @@ class BusinessPostingAuditIT extends PostgresTestSupport {
         // ... so link it with triggers off, and the audit must still catch the wrong accounts.
         tamper("UPDATE payment_ingest SET status = 'PROCESSED', result_code = 'PAYMENT_ACCEPTED', payment_id = '"
                 + p.id() + "', journal_id = '" + wrong.id() + "' WHERE id = '" + e.id() + "'");
-        assertThat(violations()).containsExactlyInAnyOrderEntriesOf(Map.of("payment_receipt_journals_incorrect", 1L));
+        assertThat(violations()).containsExactlyInAnyOrderEntriesOf(Map.of(
+                "payment_receipt_journals_incorrect", 1L,
+                "revenue_balance_off", 1L,
+                "unapplied_receipts_balance_off", 1L));
     }
 
     @Test
@@ -155,7 +161,10 @@ class BusinessPostingAuditIT extends PostgresTestSupport {
         tamper("UPDATE journal_lines SET debit_minor = CASE WHEN debit_minor > 0 THEN 99 ELSE 0 END,"
                 + " credit_minor = CASE WHEN credit_minor > 0 THEN 99 ELSE 0 END"
                 + " WHERE journal_id = (SELECT journal_id FROM payment_ingest WHERE event_id = 'evt-1')");
-        assertThat(violations()).containsExactlyInAnyOrderEntriesOf(Map.of("payment_receipt_journals_incorrect", 1L));
+        assertThat(violations()).containsExactlyInAnyOrderEntriesOf(Map.of(
+                "payment_receipt_journals_incorrect", 1L,
+                "cash_balance_off", 1L,
+                "unapplied_receipts_balance_off", 1L));
         assertThat(new LedgerAudit(db).run().nonZero()).as("still balanced; only the seal total disagrees")
                 .containsOnlyKeys("seal_metadata_mismatch");
     }
@@ -166,7 +175,9 @@ class BusinessPostingAuditIT extends PostgresTestSupport {
         tx.executeWithoutResult(s -> posting.postPaymentReceived(ghost));
         assertThat(violations()).containsExactlyInAnyOrderEntriesOf(Map.of(
                 "orphaned_payment_receipt_journals", 1L,
-                "receipt_journals_not_linked_to_one_accepted_event", 1L));
+                "receipt_journals_not_linked_to_one_accepted_event", 1L,
+                "cash_balance_off", 1L,
+                "unapplied_receipts_balance_off", 1L));
     }
 
     @Test
@@ -179,7 +190,9 @@ class BusinessPostingAuditIT extends PostgresTestSupport {
         tx.executeWithoutResult(s -> posting.post(rogue));
         assertThat(violations()).containsExactlyInAnyOrderEntriesOf(Map.of(
                 "orphaned_payment_receipt_journals", 1L,
-                "receipt_journals_not_linked_to_one_accepted_event", 1L));
+                "receipt_journals_not_linked_to_one_accepted_event", 1L,
+                "cash_balance_off", 1L,
+                "unapplied_receipts_balance_off", 1L));
     }
 
     // ---- tampered business records ------------------------------------------------------------
@@ -189,7 +202,9 @@ class BusinessPostingAuditIT extends PostgresTestSupport {
         tamper("UPDATE payments SET amount_minor = 101, unapplied_minor = 101 WHERE payment_ref = 'pay-1'");
         assertThat(violations()).containsExactlyInAnyOrderEntriesOf(Map.of(
                 "payment_hash_mismatch", 1L,
-                "payment_receipt_journals_incorrect", 1L));
+                "payment_receipt_journals_incorrect", 1L,
+                "cash_balance_off", 1L,
+                "unapplied_receipts_balance_off", 1L));
     }
 
     @Test

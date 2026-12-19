@@ -1,8 +1,8 @@
 package dev.ledgerflow.domain.payment;
 
+import dev.ledgerflow.domain.common.CanonicalText;
 import dev.ledgerflow.domain.common.Identifiers;
 import dev.ledgerflow.domain.common.TenantId;
-import dev.ledgerflow.domain.common.Timestamps;
 import dev.ledgerflow.domain.invoice.InvoiceReference;
 import dev.ledgerflow.domain.money.Money;
 import java.time.Instant;
@@ -35,25 +35,18 @@ public record PaymentSubmission(
     public static final int SCHEMA_VERSION_1 = 1;
     public static final String TYPE = "payment.received";
 
-    /** Canonical timestamps are rendered with a four-digit year; PostgreSQL agrees on this range. */
-    static final Instant EARLIEST = Instant.parse("1970-01-01T00:00:00Z");
-    static final Instant LATEST = Instant.parse("9999-12-31T23:59:59.999999Z");
-
     public PaymentSubmission {
         Objects.requireNonNull(tenantId, "tenantId");
         Identifiers.requireSource(source);
         Identifiers.requireReference("eventId", eventId);
         Identifiers.requireReference("paymentRef", paymentRef);
         Objects.requireNonNull(amount, "amount");
-        Timestamps.requireMicros("occurredAt", occurredAt);
+        CanonicalText.requireCanonicalInstant("occurredAt", occurredAt);
         if (schemaVersion != SCHEMA_VERSION_1) {
             throw new IllegalArgumentException("unsupported payment event schema version " + schemaVersion);
         }
         if (!amount.isPositive()) {
             throw new IllegalArgumentException("payment amount must be positive");
-        }
-        if (occurredAt.isBefore(EARLIEST) || occurredAt.isAfter(LATEST)) {
-            throw new IllegalArgumentException("occurredAt must be between " + EARLIEST + " and " + LATEST);
         }
     }
 

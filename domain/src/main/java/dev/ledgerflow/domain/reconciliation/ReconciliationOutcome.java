@@ -3,12 +3,13 @@ package dev.ledgerflow.domain.reconciliation;
 import dev.ledgerflow.domain.invoice.InvoiceReference;
 import dev.ledgerflow.domain.invoice.InvoiceStatus;
 import dev.ledgerflow.domain.money.Money;
+import dev.ledgerflow.domain.payment.ReconciliationState;
 import java.util.Objects;
 import java.util.UUID;
 
 /**
- * Result of evaluating one payment event. Exhaustive: callers switch over every case.
- * {@link #code()} is the stable value stored in {@code payment_ingest.result_code} and returned by the API.
+ * Result of reconciling one payment (1D). Exhaustive: callers switch over every case.
+ * {@link #code()} is a stable outcome code for results and logs.
  */
 public sealed interface ReconciliationOutcome {
 
@@ -66,6 +67,20 @@ public sealed interface ReconciliationOutcome {
         @Override
         public String code() {
             return "NEEDS_REVIEW_" + reason.name();
+        }
+    }
+
+    /** The payment was already evaluated to {@code state}; a repeated attempt had no effect. */
+    record Unchanged(UUID paymentId, ReconciliationState state)
+            implements ReconciliationOutcome {
+        public Unchanged {
+            Objects.requireNonNull(paymentId, "paymentId");
+            Objects.requireNonNull(state, "state");
+        }
+
+        @Override
+        public String code() {
+            return "UNCHANGED_" + state.name();
         }
     }
 

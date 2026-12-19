@@ -1,14 +1,11 @@
 package dev.ledgerflow.domain.payment;
 
+import dev.ledgerflow.domain.common.CanonicalText;
 import dev.ledgerflow.domain.common.PayloadHash;
 import dev.ledgerflow.domain.common.TenantId;
-import dev.ledgerflow.domain.common.Timestamps;
 import dev.ledgerflow.domain.invoice.InvoiceReference;
 import dev.ledgerflow.domain.money.Money;
-import java.nio.charset.StandardCharsets;
 import java.time.Instant;
-import java.time.ZoneOffset;
-import java.time.format.DateTimeFormatter;
 
 /**
  * Deterministic, versioned canonical forms of a payment event, and their SHA-256 hashes (ADR-0006).
@@ -23,7 +20,7 @@ import java.time.format.DateTimeFormatter;
  *       It excludes only the receipt time, which the receiver assigns.</li>
  * </ul>
  *
- * <p>Canonical form, version 1. The text is UTF-8; each line ends with {@code \n}:
+ * <p>Canonical form, version 1 (built with {@link CanonicalText}). The text is UTF-8; each line ends with {@code \n}:
  * <pre>
  *   ledgerflow.payment            (or ledgerflow.payment-event for the event hash)
  *   v=1
@@ -43,9 +40,6 @@ public final class PaymentCanonicalForm {
 
     public static final int V1 = 1;
     public static final int CURRENT_VERSION = V1;
-
-    private static final DateTimeFormatter TIMESTAMP =
-            DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss.SSSSSS'Z'").withZone(ZoneOffset.UTC);
 
     private PaymentCanonicalForm() {
     }
@@ -69,7 +63,7 @@ public final class PaymentCanonicalForm {
 
     public static String eventCanonical(int version, PaymentSubmission s) {
         requireSupported(version);
-        return new Builder("ledgerflow.payment-event", version)
+        return CanonicalText.begin("ledgerflow.payment-event", version)
                 .field("type", PaymentSubmission.TYPE)
                 .field("schema_version", Integer.toString(s.schemaVersion()))
                 .field("tenant_id", s.tenantId().value())
@@ -80,8 +74,8 @@ public final class PaymentCanonicalForm {
                 .field("invoice_ref", s.invoiceRef() == null ? null : s.invoiceRef().externalRef())
                 .field("amount_minor", Long.toString(s.amount().amountMinor()))
                 .field("currency", s.amount().currency().name())
-                .field("occurred_at", timestamp(s.occurredAt()))
-                .toString();
+                .field("occurred_at", CanonicalText.timestamp(s.occurredAt()))
+                .build();
     }
 
     public static PayloadHash eventHash(int version, PaymentSubmission s) {
@@ -95,7 +89,7 @@ public final class PaymentCanonicalForm {
     private static String business(int version, TenantId tenant, String source, String paymentRef,
                                    InvoiceReference invoiceRef, Money amount, Instant occurredAt) {
         requireSupported(version);
-        return new Builder("ledgerflow.payment", version)
+        return CanonicalText.begin("ledgerflow.payment", version)
                 .field("tenant_id", tenant.value())
                 .field("source", source)
                 .field("payment_ref", paymentRef)
@@ -103,46 +97,13 @@ public final class PaymentCanonicalForm {
                 .field("invoice_ref", invoiceRef == null ? null : invoiceRef.externalRef())
                 .field("amount_minor", Long.toString(amount.amountMinor()))
                 .field("currency", amount.currency().name())
-                .field("occurred_at", timestamp(occurredAt))
-                .toString();
-    }
-
-    /** UTC, exactly six fractional digits. Sub-microsecond values are rejected, never truncated. */
-    static String timestamp(Instant instant) {
-        Timestamps.requireMicros("timestamp", instant);
-        if (instant.isBefore(PaymentSubmission.EARLIEST) || instant.isAfter(PaymentSubmission.LATEST)) {
-            throw new IllegalArgumentException("timestamp outside the canonical range: " + instant);
-        }
-        return TIMESTAMP.format(instant);
+                .field("occurred_at", CanonicalText.timestamp(occurredAt))
+                .build();
     }
 
     private static void requireSupported(int version) {
         if (!isSupported(version)) {
             throw new IllegalArgumentException("unsupported canonical hash version " + version);
-        }
-    }
-
-    private static final class Builder {
-        private final StringBuilder out = new StringBuilder(256);
-
-        Builder(String domain, int version) {
-            out.append(domain).append('\n').append("v=").append(version).append('\n');
-        }
-
-        Builder field(String name, String value) {
-            out.append(name).append('=');
-            if (value == null) {
-                out.append('~');
-            } else {
-                out.append(value.getBytes(StandardCharsets.UTF_8).length).append(':').append(value);
-            }
-            out.append('\n');
-            return this;
-        }
-
-        @Override
-        public String toString() {
-            return out.toString();
         }
     }
 }
