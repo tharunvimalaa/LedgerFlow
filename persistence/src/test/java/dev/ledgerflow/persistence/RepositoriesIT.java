@@ -9,11 +9,7 @@ import dev.ledgerflow.domain.common.TenantId;
 import dev.ledgerflow.domain.invoice.Invoice;
 import dev.ledgerflow.domain.invoice.InvoiceReference;
 import dev.ledgerflow.domain.invoice.InvoiceStatus;
-import dev.ledgerflow.domain.ledger.AccountCode;
 import dev.ledgerflow.domain.ledger.Allocation;
-import dev.ledgerflow.domain.ledger.JournalKind;
-import dev.ledgerflow.domain.ledger.JournalLine;
-import dev.ledgerflow.domain.ledger.JournalTransaction;
 import dev.ledgerflow.domain.money.CurrencyCode;
 import dev.ledgerflow.domain.money.Money;
 import dev.ledgerflow.domain.payment.Payment;
@@ -23,7 +19,6 @@ import dev.ledgerflow.domain.payment.ReconciliationState;
 import dev.ledgerflow.domain.reconciliation.ExceptionReason;
 import dev.ledgerflow.domain.reconciliation.ReconciliationIssue;
 import java.time.Instant;
-import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataIntegrityViolationException;
 
@@ -37,7 +32,6 @@ class RepositoriesIT extends PostgresTestSupport {
     private final PaymentRepository payments = new PaymentRepository(JDBC);
     private final PaymentEventRepository events = new PaymentEventRepository(JDBC);
     private final AllocationRepository allocations = new AllocationRepository(JDBC);
-    private final JournalRepository journals = new JournalRepository(JDBC);
     private final ReconciliationIssueRepository issues = new ReconciliationIssueRepository(JDBC);
 
     private static Money usd(long minor) {
@@ -169,32 +163,6 @@ class RepositoriesIT extends PostgresTestSupport {
         assertThat(allocations.findByOperationKey(t, alloc.operationKey())).contains(alloc);
         assertThat(allocations.findByInvoice(t, inv.id())).containsExactly(alloc);
         assertThat(allocations.findByPayment(t, pay.id())).containsExactly(alloc);
-    }
-
-    @Test
-    void journalRoundTripPreservesLines() {
-        TenantId t = newTenant();
-        JournalTransaction j = new JournalTransaction(Ids.newId(), t, "invoice/billing/inv-1", JournalKind.INVOICE_ISSUED,
-                CurrencyCode.USD, null, T0, List.of(
-                JournalLine.debit(1, AccountCode.ACCOUNTS_RECEIVABLE, usd(125_000)),
-                JournalLine.credit(2, AccountCode.REVENUE, usd(125_000))));
-        TX.executeWithoutResult(s -> journals.insert(j));
-
-        assertThat(journals.findById(t, j.id())).contains(j);
-        assertThat(journals.findByOperationKey(t, "invoice/billing/inv-1")).contains(j);
-        assertThat(journals.findById(newTenant(), j.id())).isEmpty();
-    }
-
-    @Test
-    void duplicateJournalOperationKeyIsRejected() {
-        TenantId t = newTenant();
-        List<JournalLine> lines = List.of(JournalLine.debit(1, AccountCode.CASH, usd(1)),
-                JournalLine.credit(2, AccountCode.UNAPPLIED_RECEIPTS, usd(1)));
-        TX.executeWithoutResult(s -> journals.insert(
-                new JournalTransaction(Ids.newId(), t, "op-1", JournalKind.PAYMENT_RECEIVED, CurrencyCode.USD, null, T0, lines)));
-        assertThatThrownBy(() -> TX.executeWithoutResult(s -> journals.insert(
-                new JournalTransaction(Ids.newId(), t, "op-1", JournalKind.PAYMENT_RECEIVED, CurrencyCode.USD, null, T0, lines))))
-                .isInstanceOf(DataIntegrityViolationException.class);
     }
 
     @Test

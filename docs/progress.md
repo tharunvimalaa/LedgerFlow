@@ -5,7 +5,95 @@
 Subphases: 1A domain + persistence · 1B posting · 1C idempotency · 1D reconciliation ·
 1E APIs · 1F LedgerSim · 1G test suite and audit · 1H baseline benchmark.
 
-### 1A: domain model and persistence (2026-12-18), approved
+### 1B: double-entry posting engine (2026-12-18), approved with corrections
+
+**Plan as executed**
+1. Domain (no Spring): `OperationKeys`, `Postings` (three business journals plus exact-inverse
+   compensation), `JournalTransaction.sameContentAs`, `JournalConflictException`.
+2. `V3__journal_sealing.sql`: unsealed insert, validated seal, commit-time sealed check,
+   insert-only lines, no mutation after sealing, compensation exact-inverse check.
+3. `PostingService` (mandatory caller transaction, idempotent through `ON CONFLICT`, package-private
+   `post` and `compensate`), `PostingResult`, row-locking `lockById` on invoices and payments, and
+   `LedgerAudit` (14 independent SQL checks).
+4. `MigrationIT` now also pins the V2 SHA-256 (committed in bcc76f6). ADR-0005.
+
+**Checks run** (`./mvnw -B clean verify`: BUILD SUCCESS, 22.9 s, 184 tests, 0 failures)
+| Suite | Tests | Covers |
+|---|---|---|
+| Domain unit tests | 84 | incl. `PostingsTest` (8): lines of all three operations, exact inverse, no compensating a compensation, key determinism and length limits |
+| `JournalIntegrityIT` | 31 | Raw SQL bypass attempts on: sealing metadata, unsealed commit, empty, single-line, unbalanced, gapped and overflowing journals, sealing editing other columns, mutation and append after sealing, delete and truncate, keys and tenants, compensation (wrong amount, sides, account or line count; duplicate; of a compensation; unsealed original; cross-tenant) |
+| `PostingServiceIT` | 18 | Correct entries and account balances, no transaction → refused, caller rollback, rollback after partial posting, crash between header and lines, identical repost, conflicting repost, concurrent duplicate keys (8 threads → 1 posted, 7 already posted), concurrent conflicting keys, compensation exact and idempotent, cross-tenant and duplicate compensation |
+| `AllocationConcurrencyIT` | 4 | 20 payments racing for a 10,000-cent invoice: with locks, exactly 10 apply and the invoice is PAID; optimistic without locks and blind SQL increments both end with no over-allocation and no drift; retry has no second effect |
+| `MigrationIT`, `SchemaConstraintsIT`, `RepositoriesIT` | 8, 26, 10 | as in 1A; 4 journal and 2 repository tests moved to the 1B suites because V3 now requires sealing |
+| `ApiHealthIT` | 3 | unchanged |
+
+Every 1B integration test also runs `LedgerAudit` afterwards and requires all 14 checks to be zero.
+
+**Additional verification**
+- Mutation check: I disabled the V3 balance check and the commit-time sealed check in a temporary
+  copy. `unbalancedJournalIsRejected` and `unsealedJournalCannotCommit` failed as they should, and
+  V3 was then restored byte for byte (hash verified).
+- Flakiness: `AllocationConcurrencyIT` and `PostingServiceIT` ran 5 extra times; all 5 passed.
+
+**Issues found and fixed during 1B**
+- `-Werror` rejected a trailing space inside a SQL text block in `JournalRepository`.
+- A partial `mvn install` left a stale `dev/ledgerflow` artifact in `~/.m2`. I removed it and now
+  build only through the reactor (`-pl … -am`).
+
+**Review corrections (applied before commit)**
+1. `UNIQUE (tenant_id, payment_id, invoice_id)` on allocations in V3
+   (`allocations_one_per_payment_invoice`). Raw-SQL test: a second allocation for the same pair
+   under a different operation key is rejected; the same pair in another tenant is independent.
+   The operation-key test now uses a different invoice so it isolates that one constraint.
+2. V3 upgrade safeguard: refuses (schema left at V2) if V2 journals or lines exist, or if
+   duplicate (payment, invoice) allocations exist. `MigrationUpgradeIT` runs 4 scenarios, each in
+   its own disposable container. V1 and V2 are unchanged.
+3. `LedgerAudit` scope documented as structural only (ADR-0005). Business-posting audits added
+   to the 1C and 1D acceptance criteria below.
+4. Shared database account documented (ADR-0003). Separate migration and runtime roles are
+   scheduled as a 1E prerequisite below.
+5. Final V3 SHA-256 `c03fa2217a31106bbb258adaeec691afbcca6f5b9ded1ac29f837a721dcfdd1a` pinned in `MigrationIT`.
+
+**Final verification after corrections** (`./mvnw -B clean verify`: BUILD SUCCESS, 31.3 s)
+| Module | Tests | Failures |
+|---|---|---|
+| domain | 84 | 0 |
+| persistence | 103 (RepositoriesIT 10, SchemaConstraintsIT 28, AllocationConcurrencyIT 4, MigrationUpgradeIT 4, MigrationIT 8, PostingServiceIT 18, JournalIntegrityIT 31) | 0 |
+| api | 3 | 0 |
+| **Total** | **190** | **0** |
+
+**Known limitations / open points for review**
+- Compensation is internal only. No refund or allocation-reversal flow exists (by design, ADR-0005).
+- The allocation logic in `AllocationConcurrencyIT` is a test harness. The production allocation
+  service comes in 1D and must use the same lock order (invoice, then payment).
+- PostgreSQL superusers can bypass triggers. The guarantees target application code.
+- The Mockito dynamic-agent warning is still printed (scheduled for 1G).
+- The local Compose database is still at V1. V2 and V3 are applied only in test containers.
+
+### Acceptance criteria carried forward from the 1B review
+
+**1C (idempotent ingestion) must also add, run after every relevant test and benchmark:**
+- Missing journals: every payment has exactly one PAYMENT_RECEIVED journal, under key
+  `payment-received/{source}/{ref}`.
+- Incorrect amounts or accounts: that journal debits CASH and credits UNAPPLIED_RECEIPTS for
+  exactly the payment amount.
+- Orphaned journals: every PAYMENT_RECEIVED journal belongs to an existing payment.
+- Duplicate and conflicting events produce no additional journal.
+
+**1D (reconciliation and allocation) must also add:**
+- Missing journals: every invoice has one INVOICE_ISSUED journal (AR debit, revenue credit,
+  invoice amount), and every allocation has one ALLOCATION journal (unapplied-receipts debit,
+  AR credit, allocation amount).
+- Orphaned journals: no INVOICE_ISSUED or ALLOCATION journal without its business record.
+- Incorrect invoice allocations: per invoice, allocated_minor = sum of its allocation rows =
+  sum of ALLOCATION journal credits to AR for that invoice. AR balance per tenant = sum of invoice
+  amounts − sum of allocations. UNAPPLIED_RECEIPTS balance = sum of payments' unapplied_minor.
+
+**1E prerequisite (before exposing business APIs):**
+- Separate database roles: a migration owner role and a restricted runtime role (no DDL, no
+  TRUNCATE, no ownership). Tests prove the runtime role cannot disable triggers or mutate the ledger.
+
+### 1A: domain model and persistence (2026-12-18), approved (commit bcc76f6)
 
 **Plan as executed**
 1. Immutable domain records with constructor-validated invariants.

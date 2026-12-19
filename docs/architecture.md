@@ -35,7 +35,12 @@ flowchart TD
 Correctness never depends on the broker: duplicate prevention lives in PostgreSQL unique keys and
 atomic writes (outbox + idempotent consumer). Kafka delivery is at-least-once.
 
-## What exists now (Stage 1A)
+## What exists now (Stage 1B, under review)
+
+Additions in 1B: `Postings` (domain), migration V3 (journal sealing, ADR-0005), `PostingService`
+(posts in the caller's transaction, idempotent) and `LedgerAudit` (independent SQL audit).
+
+## Stage 1A baseline
 
 | Piece | State |
 |---|---|

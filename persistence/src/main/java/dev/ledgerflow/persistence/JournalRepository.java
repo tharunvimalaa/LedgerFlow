@@ -15,6 +15,7 @@ import dev.ledgerflow.domain.money.CurrencyCode;
 import dev.ledgerflow.domain.money.Money;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -22,8 +23,8 @@ import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
 /**
- * Low-level journal storage. Stage 1B puts a transactional posting service in front of it; nothing
- * else should call {@link #insert} directly.
+ * Low-level journal storage, following the V3 lifecycle: insert header unsealed, insert lines,
+ * seal. Write methods are package-private: {@link PostingService} is the only writer.
  */
 public class JournalRepository {
 
@@ -33,11 +34,18 @@ public class JournalRepository {
         this.jdbc = Objects.requireNonNull(jdbc);
     }
 
-    /** Inserts header and lines. Must run inside a transaction so a partial journal can never commit. */
-    public void insert(JournalTransaction journal) {
-        jdbc.sql("""
+    /**
+     * Inserts the unsealed header unless the tenant already has this operation key.
+     * With a concurrent uncommitted insert of the same key, PostgreSQL blocks until that
+     * transaction ends, then either inserts (it rolled back) or does nothing (it committed).
+     *
+     * @return true if this call inserted the header
+     */
+    boolean insertHeaderIfAbsent(JournalTransaction journal) {
+        return jdbc.sql("""
                 INSERT INTO journal_transactions (id, tenant_id, operation_key, kind, currency, reverses_journal_id, created_at)
-                VALUES (:id, :tenant, :key, :kind, :currency, :reverses, :created)""")
+                VALUES (:id, :tenant, :key, :kind, :currency, :reverses, :created)
+                ON CONFLICT (tenant_id, operation_key) DO NOTHING""")
                 .param("id", journal.id())
                 .param("tenant", journal.tenantId().value())
                 .param("key", journal.operationKey())
@@ -45,7 +53,10 @@ public class JournalRepository {
                 .param("currency", journal.currency().name())
                 .param("reverses", journal.reversesJournalId())
                 .param("created", toDb(journal.createdAt()))
-                .update();
+                .update() == 1;
+    }
+
+    void insertLines(JournalTransaction journal) {
         for (JournalLine line : journal.lines()) {
             jdbc.sql("""
                     INSERT INTO journal_lines (tenant_id, journal_id, line_no, account_code, debit_minor, credit_minor)
@@ -60,21 +71,53 @@ public class JournalRepository {
         }
     }
 
-    public Optional<JournalTransaction> findByOperationKey(TenantId tenant, String operationKey) {
-        return jdbc.sql("SELECT id FROM journal_transactions WHERE tenant_id = :tenant AND operation_key = :key")
+    /** Seals the journal; the database validates it. Returns false if it was not found unsealed. */
+    boolean seal(TenantId tenant, UUID journalId) {
+        return jdbc.sql("""
+                UPDATE journal_transactions SET sealed_at = now()
+                 WHERE tenant_id = :tenant AND id = :id AND sealed_at IS NULL""")
                 .param("tenant", tenant.value())
-                .param("key", operationKey)
-                .query(UUID.class)
-                .optional()
-                .flatMap(id -> findById(tenant, id));
+                .param("id", journalId)
+                .update() == 1;
+    }
+
+    public Optional<JournalTransaction> findByOperationKey(TenantId tenant, String operationKey) {
+        return findHeader("operation_key = :value", tenant, operationKey);
     }
 
     public Optional<JournalTransaction> findById(TenantId tenant, UUID id) {
-        Optional<Header> header = jdbc.sql("""
-                        SELECT id, tenant_id, operation_key, kind, currency, reverses_journal_id, created_at
-                          FROM journal_transactions WHERE tenant_id = :tenant AND id = :id""")
+        return findHeader("id = :value", tenant, id);
+    }
+
+    /** The compensation of a journal, if one was posted. */
+    public Optional<JournalTransaction> findCompensationOf(TenantId tenant, UUID originalId) {
+        return findHeader("reverses_journal_id = :value", tenant, originalId);
+    }
+
+    public Optional<SealInfo> sealInfo(TenantId tenant, UUID id) {
+        return jdbc.sql("""
+                        SELECT sealed_at, line_count, total_minor FROM journal_transactions
+                         WHERE tenant_id = :tenant AND id = :id""")
                 .param("tenant", tenant.value())
                 .param("id", id)
+                .query((rs, row) -> new SealInfo(instant(rs, "sealed_at"),
+                        (Integer) rs.getObject("line_count"), (Long) rs.getObject("total_minor")))
+                .optional();
+    }
+
+    /** Seal metadata computed by the database at sealing time. */
+    public record SealInfo(Instant sealedAt, Integer lineCount, Long totalMinor) {
+        public boolean sealed() {
+            return sealedAt != null;
+        }
+    }
+
+    private Optional<JournalTransaction> findHeader(String predicate, TenantId tenant, Object value) {
+        Optional<Header> header = jdbc.sql(
+                        "SELECT id, tenant_id, operation_key, kind, currency, reverses_journal_id, created_at"
+                                + " FROM journal_transactions WHERE tenant_id = :tenant AND " + predicate)
+                .param("tenant", tenant.value())
+                .param("value", value)
                 .query(JournalRepository::mapHeader)
                 .optional();
         return header.map(h -> new JournalTransaction(h.id, h.tenantId, h.operationKey, h.kind, h.currency,
@@ -100,7 +143,7 @@ public class JournalRepository {
     }
 
     private record Header(UUID id, TenantId tenantId, String operationKey, JournalKind kind, CurrencyCode currency,
-                          UUID reversesJournalId, java.time.Instant createdAt) {
+                          UUID reversesJournalId, Instant createdAt) {
     }
 
     private static Header mapHeader(ResultSet rs, int row) throws SQLException {

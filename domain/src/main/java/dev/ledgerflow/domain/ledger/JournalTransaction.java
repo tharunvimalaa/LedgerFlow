@@ -68,6 +68,19 @@ public record JournalTransaction(
         }
     }
 
+    /**
+     * True if {@code other} records the same financial effect: same tenant, operation key, kind,
+     * currency, reversal link and lines. Id and creation time are transport details and ignored.
+     */
+    public boolean sameContentAs(JournalTransaction other) {
+        return tenantId.equals(other.tenantId)
+                && operationKey.equals(other.operationKey)
+                && kind == other.kind
+                && currency == other.currency
+                && Objects.equals(reversesJournalId, other.reversesJournalId)
+                && lines.equals(other.lines);
+    }
+
     /** Sum of debits, which equals the sum of credits. */
     public Money total() {
         Money sum = Money.zero(currency);

@@ -16,6 +16,21 @@ and others). Ports in use at inspection time: 3001, 3100, 5000, 7000, 8000, 8081
 - The DB credential in Compose is a fixed local-only value for a disposable database.
   Override via environment variables; real secrets never go in the repo.
 
+## Known gap: one shared database account
+The Compose bootstrap user (`ledgerflow`, created by the postgres image as the database owner) is
+also the account the API uses at runtime, and Flyway migrates as that account on API startup.
+So the runtime connection has full DDL rights: it could disable triggers on tables it owns,
+drop constraints, or alter migrations' objects. The database-level integrity guarantees
+(ADR-0004, ADR-0005) assume an application role that cannot do this.
+
+**Scheduled remedy (prerequisite for 1E, before any business API is exposed):**
+- a migration role that owns the schema and is used only by Flyway (a separate step or a
+  dedicated datasource)
+- a restricted runtime role with only SELECT/INSERT/UPDATE on the tables it needs, no
+  ownership, no DDL and no TRUNCATE
+- tests proving the runtime role cannot alter or disable triggers, truncate, or delete ledger rows
+Until then the API is loopback-only and holds only synthetic data.
+
 ## Consequences
 - Docker Desktop has 7.75 GiB shared with the other running containers. Kafka (Stage 2) and the
   observability profile need their own limits and a memory check before benchmarks.

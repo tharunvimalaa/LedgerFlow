@@ -59,6 +59,18 @@ public class InvoiceRepository {
                 .optional();
     }
 
+    /**
+     * Reads and row-locks the invoice (SELECT ... FOR UPDATE) until the caller's transaction ends.
+     * Allocation must lock the invoice before the payment (fixed order) to avoid deadlocks.
+     */
+    public Optional<Invoice> lockById(TenantId tenant, UUID id) {
+        return jdbc.sql("SELECT " + COLUMNS + " FROM invoices WHERE tenant_id = :tenant AND id = :id FOR UPDATE")
+                .param("tenant", tenant.value())
+                .param("id", id)
+                .query(InvoiceRepository::map)
+                .optional();
+    }
+
     public Optional<Invoice> findByIdentity(TenantId tenant, String source, String externalRef) {
         return jdbc.sql("SELECT " + COLUMNS
                         + " FROM invoices WHERE tenant_id = :tenant AND source = :source AND external_ref = :ref")

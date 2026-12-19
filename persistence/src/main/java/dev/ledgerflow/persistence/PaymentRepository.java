@@ -66,6 +66,15 @@ public class PaymentRepository {
                 .optional();
     }
 
+    /** Reads and row-locks the payment until the caller's transaction ends. Lock after the invoice. */
+    public Optional<Payment> lockById(TenantId tenant, UUID id) {
+        return jdbc.sql("SELECT " + COLUMNS + " FROM payments WHERE tenant_id = :tenant AND id = :id FOR UPDATE")
+                .param("tenant", tenant.value())
+                .param("id", id)
+                .query(PaymentRepository::map)
+                .optional();
+    }
+
     public Optional<Payment> findByIdentity(TenantId tenant, String source, String paymentRef) {
         return jdbc.sql("SELECT " + COLUMNS
                         + " FROM payments WHERE tenant_id = :tenant AND source = :source AND payment_ref = :ref")

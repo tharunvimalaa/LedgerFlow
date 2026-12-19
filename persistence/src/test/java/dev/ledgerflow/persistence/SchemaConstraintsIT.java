@@ -238,19 +238,6 @@ class SchemaConstraintsIT extends PostgresTestSupport {
                             'PROCESSED', :p, 'MATCHED')""").param("t", a.value()).param("p", paymentB).update())
                     .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("payment_ingest_payment_fk");
         }
-
-        @Test
-        void journalLineCannotJoinAnotherTenantsJournal() {
-            TenantId a = newTenant();
-            UUID journalB = JDBC.sql("""
-                    INSERT INTO journal_transactions (id, tenant_id, operation_key, kind, currency)
-                    VALUES (gen_random_uuid(), :t, 'op-1', 'INVOICE_ISSUED', 'USD') RETURNING id""")
-                    .param("t", newTenant().value()).query(UUID.class).single();
-            assertThatThrownBy(() -> JDBC.sql("""
-                    INSERT INTO journal_lines (tenant_id, journal_id, line_no, account_code, debit_minor)
-                    VALUES (:t, :j, 1, 'CASH', 100)""").param("t", a.value()).param("j", journalB).update())
-                    .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("journal_lines_journal_fk");
-        }
     }
 
     @Nested
@@ -327,11 +314,38 @@ class SchemaConstraintsIT extends PostgresTestSupport {
         @Test
         void allocationOperationKeyIsUniquePerTenant() {
             TenantId t = newTenant();
+            UUID i1 = invoice(t, "inv-1", 100);
+            UUID i2 = invoice(t, "inv-2", 100);
+            UUID pay = payment(t, "pay-1", 100);
+            allocateConsistently(t, pay, i1, 10, "alloc-1");
+            // Different (payment, invoice) pair, reused key: only the operation-key constraint applies.
+            assertThatThrownBy(() -> allocateConsistently(t, pay, i2, 10, "alloc-1"))
+                    .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("allocations_operation_key");
+        }
+
+        @Test
+        void secondAllocationForSamePairIsRejectedEvenWithADifferentOperationKey() {
+            TenantId t = newTenant();
             UUID inv = invoice(t, "inv-1", 100);
             UUID pay = payment(t, "pay-1", 100);
-            allocateConsistently(t, pay, inv, 10, "alloc-1");
-            assertThatThrownBy(() -> allocateConsistently(t, pay, inv, 10, "alloc-1"))
-                    .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("allocations_operation_key");
+            allocateConsistently(t, pay, inv, 40, "alloc-1");
+            // Fresh key, amounts within bounds, counters updated consistently: only the pair rule stops it.
+            assertThatThrownBy(() -> allocateConsistently(t, pay, inv, 40, "alloc-2-different-key"))
+                    .isInstanceOf(DataIntegrityViolationException.class)
+                    .hasMessageContaining("allocations_one_per_payment_invoice");
+            assertThat(JDBC.sql("SELECT count(*) FROM allocations WHERE tenant_id = :t").param("t", t.value())
+                    .query(Long.class).single()).isOne();
+        }
+
+        @Test
+        void samePairInAnotherTenantIsIndependent() {
+            TenantId a = newTenant();
+            UUID inv = invoice(a, "inv-1", 100);
+            UUID pay = payment(a, "pay-1", 100);
+            allocateConsistently(a, pay, inv, 40, "alloc-1");
+            TenantId b = newTenant();
+            assertThatCode(() -> allocateConsistently(b, payment(b, "pay-1", 100), invoice(b, "inv-1", 100), 40, "alloc-1"))
+                    .doesNotThrowAnyException();
         }
 
         @Test
@@ -347,57 +361,6 @@ class SchemaConstraintsIT extends PostgresTestSupport {
                     .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("immutable");
             assertThatThrownBy(() -> JDBC.sql("TRUNCATE allocations CASCADE").update())
                     .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("immutable");
-        }
-    }
-
-    @Nested
-    class JournalStructure {
-
-        private UUID journal(TenantId t, String key) {
-            return JDBC.sql("""
-                    INSERT INTO journal_transactions (id, tenant_id, operation_key, kind, currency)
-                    VALUES (gen_random_uuid(), :t, :k, 'INVOICE_ISSUED', 'USD') RETURNING id""")
-                    .param("t", t.value()).param("k", key).query(UUID.class).single();
-        }
-
-        @Test
-        void lineMustHaveExactlyOnePositiveSide() {
-            TenantId t = newTenant();
-            UUID j = journal(t, "op-1");
-            String sql = "INSERT INTO journal_lines (tenant_id, journal_id, line_no, account_code, debit_minor, credit_minor) "
-                    + "VALUES (:t, :j, :n, 'CASH', :d, :c)";
-            assertThatThrownBy(() -> JDBC.sql(sql).param("t", t.value()).param("j", j).param("n", 1).param("d", 10).param("c", 10).update())
-                    .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("journal_lines_exactly_one_side");
-            assertThatThrownBy(() -> JDBC.sql(sql).param("t", t.value()).param("j", j).param("n", 2).param("d", 0).param("c", 0).update())
-                    .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("journal_lines_exactly_one_side");
-            assertThatThrownBy(() -> JDBC.sql(sql).param("t", t.value()).param("j", j).param("n", 3).param("d", -5).param("c", 0).update())
-                    .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("journal_lines_amounts_nonnegative");
-        }
-
-        @Test
-        void operationKeyIsUniquePerTenantOnly() {
-            TenantId t = newTenant();
-            journal(t, "op-1");
-            assertThatThrownBy(() -> journal(t, "op-1"))
-                    .isInstanceOf(DataIntegrityViolationException.class)
-                    .hasMessageContaining("journal_transactions_operation_key");
-            assertThatCode(() -> journal(newTenant(), "op-1")).doesNotThrowAnyException();
-        }
-
-        @Test
-        void compensationMustReferenceOriginalExactlyOnce() {
-            TenantId t = newTenant();
-            UUID original = journal(t, "op-1");
-            String sql = """
-                    INSERT INTO journal_transactions (id, tenant_id, operation_key, kind, currency, reverses_journal_id)
-                    VALUES (gen_random_uuid(), :t, :k, 'COMPENSATION', 'USD', :r)""";
-            assertThatThrownBy(() -> JDBC.sql(sql).param("t", t.value()).param("k", "comp-0").param("r", null).update())
-                    .isInstanceOf(DataIntegrityViolationException.class)
-                    .hasMessageContaining("journal_transactions_compensation_links");
-            JDBC.sql(sql).param("t", t.value()).param("k", "comp-1").param("r", original).update();
-            assertThatThrownBy(() -> JDBC.sql(sql).param("t", t.value()).param("k", "comp-2").param("r", original).update())
-                    .isInstanceOf(DataIntegrityViolationException.class)
-                    .hasMessageContaining("journal_transactions_single_reversal");
         }
     }
 

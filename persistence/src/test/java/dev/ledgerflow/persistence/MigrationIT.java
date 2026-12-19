@@ -26,6 +26,12 @@ class MigrationIT extends PostgresTestSupport {
      */
     private static final String V1_SHA256 = "72f4e38ebae55436fd895ce5396ec19edc11d7340f37ca46fce5efeab475f8ec";
 
+    /** SHA-256 of V2 as committed in bcc76f6 (Stage 1A). */
+    private static final String V2_SHA256 = "b68b6e430fde7a8933a26298f6c789da591dcec1099789248dcece413f77fb43";
+
+    /** SHA-256 of V3 as reviewed and committed in Stage 1B. */
+    private static final String V3_SHA256 = "c03fa2217a31106bbb258adaeec691afbcca6f5b9ded1ac29f837a721dcfdd1a";
+
     @Test
     void everyDiscoveredMigrationIsAppliedAndNoneIsPendingOrFailed() {
         MigrationInfo[] all = flyway().info().all();
@@ -64,11 +70,16 @@ class MigrationIT extends PostgresTestSupport {
     }
 
     @Test
-    void v1BaselineIsByteForByteUnchanged() throws IOException, NoSuchAlgorithmException {
-        try (InputStream in = getClass().getResourceAsStream("/db/migration/V1__baseline.sql")) {
-            assertThat(in).isNotNull();
-            String actual = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(in.readAllBytes()));
-            assertThat(actual).as("V1__baseline.sql must never be edited").isEqualTo(V1_SHA256);
+    void committedMigrationsAreByteForByteUnchanged() throws IOException, NoSuchAlgorithmException {
+        assertThat(sha256("/db/migration/V1__baseline.sql")).as("V1 must never be edited").isEqualTo(V1_SHA256);
+        assertThat(sha256("/db/migration/V2__ledger_core_schema.sql")).as("V2 must never be edited").isEqualTo(V2_SHA256);
+        assertThat(sha256("/db/migration/V3__journal_sealing.sql")).as("V3 must never be edited").isEqualTo(V3_SHA256);
+    }
+
+    private String sha256(String resource) throws IOException, NoSuchAlgorithmException {
+        try (InputStream in = getClass().getResourceAsStream(resource)) {
+            assertThat(in).as(resource).isNotNull();
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(in.readAllBytes()));
         }
     }
 
