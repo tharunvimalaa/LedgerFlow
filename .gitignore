@@ -34,3 +34,7 @@ benchmarks/out/
 
 # Local database backups (contain data): never commit
 backups/
+
+# Python
+__pycache__/
+*.pyc

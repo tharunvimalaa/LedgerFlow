@@ -35,7 +35,22 @@ flowchart TD
 Correctness never depends on the broker: duplicate prevention lives in PostgreSQL unique keys and
 atomic writes (outbox + idempotent consumer). Kafka delivery is at-least-once.
 
-## What exists now (Stage 1E.1, at review)
+## What exists now (Stage 1F, at review)
+
+1F adds `ledgersim/`, a Python standard-library client of the REST API (ADR-0010). It is not part
+of the Java build, and no Java service changed.
+
+```
+ledgersim generate ──> events.jsonl      deliveries in delivery order (bounded reorder buffer)
+   scenarios ─ oracle ─> expected.jsonl  expected response per delivery (independent of LedgerFlow)
+   (seeded)          ─> truth.json       expected totals per tenant, invariants
+                     ─> manifest.json    seed, workload, counts, anomaly counts, SHA-256 of the files
+ledgersim replay ──HTTP, loopback, explicit flags──> LedgerFlow API ──> disposable PostgreSQL
+   compares each response with expected.jsonl; --verify compares dashboards with truth.json
+LedgerSimFixtureIT: the same CLI against Testcontainers, then BusinessPostingAudit and LedgerAudit
+```
+
+## Stage 1E.1
 
 1E.1 adds the REST API (ADR-0009, `docs/api/`). The API is a thin layer over the 1B–1E.0
 services; it holds no financial logic.

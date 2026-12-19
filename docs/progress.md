@@ -5,6 +5,168 @@
 Subphases: 1A domain + persistence · 1B posting · 1C idempotency · 1D reconciliation ·
 1E APIs · 1F LedgerSim · 1G test suite and audit · 1H baseline benchmark.
 
+### 1F: LedgerSim, deterministic synthetic dataset generator and replay CLI (2026-12-19), approved with robustness corrections
+
+Committed locally after the corrections below; not pushed. Python 3 standard library only, in `ledgersim/`.
+Tested only with Python 3.14.6; no claim is made for other versions. No Kafka, ClickHouse,
+frontend or optimisation. No migration or production Java change: V1 to V5 are unchanged, and the
+only Java addition is the test `LedgerSimFixtureIT`. Design: ADR-0010. Usage: `ledgersim/README.md`.
+
+**What was built**
+- `generate`: a streaming, seeded generator of invoice and payment-event workloads of any size
+  (`--events 100`, `1k`, `10k`, `100k`, `1m`, `10m`, ...):
+  - nine scenario kinds and six injected anomaly kinds (see the ADR), with uniform or skewed tenants
+  - out-of-order delivery through a bounded reorder buffer
+  - exact event counts
+  - four files per dataset: `events.jsonl`, `expected.jsonl`, `truth.json`, `manifest.json`
+- An independent oracle (`oracle.py`): expected per-delivery outcomes and dashboard-shaped totals,
+  computed from the documented rules with no LedgerFlow code or calls. Separately, order-independent
+  invariants are derived from the scenario templates.
+- `replay`: incremental replay through the REST API. It is a dry run unless given `--execute
+  --target-is-disposable-database`, loopback only, with manifest checksums verified first, tenants
+  required to exist and be empty, and a `sequential` mode and a `keyed` concurrent mode (scenario
+  order preserved). Responses are classified `ok`, `expected_conflict`, `mismatch` or
+  `unexpected_failure`. `--verify` and `verify` compare dashboards with the truth.
+- `check` and `tenants` helpers. Datasets go under `ledgersim/out/`, which was already git-ignored;
+  `__pycache__/` and `*.pyc` were added to `.gitignore`.
+
+**Requirement → evidence**
+| Requirement | Where it is shown |
+|---|---|
+| deterministic output; manifest checksums | `test_generate.DeterminismTest`: two runs give byte-identical files and manifest; seeds and workloads change the output; every file's SHA-256, size and line count match the manifest; tampering is refused; a golden checksum pins generator 1.0.0 |
+| exact counts at 100 to 10M+ | `ShapeTest` for 1, 2, 3, 7, 100 and 1,001 events; datasets of 100K, 1M and 10M events generated (below) |
+| every requested workload feature | `AnomalyTest` over a 20,000-event dataset: all nine scenario kinds and all six anomaly labels (each above its minimum); reference variants (missing, unqualified, qualified, several payments per invoice); payments delivered before their invoice, counted independently of the oracle |
+| anomalies are separate from clean deliveries, and expectations are right | `AnomalyTest`: every injected delivery's expected status and outcome (for example `conflicting_event_id` → 409 EVENT_CONFLICT); a duplicate or conflict is always delivered after its original |
+| actual API contract; stable ids; exact integers | `ShapeTest.requests_use_the_documented_api_contract`: field sets, patterns, `schema_version` 1, USD, no tenant in the body, integer amounts below 2^63; amounts above 2^53 present |
+| tenant isolation; uniform and skewed distributions | `IsolationAndTruthTest`: a scenario never crosses tenants and no identifier appears in two tenants; uniform spread within 1.25x; skewed monotone, about 5x for 5 tenants |
+| independent ground truth | `OracleTest` (hand-computed cases: exact, partial, overpaying installment, order dependence, woken-in-order, unmatched references, duplicates and conflicts, sums beyond int64); `oracle_totals_equal_the_order_independent_template_invariants` for three seeds and windows 0, 32 and 500 |
+| delivery counts vs unique payments vs effects vs allocations | `delivery_counts_unique_payments_effects_and_allocations_are_distinct`: for 10,000 deliveries, 5,550 unique payments and 4,846 allocations in the 10K fixture (below) |
+| bounded buffering and memory | `StreamingBoundsTest`: `peak_buffered_events <= window + 1` and open scenarios flat from 2K to 40K events; `MemoryBoundTest`: RSS for 500K events within 10 MiB of that for 50K; the 10M run below |
+| safe replay | `test_cli`, `test_replay`: dry run by default; `--execute` alone refused; non-loopback hosts, other schemes and URL paths refused; a modified dataset refused; tenants must exist and be empty |
+| expected 409s distinct from failures | `test_replay`: expected conflicts counted separately; a 500 and a 400 are failures; a 202 where a 409 is expected, or a wrong outcome, is a mismatch; a reconciliation FAILED after acceptance is a failure; transport errors retried; abort after too many problems |
+| sequential order, and concurrency | the requests the stand-in server receives equal `events.jsonl` line for line; in keyed mode every scenario's requests keep their file order |
+| real system, disposable database, both audits | `LedgerSimFixtureIT` (below) |
+
+**Review corrections (all applied; generator now 1.0.1)**
+1. **Dataset integrity and replay completeness.** One gate (`check_dataset`) now runs before `replay` and
+   before standalone `verify`. It requires:
+   - a well-formed manifest listing exactly `events.jsonl`, `expected.jsonl` and `truth.json`
+   - each file present, with matching checksum, size and line count
+   - equal event, events-file and expectation-file line counts
+   - `seq` n on line n of both files
+   - truth for every manifest tenant
+
+   Anything else is refused with exit code 2 before any request. The streaming reader checks
+   alignment again. A replay now reports `complete: true` only if every delivery was processed; an
+   aborted or short run exits 1 even if no response mismatched.
+   Tests: `DatasetIntegrityTest` (missing, extra and path-traversal manifest entries, a missing
+   file, a truncated expectation file with a matching manifest, swapped sequence lines, 7 manifest
+   corruptions including an injected tenant header, truth without a tenant, `verify` and
+   `replay` refusing without connecting, short, gapped and foreign-tenant streams), and
+   `ReplayCompletenessTest`.
+2. **Amount configurations.** Invoices below 10 minor units cannot support partial payments and
+   installments (for example `--min-amount 1` crashed with a division by zero). They are now
+   refused with a clear message, and the scenario builder fails loudly. Tests: `AmountLimitsTest`
+   (minimums 0, 1, 2, 5 and 9 refused; equal or inverted ranges and a maximum above 2^62
+   refused; every scenario kind at invoice amount exactly 10; every kind at the 2^62 ceiling with
+   all amounts "large"; oracle and invariants agree at both boundaries; the CLI refuses
+   `--min-amount 5`).
+3. **Zero-activity tenants.** Truth now lists every tenant, with explicit all-zero expectations for idle
+   ones, and `verify` checks them. Tests: `ZeroActivityTenantTest` (40 skewed tenants and 120
+   events leave most tenants idle; a leak into an idle tenant and an unreadable idle tenant are
+   detected; a dataset from the old generator is refused).
+4. **Subprocess timeout.** `LedgerSimFixtureIT` read the process's output to the end before waiting, so a
+   hung process would block it forever. A new `BoundedProcess` writes output to a file and waits
+   with a timeout, then kills the process and its descendants. `BoundedProcessTest`: a process
+   that holds its output open and sleeps 60 s is killed within its 1 s bound (the call returned in
+   under 15 s, and the process is gone), and a hung grandchild is killed too.
+5. **Python version.** The documentation now says Python 3.14.6 is the only tested version. The earlier
+   "3.9+" claim is removed.
+
+The golden checksums of `events.jsonl` and `truth.json` for the pinned workload are unchanged; the
+version bump is for the new idle-tenant truth entries and is recorded in the manifest.
+
+**Follow-up requirements for 1G and 1H** (also in ADR-0010)
+- Python tests must run in CI, mandatory: a missing `python3` must fail CI, not skip `LedgerSimFixtureIT`.
+- Idempotent recovery must be reported separately from first-delivery success. A delivery that
+  succeeded only on a retry after a transport error or 503 (its first attempt may have committed)
+  must be counted and listed as "recovered by idempotent retry". Today only the aggregate
+  `transport_retries` count exists.
+
+**Verification (actual results, after the corrections)**
+- Python: `python3 -W error::ResourceWarning -m unittest discover -s tests`: **68 tests, OK**, about 32 s
+  (was 48; +20 correction tests).
+- Maven: `./mvnw -B clean verify`, no exclusions: **BUILD SUCCESS**, 5:12 min.
+
+| module | tests | failures / errors / skipped |
+|---|---|---|
+| domain | 118 | 0 |
+| persistence unit | 5 | 0 |
+| persistence integration | 311 | 0 |
+| api unit | 31 (+3 `BoundedProcessTest`) | 0 |
+| api integration | 95 (includes the 2 `LedgerSimFixtureIT`, which ran and passed with python3 present) | 0 |
+| **Total** | **560** | **0** |
+
+(The fixture and memory numbers below were produced with generator 1.0.0, before the corrections. Events and
+expectations are unchanged for those workloads; the fixtures were re-run after the corrections and
+passed again.)
+
+**Fixtures through the real API and a disposable database** (`LedgerSimFixtureIT`; the container is
+created by that test JVM; the live `ledgerflow-postgres` volume was not touched)
+
+| | 1,000 events | 10,000 events |
+|---|---|---|
+| mode | sequential, exact delivery order | keyed, 8 workers, 5 skewed tenants |
+| expected responses | 202: 583, 201: 394, 409: 16, 200: 7 | 202: 5,833, 201: 3,950, 409: 136, 200: 81 |
+| unique invoices / payments | 394 / 550 | 3,950 / 5,550 |
+| allocations; journals | 466; 1,410 | 4,846; 14,346 |
+| payments matched on invoice arrival | 209 | 2,179 |
+| open review items | 103 | 1,056 |
+| invoiced total (minor units) | 10,235,976,362,064,653,989 | 88,217,402,810,303,869,403 |
+
+(The totals include amounts above 2^53 and the 10K total exceeds the signed 64-bit range. Expected
+counts come from the deterministic generator for the seeds in the test; the test asserts them all.)
+- Every response matched its expectation: 0 mismatches, 0 unexpected failures, 0 aborts. The expected
+  409s were counted as `expected_conflict`.
+- The dashboard of every tenant matched `truth.json` in every figure (0 differences), the table
+  counts matched, and for each tenant `BusinessPostingAudit` and then the whole-database
+  `LedgerAudit` reported no violations.
+- The 1,000-event dataset was submitted a second time, in full: rows in eight tables for the tenants
+  were unchanged and nothing failed, and the dashboards still matched the truth.
+- Sensitivity check: with one rule deliberately removed from the oracle (the EVENT_ID_CONFLICT review
+  item), the 1,000-event test failed with 4 dashboard differences. The oracle was restored.
+
+**Bounded memory on larger generated datasets** (generation only; seed 20261219, 50 skewed tenants;
+RSS is the process's peak resident size, from the CLI and `/usr/bin/time -l`)
+
+| events | scenarios | `events.jsonl` | `expected.jsonl` | wall time | peak RSS (CLI / time -l) | buffered / open scenarios |
+|---|---|---|---|---|---|---|
+| 100,000 | 42,567 | 32.0 MB | 10.5 MB | 2.2 s | 30.4 MiB / 31.9 MB | 27 / 17 |
+| 1,000,000 | 425,535 | 322 MB | 106 MB | 21.8 s | 39.4 MiB / 41.3 MB | 29 / 18 |
+| 10,000,000 | 4,255,262 | 3.24 GB | 1.07 GB | 219.8 s | 38.3 MiB / 40.2 MB | 29 / 18 |
+
+Memory is flat across a 100x larger workload (the first jump is Python's allocator warming up); the
+buffer bounds are the same at every size. `check` confirmed all three datasets against their
+manifests. The 1M and 10M datasets were deleted afterwards (git-ignored, not committed). This is
+generation time and memory only. It is not LedgerFlow throughput, and the replay times in the
+tests are not benchmarks.
+
+**Limitations**
+- The oracle encodes the documented rules. A wrong rule would be shared by truth and system; the
+  system test exposes disagreements but does not prove the rules right.
+- Only the 1,000 and 10,000 event datasets were replayed through the API. 100K and larger datasets
+  were generated and checked but not replayed; 1H will replay them under its own benchmark
+  protocol.
+- Keyed concurrency preserves per-scenario order. Other interleavings only have the order-independent
+  invariants, and no replay mode generates cross-scenario races on one invoice.
+- A conflicting delivery that arrives before its original is not generated.
+- At most 4 payments per invoice, below the wake-up limit of 100 that the oracle does not model.
+- USD only; no refunds, fees or fuzzy matching; no PaySim, TabFormer or AML adapters.
+- `LedgerSimFixtureIT` needs `python3`; without it the test is skipped with a message.
+- Generation is CPU-bound in pure Python and was not optimised.
+
+**Next: 1G (test suite and audit), not started.**
+
 ### 1E.1: REST API over the financial engine (2026-12-19), approved with one correction
 
 Committed locally after the review correction below; not pushed. No migration added: V1 to V5 are unchanged, and the runtime/migrator

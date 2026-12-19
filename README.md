@@ -4,7 +4,7 @@ An open-source, self-hosted financial reconciliation engine prototype. It import
 and payment events, matches transactions, explains discrepancies and keeps an auditable,
 balanced ledger despite duplicates, delays and worker failures.
 
-> **Status: Stage 1E.1 (REST API, at review).** Invoices, idempotent payment ingestion, exact
+> **Status: Stage 1F (LedgerSim, at review; the REST API of 1E.1 is committed).** Invoices, idempotent payment ingestion, exact
 > reconciliation and a double-entry ledger are reachable over a local REST API
 > ([`docs/api/`](docs/api/README.md)). This is a synthetic-data engineering prototype, not a real-money processor, accounting product or compliance guarantee.
 > The API has no authentication and binds to `127.0.0.1` only.
@@ -49,6 +49,7 @@ Resetting local data is destructive: `docker compose -f infra/compose.yaml down 
 | `domain/` | Pure Java domain model and invariants (`Money` in exact minor units). No Spring, no JDBC. |
 | `persistence/` | Flyway migrations and explicit JDBC code. No ORM. |
 | `api/` | Spring Boot 4 HTTP service: `/v1` REST API ([OpenAPI](docs/api/openapi.yaml)), `/actuator/health`, `/actuator/prometheus`. |
+| `ledgersim/` | Python standard-library dataset generator and replay CLI: deterministic synthetic workloads with independent ground truth ([README](ledgersim/README.md)). |
 | `infra/` | Docker Compose for local infrastructure. |
 | `docs/` | Architecture, ADRs, progress log. |
 
