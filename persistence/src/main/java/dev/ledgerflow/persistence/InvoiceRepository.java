@@ -1,0 +1,115 @@
+package dev.ledgerflow.persistence;
+
+import static dev.ledgerflow.persistence.JdbcMapping.hash;
+import static dev.ledgerflow.persistence.JdbcMapping.instant;
+import static dev.ledgerflow.persistence.JdbcMapping.money;
+import static dev.ledgerflow.persistence.JdbcMapping.toDb;
+import static dev.ledgerflow.persistence.JdbcMapping.uuid;
+
+import dev.ledgerflow.domain.common.TenantId;
+import dev.ledgerflow.domain.invoice.Invoice;
+import dev.ledgerflow.domain.invoice.InvoiceReference;
+import dev.ledgerflow.domain.invoice.InvoiceStatus;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.UUID;
+import org.springframework.jdbc.core.simple.JdbcClient;
+
+/** Every query is tenant-scoped: an id from another tenant simply does not exist here. */
+public class InvoiceRepository {
+
+    private static final String COLUMNS = """
+            id, tenant_id, source, external_ref, amount_minor, currency, issued_at, due_at,
+            allocated_minor, status, version, payload_hash""";
+
+    private final JdbcClient jdbc;
+
+    public InvoiceRepository(JdbcClient jdbc) {
+        this.jdbc = Objects.requireNonNull(jdbc);
+    }
+
+    public void insert(Invoice invoice) {
+        jdbc.sql("""
+                INSERT INTO invoices (id, tenant_id, source, external_ref, amount_minor, currency, issued_at, due_at,
+                                      allocated_minor, status, version, payload_hash)
+                VALUES (:id, :tenant, :source, :ref, :amount, :currency, :issued, :due,
+                        :allocated, :status, :version, :hash)""")
+                .param("id", invoice.id())
+                .param("tenant", invoice.tenantId().value())
+                .param("source", invoice.source())
+                .param("ref", invoice.externalRef())
+                .param("amount", invoice.amount().amountMinor())
+                .param("currency", invoice.amount().currency().name())
+                .param("issued", toDb(invoice.issuedAt()))
+                .param("due", toDb(invoice.dueAt()))
+                .param("allocated", invoice.allocated().amountMinor())
+                .param("status", invoice.status().name())
+                .param("version", invoice.version())
+                .param("hash", invoice.payloadHash().bytes())
+                .update();
+    }
+
+    public Optional<Invoice> findById(TenantId tenant, UUID id) {
+        return jdbc.sql("SELECT " + COLUMNS + " FROM invoices WHERE tenant_id = :tenant AND id = :id")
+                .param("tenant", tenant.value())
+                .param("id", id)
+                .query(InvoiceRepository::map)
+                .optional();
+    }
+
+    public Optional<Invoice> findByIdentity(TenantId tenant, String source, String externalRef) {
+        return jdbc.sql("SELECT " + COLUMNS
+                        + " FROM invoices WHERE tenant_id = :tenant AND source = :source AND external_ref = :ref")
+                .param("tenant", tenant.value())
+                .param("source", source)
+                .param("ref", externalRef)
+                .query(InvoiceRepository::map)
+                .optional();
+    }
+
+    /**
+     * Resolves a payment's invoice reference. Only a source-qualified reference can match; there is
+     * deliberately no lookup by bare reference, so nothing can match across sources.
+     */
+    public Optional<Invoice> findByReference(TenantId tenant, InvoiceReference reference) {
+        if (!reference.isQualified()) {
+            throw new IllegalArgumentException("unqualified invoice references are never matched: " + reference);
+        }
+        return findByIdentity(tenant, reference.source(), reference.externalRef());
+    }
+
+    /**
+     * Persists a new allocated total if the stored version is still {@code expectedVersion}.
+     * Returns false when another transaction changed the invoice first (caller retries or fails).
+     */
+    public boolean updateAllocation(Invoice next, long expectedVersion) {
+        return jdbc.sql("""
+                UPDATE invoices
+                   SET allocated_minor = :allocated, status = :status, version = :version
+                 WHERE tenant_id = :tenant AND id = :id AND version = :expected""")
+                .param("allocated", next.allocated().amountMinor())
+                .param("status", next.status().name())
+                .param("version", next.version())
+                .param("tenant", next.tenantId().value())
+                .param("id", next.id())
+                .param("expected", expectedVersion)
+                .update() == 1;
+    }
+
+    static Invoice map(ResultSet rs, int row) throws SQLException {
+        return new Invoice(
+                uuid(rs, "id"),
+                TenantId.of(rs.getString("tenant_id")),
+                rs.getString("source"),
+                rs.getString("external_ref"),
+                money(rs, "amount_minor", "currency"),
+                instant(rs, "issued_at"),
+                instant(rs, "due_at"),
+                money(rs, "allocated_minor", "currency"),
+                InvoiceStatus.valueOf(rs.getString("status")),
+                rs.getLong("version"),
+                hash(rs, "payload_hash"));
+    }
+}

@@ -35,12 +35,15 @@ flowchart TD
 Correctness never depends on the broker: duplicate prevention lives in PostgreSQL unique keys and
 atomic writes (outbox + idempotent consumer). Kafka delivery is at-least-once.
 
-## What exists now (Stage 0)
+## What exists now (Stage 1A)
 
 | Piece | State |
 |---|---|
-| `Money` value type | Exact `long` minor units, overflow-checked arithmetic, currency check. 14 unit tests. |
+| `Money` value type | Exact `long` minor units, overflow-checked arithmetic, currency check. |
+| Domain records | Invoice, Payment, PaymentEvent, Allocation, JournalTransaction/Line, ReconciliationIssue, ReconciliationOutcome. Immutable, validated on construction. |
 | Migration V1 | `tenants` table with an id-format check constraint. |
+| Migration V2 | Core schema with database-enforced integrity (ADR-0004). |
+| Repositories | Tenant-scoped JDBC insert/lookup for every table. No services yet. |
 | API | Boots, runs Flyway, exposes `/actuator/health` (with DB check) and `/actuator/prometheus`. |
 | Local infra | PostgreSQL 18.7 in Compose: loopback port 55432, data checksums on, default durability, 2 CPU / 1 GiB limit. |
 | CI | GitHub Actions workflow defined, not yet run (no remote exists). |

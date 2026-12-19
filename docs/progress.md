@@ -1,5 +1,61 @@
 # LedgerFlow progress log
 
+## Stage 1: LedgerCore synchronous baseline (started 2026-12-18)
+
+Subphases: 1A domain + persistence · 1B posting · 1C idempotency · 1D reconciliation ·
+1E APIs · 1F LedgerSim · 1G test suite and audit · 1H baseline benchmark.
+
+### 1A: domain model and persistence (2026-12-18), approved
+
+**Plan as executed**
+1. Immutable domain records with constructor-validated invariants.
+2. Migration V2 (new; V1 untouched) with tenant-scoped composite FKs, CHECKs, unique identity and
+   operation keys, deferred allocation-total triggers, and immutability triggers.
+3. Insert/lookup JDBC repositories, all tenant-scoped.
+4. Tests: domain unit tests; raw-SQL constraint tests that bypass Java; repository round trips;
+   version-independent migration tests.
+
+**Delivered**
+- `domain`:
+  - `common`: `TenantId`, `Identifiers`, `Ids` (UUIDv7), `PayloadHash`, `Timestamps`
+  - `invoice`: `Invoice`, `InvoiceStatus`
+  - `payment`: `Payment`, `PaymentEvent`, `PaymentStatus`, `PaymentEventStatus`, `ReconciliationState`
+  - `ledger`: `JournalTransaction`, `JournalLine`, `EntrySide`, `JournalKind`, `AccountCode`, `Allocation`
+  - `reconciliation`: sealed `ReconciliationOutcome`, `ReconciliationIssue`, `ExceptionReason`, `IssueStatus`
+- `persistence`: `V2__ledger_core_schema.sql` and repositories for tenants, invoices, payments,
+  payment events, allocations, journals and issues.
+- ADR-0004 (core schema and integrity).
+
+**Checks run** (`./mvnw -B clean verify`: BUILD SUCCESS, 19.6 s)
+| Suite | Tests | Result |
+|---|---|---|
+| Domain unit tests | 70 | Pass |
+| `MigrationIT`: all applied, none pending, contiguous versions, idempotent re-run, Flyway validate, V1 SHA-256 pinned | 8 | Pass |
+| `SchemaConstraintsIT`: raw SQL against amounts, identity, tenant isolation, allocation bounds, immutability, journal structure, review queue | 28 | Pass |
+| `RepositoriesIT`: round trips, tenant-scoped lookups, optimistic versions, single event resolution | 10 | Pass |
+| `ApiHealthIT` (migration assertion now version-independent) | 3 | Pass |
+
+**Issues found and fixed during 1A**
+- My first V2 draft had one PL/pgSQL identity trigger shared by `invoices` and `payments`. It failed
+  because PL/pgSQL resolves `NEW.payment_ref` even on invoice rows. I split it into one function per
+  table. V2 had not been committed or applied to any persistent database, only to throwaway test containers.
+- The old Stage 0 test asserted schema version "1"; replaced by version-independent checks.
+
+**Review correction (conditional approval)**
+- Source-qualified invoice references: new `InvoiceReference` (source + ref); `invoice_source`
+  column on payments, payment_ingest and reconciliation_exceptions; unqualified references never
+  auto-match (`UNQUALIFIED_REFERENCE`); `AMBIGUOUS_REFERENCE` removed; no bare-reference lookup.
+  V2 was corrected in place (only ever applied to disposable test containers). V1 is unchanged and
+  its SHA-256 is pinned by `MigrationIT`.
+- Re-verified: `./mvnw -B clean verify`, 129 tests, 0 failures (domain 76, persistence 50, api 3).
+
+**Known limitations / open points for review**
+- Journal balance at commit and journal immutability are not yet enforced in the database; planned
+  as V3 in 1B.
+- V2 has not been applied to the local Compose database (`ledgerflow-postgres`, still at V1), so the
+  schema can still change after review without resetting it.
+- The Mockito dynamic-agent warning is still present (scheduled for 1G).
+
 ## Stage 0: bootstrap (2026-12-18), approved
 
 ### Review

@@ -6,6 +6,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -56,10 +57,19 @@ class ApiHealthIT {
         assertThat(response.body()).contains("jvm_memory_used_bytes");
     }
 
+    @Autowired
+    Flyway flyway;
+
     @Test
-    void flywayRanOnStartup() {
-        Integer applied = jdbc.sql("SELECT count(*) FROM flyway_schema_history WHERE success")
+    void flywayAppliedEveryMigrationOnStartup() {
+        // Version-independent: holds as new migrations are added.
+        assertThat(flyway.info().pending()).isEmpty();
+        assertThat(flyway.info().current()).isNotNull();
+        Integer failed = jdbc.sql("SELECT count(*) FROM flyway_schema_history WHERE NOT success")
                 .query(Integer.class).single();
-        assertThat(applied).isEqualTo(1);
+        assertThat(failed).isZero();
+        Integer applied = jdbc.sql("SELECT count(*) FROM flyway_schema_history WHERE success AND version IS NOT NULL")
+                .query(Integer.class).single();
+        assertThat(applied).isEqualTo(flyway.info().all().length);
     }
 }
