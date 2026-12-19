@@ -1,0 +1,1342 @@
+{
+ "api": {
+  "bound": "127.0.0.1",
+  "jar_sha256": "84d5567fd5d2f9652500ac40f0ca01e63e81f04995ce633bf63801559e43b45e",
+  "jvm_options": [
+   "-Xms512m",
+   "-Xmx1g",
+   "-Xlog:gc:file=<repo>/benchmarks/out/20261219t065117-35a2/gc.log:utc"
+  ],
+  "port": 61735,
+  "stop": {
+   "api": {
+    "exit": 143,
+    "stopped": true
+   }
+  }
+ },
+ "business": {
+  "allocations": 466,
+  "conflicting_payment_deliveries": 4,
+  "event_id_conflicts_recorded": 10,
+  "http_deliveries": 1000,
+  "legitimate_duplicate_payment_deliveries": 13,
+  "note": "deliveries (HTTP requests) are not unique payments: duplicates and conflicts are deliveries that create no second financial effect. Awaiting-invoice payments are a legitimate resting state.",
+  "open_review_items": 103,
+  "payments_awaiting_invoice_at_end": 42,
+  "payments_needing_review_at_end": 93,
+  "unique_accepted_payments": 550,
+  "unique_invoices": 394
+ },
+ "cleanup": {
+  "api": {
+   "api": {
+    "exit": 143,
+    "stopped": true
+   }
+  },
+  "database": {
+   "container": "ledgerflow-bench-20261219t065117-35a2",
+   "removed_container": true,
+   "removed_volume": true,
+   "verified_gone": true,
+   "volume": "ledgerflow-bench-20261219t065117-35a2"
+  },
+  "jar_copy_removed": true
+ },
+ "cleanup_verified": true,
+ "command": [
+  "/opt/homebrew/opt/python@3.14/bin/python3.14",
+  "-m",
+  "ledgerbench",
+  "run",
+  "--events",
+  "1k",
+  "--rate",
+  "100",
+  "--warmup",
+  "2",
+  "--duration",
+  "8",
+  "--label",
+  "smoke-1k-v2",
+  "--kind",
+  "infrastructure-verification"
+ ],
+ "config": {
+  "args": {
+   "command": "run",
+   "db_cpus": "2",
+   "db_memory": "1g",
+   "distribution": "skewed",
+   "drain_timeout": 120.0,
+   "duration": 8.0,
+   "events": "1k",
+   "inject_guard_fault": null,
+   "inject_kill_api_after": null,
+   "kind": "infrastructure-verification",
+   "kind_note": "Verifies the harness itself. Not a performance result and not to be quoted as one.",
+   "label": "smoke-1k-v2",
+   "max_backlog": 2000,
+   "max_problems": 50,
+   "max_run_s": null,
+   "max_shed": 100000,
+   "out_dir": "<repo>/benchmarks/out",
+   "pool": null,
+   "rate": 100.0,
+   "retries": 0,
+   "sample_interval": 3.0,
+   "seed": 20261219,
+   "tenants": 5,
+   "timeout": 30.0,
+   "warmup": 2.0,
+   "workers": 16,
+   "xms": "512m",
+   "xmx": "1g"
+  },
+  "database_container": {
+   "cpus": "2",
+   "memory": "1g"
+  },
+  "drain_timeout_s": 120.0,
+  "hikari_pool": "default (10)",
+  "jvm": {
+   "xms": "512m",
+   "xmx": "1g"
+  },
+  "load": {
+   "backoff": 0.2,
+   "duration_s": 8.0,
+   "max_backlog": 2000,
+   "max_problems": 50,
+   "max_run_s": null,
+   "max_shed": 100000,
+   "measure_n": 800,
+   "rate": 100.0,
+   "retries": 0,
+   "timeout": 30.0,
+   "warmup_n": 200,
+   "warmup_s": 2.0,
+   "workers": 16
+  },
+  "sampler_interval_s": 3.0
+ },
+ "correctness": {
+  "checks": [
+   "LedgerSim dashboards vs truth.json",
+   "FinancialValidation.validateFinal per tenant",
+   "BusinessPostingAudit per tenant",
+   "LedgerAudit (whole database)",
+   "row counts vs truth.json",
+   "delivery responses vs expected.jsonl"
+  ],
+  "dashboard_differences": 0,
+  "dashboard_examples": [],
+  "java_application_session_settings": {
+   "current_user_name": "ledgerflow_runtime",
+   "fsync": "on",
+   "full_page_writes": "on",
+   "is_superuser": "off",
+   "session_replication_role": "origin",
+   "synchronous_commit": "on"
+  },
+  "java_application_session_settings_ok": true,
+  "java_findings_sample": [],
+  "java_ledger_audit_violations": {},
+  "java_tenants_checked": 5,
+  "java_total_findings": 0,
+  "performed_after_drain": true
+ },
+ "database": {
+  "clock_offset_rtt_s": 0.0687,
+  "clock_offset_s": 0.0267,
+  "counts_at_end": {
+   "allocations": 466,
+   "ingest_by_status": {
+    "CONFLICT": 4,
+    "DUPLICATE_PAYMENT": 13,
+    "PROCESSED": 550
+   },
+   "invoices": 394,
+   "journals": {
+    "ALLOCATION": 466,
+    "INVOICE_ISSUED": 394,
+    "PAYMENT_RECEIVED": 550
+   },
+   "open_review_items": 103,
+   "open_review_items_by_reason": {
+    "CONFLICTING_DUPLICATE": 4,
+    "EVENT_ID_CONFLICT": 6,
+    "MISSING_REFERENCE": 18,
+    "OVERPAYMENT": 60,
+    "UNQUALIFIED_REFERENCE": 15
+   },
+   "payment_ingest_conflicts": 10,
+   "payment_states": {
+    "AWAITING_INVOICE": 42,
+    "NEEDS_REVIEW": 93,
+    "RECONCILED": 415
+   },
+   "payments": 550
+  },
+  "engine_counter_delta_run": {
+   "database": {
+    "blks_hit": 674266.0,
+    "blks_read": 28.0,
+    "conflicts": 0.0,
+    "deadlocks": 0.0,
+    "temp_files": 0.0,
+    "tup_inserted": 5991.0,
+    "tup_updated": 3032.0,
+    "xact_commit": 5733.0,
+    "xact_rollback": 0.0
+   },
+   "io": {
+    "fsyncs": 1658.0,
+    "read_bytes": 196608.0,
+    "reads": 24.0,
+    "write_bytes": 35069952.0,
+    "writes": 1658.0
+   },
+   "wal": {
+    "wal_buffers_full": 0.0,
+    "wal_bytes": 4726396.0,
+    "wal_fpi": 5.0,
+    "wal_records": 46662.0
+   }
+  },
+  "reconciliation_latency_proxy_ms": {
+   "basis": "difference of transaction start times (created_at = now()), not commit times",
+   "groups": {
+    "invoice_after_payment": {
+     "count": 206,
+     "max_ms": 26.8,
+     "p50_ms": 4.726,
+     "p95_ms": 12.935,
+     "p99_ms": 23.944
+    },
+    "payment_after_invoice": {
+     "count": 260,
+     "max_ms": 23.275,
+     "p50_ms": 4.697,
+     "p95_ms": 8.55,
+     "p99_ms": 21.699
+    }
+   }
+  },
+  "work_started_in_window_proxy": {
+   "allocations": 369,
+   "financial_operations_started_per_s_proxy": 140.375,
+   "first_journal_epoch": 1797688285.5244234,
+   "invoices": 316,
+   "journals": {
+    "ALLOCATION": 369,
+    "INVOICE_ISSUED": 316,
+    "PAYMENT_RECEIVED": 438
+   },
+   "journals_total": 1123,
+   "last_journal_epoch": 1797688295.4066024,
+   "note": "PROXY: journals (invoice issued, payment received, allocation; one financial effect each) that are now committed and whose transaction STARTED in the window (created_at = now() = transaction start). Not exact commit throughput, and not the same as HTTP responses per second.",
+   "payments": 438,
+   "window_seconds": 8.0
+  }
+ },
+ "database_settings": {
+  "application_session": {
+   "can_disable_triggers_on_payments": false,
+   "current_user": "ledgerflow_runtime",
+   "default_transaction_read_only": "off",
+   "fsync": "on",
+   "full_page_writes": "on",
+   "is_superuser": "off",
+   "session_replication_role": "origin",
+   "synchronous_commit": "on"
+  },
+  "applied_migrations": 5,
+  "auto_conf_overrides": [],
+  "checkpoint_timeout": "5min",
+  "data_checksums": "on",
+  "failed_migrations": 0,
+  "fsync": "on",
+  "full_page_writes": "on",
+  "max_connections": "100",
+  "max_wal_size": "1GB",
+  "overrides": [],
+  "roles": {
+   "ledgerflow_migrator": {
+    "rolbypassrls": false,
+    "rolcanlogin": true,
+    "rolcreatedb": false,
+    "rolcreaterole": false,
+    "rolreplication": false,
+    "rolsuper": false
+   },
+   "ledgerflow_runtime": {
+    "rolbypassrls": false,
+    "rolcanlogin": true,
+    "rolcreatedb": false,
+    "rolcreaterole": false,
+    "rolreplication": false,
+    "rolsuper": false
+   }
+  },
+  "runtime_forbidden_privileges": [],
+  "runtime_memberships": [],
+  "runtime_owned_relations": 0,
+  "shared_buffers": "128MB",
+  "synchronous_commit": "on",
+  "triggers": [
+   {
+    "constraint": true,
+    "enabled": "O",
+    "function": "ledger_invoice_require_issuance",
+    "name": "invoices_require_issuance_journal",
+    "table": "invoices"
+   },
+   {
+    "constraint": false,
+    "enabled": "O",
+    "function": "ledger_reject_mutation",
+    "name": "invoices_no_delete",
+    "table": "invoices"
+   },
+   {
+    "constraint": false,
+    "enabled": "O",
+    "function": "ledger_invoice_identity_immutable",
+    "name": "invoices_identity_immutable",
+    "table": "invoices"
+   },
+   {
+    "constraint": true,
+    "enabled": "O",
+    "function": "ledger_verify_allocation_trigger",
+    "name": "invoices_verify_allocation_totals",
+    "table": "invoices"
+   },
+   {
+    "constraint": false,
+    "enabled": "O",
+    "function": "ledger_reject_mutation",
+    "name": "payment_ingest_no_truncate",
+    "table": "payment_ingest"
+   },
+   {
+    "constraint": false,
+    "enabled": "O",
+    "function": "ledger_reject_mutation",
+    "name": "payment_ingest_no_delete",
+    "table": "payment_ingest"
+   },
+   {
+    "constraint": false,
+    "enabled": "O",
+    "function": "ledger_payment_ingest_resolve",
+    "name": "payment_ingest_resolve_once",
+    "table": "payment_ingest"
+   },
+   {
+    "constraint": false,
+    "enabled": "O",
+    "function": "ledger_payment_ingest_before_insert",
+    "name": "payment_ingest_insert_received",
+    "table": "payment_ingest"
+   },
+   {
+    "constraint": true,
+    "enabled": "O",
+    "function": "ledger_allocation_require_journal",
+    "name": "allocations_require_journal",
+    "table": "allocations"
+   },
+   {
+    "constraint": false,
+    "enabled": "O",
+    "function": "ledger_allocation_before_insert",
+    "name": "allocations_match_payment_reference",
+    "table": "allocations"
+   },
+   {
+    "constraint": true,
+    "enabled": "O",
+    "function": "ledger_verify_allocation_trigger",
+    "name": "allocations_verify_totals",
+    "table": "allocations"
+   },
+   {
+    "constraint": false,
+    "enabled": "O",
+    "function": "ledger_reject_mutation",
+    "name": "allocations_immutable_truncate",
+    "table": "allocations"
+   },
+   {
+    "constraint": false,
+    "enabled": "O",
+    "function": "ledger_reject_mutation",
+    "name": "allocations_immutable_row",
+    "table": "allocations"
+   },
+   {
+    "constraint": true,
+    "enabled": "O",
+    "function": "ledger_journal_require_owner",
+    "name": "journal_transactions_require_owner",
+    "table": "journal_transactions"
+   },
+   {
+    "constraint": false,
+    "enabled": "O",
+    "function": "ledger_journal_kind_before_insert",
+    "name": "journal_transactions_business_kind",
+    "table": "journal_transactions"
+   },
+   {
+    "constraint": false,
+    "enabled": "O",
+    "function": "ledger_reject_mutation",
+    "name": "journal_transactions_no_truncate",
+    "table": "journal_transactions"
+   },
+   {
+    "constraint": false,
+    "enabled": "O",
+    "function": "ledger_reject_mutation",
+    "name": "journal_transactions_no_delete",
+    "table": "journal_transactions"
+   },
+   {
+    "constraint": true,
+    "enabled": "O",
+    "function": "ledger_journal_require_sealed",
+    "name": "journal_transactions_sealed_before_commit",
+    "table": "journal_transactions"
+   },
+   {
+    "constraint": false,
+    "enabled": "O",
+    "function": "ledger_journal_seal",
+    "name": "journal_transactions_seal",
+    "table": "journal_transactions"
+   },
+   {
+    "constraint": false,
+    "enabled": "O",
+    "function": "ledger_journal_before_insert",
+    "name": "journal_transactions_insert_unsealed",
+    "table": "journal_transactions"
+   },
+   {
+    "constraint": false,
+    "enabled": "O",
+    "function": "ledger_reject_mutation",
+    "name": "payments_no_delete",
+    "table": "payments"
+   },
+   {
+    "constraint": false,
+    "enabled": "O",
+    "function": "ledger_payment_identity_immutable",
+    "name": "payments_identity_immutable",
+    "table": "payments"
+   },
+   {
+    "constraint": true,
+    "enabled": "O",
+    "function": "ledger_verify_allocation_trigger",
+    "name": "payments_verify_allocation_totals",
+    "table": "payments"
+   },
+   {
+    "constraint": false,
+    "enabled": "O",
+    "function": "ledger_reject_mutation",
+    "name": "payment_ingest_conflicts_immutable_truncate",
+    "table": "payment_ingest_conflicts"
+   },
+   {
+    "constraint": false,
+    "enabled": "O",
+    "function": "ledger_reject_mutation",
+    "name": "payment_ingest_conflicts_immutable_row",
+    "table": "payment_ingest_conflicts"
+   },
+   {
+    "constraint": false,
+    "enabled": "O",
+    "function": "ledger_reject_mutation",
+    "name": "journal_lines_immutable_truncate",
+    "table": "journal_lines"
+   },
+   {
+    "constraint": false,
+    "enabled": "O",
+    "function": "ledger_reject_mutation",
+    "name": "journal_lines_immutable_row",
+    "table": "journal_lines"
+   },
+   {
+    "constraint": false,
+    "enabled": "O",
+    "function": "ledger_journal_line_before_insert",
+    "name": "journal_lines_insert_unsealed_only",
+    "table": "journal_lines"
+   }
+  ],
+  "version": "PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5) on aarch64-unknown-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit",
+  "wal_sync_method": "fdatasync"
+ },
+ "dataset": {
+  "cache": "reused",
+  "counts": {
+   "events": 1000,
+   "events_by_tenant": {
+    "bench-t0001": 426,
+    "bench-t0002": 217,
+    "bench-t0003": 140,
+    "bench-t0004": 109,
+    "bench-t0005": 108
+   },
+   "invoice_requests": 407,
+   "payment_events": 593,
+   "scenarios": 435,
+   "scenarios_by_kind": {
+    "exact": 172,
+    "invoice_only": 31,
+    "missing_ref": 18,
+    "multi": 53,
+    "multi_over": 26,
+    "no_invoice": 42,
+    "overpay": 25,
+    "partial": 53,
+    "unqualified_ref": 15
+   }
+  },
+  "distribution": "skewed",
+  "events": 1000,
+  "files": {
+   "events.jsonl": {
+    "bytes": 319288,
+    "lines": 1000,
+    "sha256": "e468d4b911c35c22596b95bc8fb432805f4e16f2db0866bd89de71e0d12de12f"
+   },
+   "expected.jsonl": {
+    "bytes": 102648,
+    "lines": 1000,
+    "sha256": "cc0d7b0ba4661bc7e1a318846324558845af6804ac1255a4fc74ddcccaf33399"
+   },
+   "truth.json": {
+    "bytes": 10629,
+    "lines": 462,
+    "sha256": "544e9a045a67dd7da6a0834f9c673273f1166093783f8a28220df0c49aacceb8"
+   }
+  },
+  "generator": {
+   "name": "ledgersim",
+   "version": "1.0.1"
+  },
+  "git_policy": "generated datasets live under benchmarks/out/ (git-ignored); only these checksums are kept",
+  "path": "<repo>/benchmarks/out/datasets/1000-425cfa340ca7",
+  "seed": 20261219,
+  "tenants": [
+   "bench-t0001",
+   "bench-t0002",
+   "bench-t0003",
+   "bench-t0004",
+   "bench-t0005"
+  ],
+  "workload": {
+   "conflict_event_rate": 0.01,
+   "conflict_invoice_rate": 0.01,
+   "conflict_payment_rate": 0.01,
+   "days": 90,
+   "distribution": "skewed",
+   "duplicate_event_rate": 0.03,
+   "duplicate_invoice_rate": 0.02,
+   "duplicate_payment_rate": 0.02,
+   "early_rate": 0.08,
+   "events": 1000,
+   "invoice_sources": [
+    "billing",
+    "legacy-erp"
+   ],
+   "kind_weights": [
+    [
+     "exact",
+     38
+    ],
+    [
+     "partial",
+     14
+    ],
+    [
+     "multi",
+     14
+    ],
+    [
+     "multi_over",
+     6
+    ],
+    [
+     "overpay",
+     7
+    ],
+    [
+     "missing_ref",
+     4
+    ],
+    [
+     "unqualified_ref",
+     4
+    ],
+    [
+     "no_invoice",
+     6
+    ],
+    [
+     "invoice_only",
+     7
+    ]
+   ],
+   "large_amount_rate": 0.002,
+   "max_amount_minor": 5000000,
+   "min_amount_minor": 1000,
+   "payment_sources": [
+    "ledgersim",
+    "bank-feed"
+   ],
+   "reorder_window": 32,
+   "seed": 20261219,
+   "skew": 1,
+   "start": "2026-01-01T00:00:00Z",
+   "tenant_prefix": "bench",
+   "tenants": 5
+  },
+  "workload_sha256": "425cfa340ca705620727d8f8184c6c43dfc6bab4160e9dea5b94bab33a00f6bb"
+ },
+ "docker": {
+  "Architecture": "aarch64",
+  "Driver": "overlayfs",
+  "MemTotal": 8319770624,
+  "NCPU": 8,
+  "OperatingSystem": "Docker Desktop",
+  "ServerVersion": "29.8.0",
+  "database_container": {
+   "cpus_limit": 2.0,
+   "image": "postgres:18.7-trixie",
+   "image_id": "sha256:3eab16bcc9f03c3cda15c4195d98f241677556ca95ade20ead13fabb1c089ac9",
+   "memory_limit_bytes": 1073741824
+  }
+ },
+ "drain": {
+  "criterion": "pending_evaluation = 0, unresolved_ingest = 0 and no active transaction, on 3 consecutive polls 0.25s apart",
+  "drained": true,
+  "final": {
+   "active_transactions": 0,
+   "awaiting_invoice": 42,
+   "pending_evaluation": 0,
+   "unresolved_ingest": 0
+  },
+  "seconds": 0.739,
+  "total_after_last_arrival_s": 0.761
+ },
+ "eligible_for_publication": true,
+ "finished_utc": "2026-12-19T13:51:42Z",
+ "hardware": {
+  "cpu": "Apple M3",
+  "disk": "/dev/disk3s5   482797652 320759892 120041876    73% 1926734 1200418760    0%   /System/Volumes/Data",
+  "logical_cpus": 8,
+  "machine": "arm64",
+  "memory_bytes": 25769803776,
+  "os": "15.6",
+  "physical_cpus": 8,
+  "power_note": "laptop-class hardware: thermal and power management are not controlled",
+  "python": "3.14.6",
+  "system": "macOS-15.6-arm64-arm-64bit-Mach-O"
+ },
+ "harness_version": "1.1.0",
+ "headline_numbers": false,
+ "interpretation": "Verifies the harness itself. Not a performance result and not to be quoted as one.",
+ "jvm": {
+  "gc_measurement_window": {
+   "max_pause_ms": 0.0,
+   "pauses": 0,
+   "total_pause_ms": 0
+  },
+  "gc_whole_run": {
+   "max_pause_ms": 4.626,
+   "pauses": 9,
+   "total_pause_ms": 18.904
+  },
+  "prometheus_after": {
+   "prometheus": {
+    "hikaricp_connections_acquire_seconds_count": 4192.0,
+    "hikaricp_connections_acquire_seconds_max": 0.005,
+    "hikaricp_connections_acquire_seconds_sum": 0.026,
+    "hikaricp_connections_active": 0.0,
+    "hikaricp_connections_idle": 10.0,
+    "hikaricp_connections_max": 10.0,
+    "hikaricp_connections_pending": 0.0,
+    "hikaricp_connections_timeout_total": 0.0,
+    "jvm_memory_max_bytes": 1073741822.0,
+    "jvm_memory_used_bytes": 251122496.0,
+    "jvm_threads_live_threads": 25.0,
+    "process_cpu_usage": 0.060047182724691645,
+    "system_cpu_usage": 0.3905832591273375
+   }
+  },
+  "prometheus_before": {
+   "prometheus": {
+    "hikaricp_connections_acquire_seconds_count": 15.0,
+    "hikaricp_connections_acquire_seconds_max": 0.0,
+    "hikaricp_connections_acquire_seconds_sum": 0.0,
+    "hikaricp_connections_active": 0.0,
+    "hikaricp_connections_idle": 10.0,
+    "hikaricp_connections_max": 10.0,
+    "hikaricp_connections_pending": 0.0,
+    "hikaricp_connections_timeout_total": 0.0,
+    "jvm_memory_max_bytes": 1073741822.0,
+    "jvm_memory_used_bytes": 125293376.0,
+    "jvm_threads_live_threads": 25.0,
+    "process_cpu_usage": 0.0,
+    "system_cpu_usage": 0.0
+   }
+  }
+ },
+ "kind": "infrastructure-verification",
+ "label": "smoke-1k-v2",
+ "load": {
+  "aborted": false,
+  "aborted_for_overload": false,
+  "arrivals": {
+   "measure": 800,
+   "scheduled": 1000,
+   "tail": 0,
+   "warmup": 200
+  },
+  "backlog": {
+   "allowance": 16,
+   "at_window_end": 1,
+   "at_window_start": 0,
+   "criterion": "growth and slope x window must not exceed max(workers, 0.5% of window arrivals)",
+   "growth_over_window": 0.0,
+   "max_in_window": 1,
+   "mean_first_tenth": 0.33,
+   "mean_in_window": 0.06,
+   "mean_last_tenth": 0.33,
+   "sample_interval_s": 0.25,
+   "samples": 40,
+   "series": [
+    [
+     0.0,
+     0,
+     0
+    ],
+    [
+     0.25,
+     1,
+     0
+    ],
+    [
+     0.51,
+     0,
+     0
+    ],
+    [
+     0.76,
+     0,
+     0
+    ],
+    [
+     1.01,
+     1,
+     0
+    ],
+    [
+     1.26,
+     0,
+     0
+    ],
+    [
+     1.51,
+     0,
+     0
+    ],
+    [
+     1.77,
+     0,
+     0
+    ],
+    [
+     2.02,
+     1,
+     0
+    ],
+    [
+     2.27,
+     0,
+     0
+    ],
+    [
+     2.52,
+     0,
+     0
+    ],
+    [
+     2.78,
+     0,
+     0
+    ],
+    [
+     3.03,
+     0,
+     0
+    ],
+    [
+     3.28,
+     0,
+     0
+    ],
+    [
+     3.54,
+     0,
+     0
+    ],
+    [
+     3.79,
+     0,
+     0
+    ],
+    [
+     4.04,
+     0,
+     0
+    ],
+    [
+     4.29,
+     0,
+     0
+    ],
+    [
+     4.55,
+     0,
+     0
+    ],
+    [
+     4.8,
+     0,
+     0
+    ],
+    [
+     5.06,
+     0,
+     0
+    ],
+    [
+     5.31,
+     0,
+     0
+    ],
+    [
+     5.56,
+     0,
+     0
+    ],
+    [
+     5.82,
+     0,
+     0
+    ],
+    [
+     6.07,
+     0,
+     0
+    ],
+    [
+     6.32,
+     0,
+     0
+    ],
+    [
+     6.57,
+     0,
+     0
+    ],
+    [
+     6.82,
+     0,
+     0
+    ],
+    [
+     7.07,
+     0,
+     0
+    ],
+    [
+     7.33,
+     0,
+     0
+    ],
+    [
+     7.58,
+     0,
+     0
+    ],
+    [
+     7.83,
+     0,
+     0
+    ],
+    [
+     8.08,
+     0,
+     0
+    ],
+    [
+     8.34,
+     0,
+     0
+    ],
+    [
+     8.59,
+     0,
+     0
+    ],
+    [
+     8.84,
+     0,
+     0
+    ],
+    [
+     9.1,
+     0,
+     0
+    ],
+    [
+     9.35,
+     0,
+     0
+    ],
+    [
+     9.61,
+     0,
+     0
+    ],
+    [
+     9.86,
+     1,
+     0
+    ]
+   ],
+   "series_downsampled_by": 1,
+   "shed_at_window_end": 0,
+   "slope_per_s": 0.0,
+   "stable": true,
+   "window_seconds": [
+    2.0,
+    10.0
+   ]
+  },
+  "complete": true,
+  "completions_per_second": [
+   100,
+   100,
+   100,
+   100,
+   100,
+   99,
+   101,
+   100,
+   100,
+   99,
+   1
+  ],
+  "config": {
+   "backoff": 0.2,
+   "duration_s": 8.0,
+   "max_backlog": 2000,
+   "max_problems": 50,
+   "max_run_s": null,
+   "max_shed": 100000,
+   "measure_n": 800,
+   "rate": 100.0,
+   "retries": 0,
+   "timeout": 30.0,
+   "warmup_n": 200,
+   "warmup_s": 2.0,
+   "workers": 16
+  },
+  "coordinated_omission": {
+   "corrected_scheduled_p99_ms": 20.752,
+   "generator_lag_ms": {
+    "count": 1000,
+    "max": 9.301,
+    "mean": 1.527,
+    "min": 0.008,
+    "p50": 1.886,
+    "p95": 2.492,
+    "p99": 3.427,
+    "precision": 0.01
+   },
+   "generator_lag_warning": false,
+   "method": "open-loop: latency measured from the scheduled arrival time as well as from the actual send time",
+   "naive_closed_loop_p99_ms": 18.786,
+   "understatement_factor_p99": 1.1
+  },
+  "deadline": {
+   "enforcement": "checked while scheduling (sliced sleeps), draining and catching up; a request already on the wire can outlive it by at most the request timeout",
+   "exceeded": false,
+   "exceeded_during": null,
+   "max_run_s": 130.0,
+   "stuck_workers_after_grace": 0
+  },
+  "delivered": {
+   "by_phase": {
+    "catchup": 0,
+    "measure": 800,
+    "tail": 0,
+    "warmup": 200
+   },
+   "total": 1000
+  },
+  "delivery_accounting": {
+   "accounting": {
+    "expected_conflict": 16,
+    "first_attempt_success": 984,
+    "genuine_failure": 0,
+    "mismatch": 0,
+    "recovered_by_idempotent_retry": 0
+   },
+   "by_injected_anomaly": {
+    "conflicting_event_id": {
+     "expected_conflict": 6
+    },
+    "conflicting_invoice": {
+     "expected_conflict": 6
+    },
+    "conflicting_payment_ref": {
+     "expected_conflict": 4
+    },
+    "duplicate_event": {
+     "ok": 20
+    },
+    "duplicate_invoice": {
+     "ok": 7
+    },
+    "duplicate_payment": {
+     "ok": 13
+    },
+    "none": {
+     "ok": 944
+    }
+   },
+   "by_operation": {
+    "invoice": {
+     "expected_conflict": 6,
+     "ok": 401
+    },
+    "payment-event": {
+     "expected_conflict": 10,
+     "ok": 583
+    }
+   },
+   "classes": {
+    "expected_conflict": 16,
+    "mismatch": 0,
+    "ok": 984,
+    "unexpected_failure": 0
+   },
+   "failure_examples": [],
+   "http_status": {
+    "200": 7,
+    "201": 394,
+    "202": 583,
+    "409": 16
+   },
+   "mismatch_examples": [],
+   "recovery": {
+    "confirmed_replay": 0,
+    "deliveries": [],
+    "deliveries_with_retries": 0,
+    "expected_rejection_after_retry": 0,
+    "list_truncated": false,
+    "listed": 0,
+    "mismatch_after_retry": 0,
+    "note": "confirmed_replay: the retry's own response says it replayed an earlier committed request (effect NONE); that effect is never counted again. success_after_retry: a correct response after an ambiguous failure; whether the earlier attempt had committed is not established. unknown_outcome: no definite answer, so the effect may or may not exist. Only the dashboard and audit comparison can prove an effect exists exactly once.",
+    "recovered_by_idempotent_retry": 0,
+    "retry_exhausted": 0,
+    "success_after_retry": 0,
+    "unknown_outcome": 0
+   },
+   "sent": 1000,
+   "transport_retries": 0
+  },
+  "errors": [],
+  "events_in_dataset": 1000,
+  "http_status_measure": {
+   "200": 4,
+   "201": 317,
+   "202": 467,
+   "409": 12
+  },
+  "latency_ms": {
+   "dispatch_lag_cohort": {
+    "count": 800,
+    "max": 13.796,
+    "mean": 1.694,
+    "min": 0.043,
+    "p50": 2.002,
+    "p95": 2.568,
+    "p99": 3.939,
+    "precision": 0.01
+   },
+   "note": "latency of the requests that belong to the measurement-window arrival cohort",
+   "scheduled_cohort": {
+    "count": 800,
+    "max": 25.038,
+    "mean": 9.219,
+    "min": 2.817,
+    "p50": 8.819,
+    "p95": 15.093,
+    "p99": 20.752,
+    "precision": 0.01
+   },
+   "service_cohort": {
+    "count": 800,
+    "max": 23.776,
+    "mean": 7.524,
+    "min": 2.702,
+    "p50": 7.227,
+    "p95": 12.618,
+    "p99": 18.786,
+    "precision": 0.01
+   },
+   "service_tail": {
+    "count": 0
+   },
+   "service_warmup": {
+    "count": 200,
+    "max": 195.418,
+    "mean": 17.61,
+    "min": 3.096,
+    "p50": 8.475,
+    "p95": 52.353,
+    "p99": 171.074,
+    "precision": 0.01
+   }
+  },
+  "shed": {
+   "arrivals_shed": 0,
+   "delivered_in_catchup": 0,
+   "saturated": false,
+   "scenarios_shed": 0,
+   "shed_in_measure_window": 0
+  },
+  "throughput": {
+   "cohort_arrivals_per_s": 100.0,
+   "cohort_completed_per_s": 100.0,
+   "completed_as_expected_in_window_per_s": 99.875,
+   "completed_in_window_per_s": 99.875,
+   "note": "Cohort = arrivals scheduled in the window; 'in window' = by the time the request was actually sent or completed. They differ when the system lags. This is delivery throughput (HTTP), NOT completed financial operations per second; see `database`.",
+   "offered_per_s": 100.0,
+   "sent_in_window_per_s": 100.0,
+   "window_seconds": 8.0
+  },
+  "timing": {
+   "dispatch_complete_after_s": 10.014,
+   "drain_after_last_arrival_s": 0.022,
+   "elapsed_s": 10.014,
+   "queues_empty_after_s": 10.014,
+   "t0_epoch": 1797688285.435062,
+   "t0_monotonic": 1234432.183794125,
+   "t0_to_last_arrival_s": 9.992
+  }
+ },
+ "resources": {
+  "during_measurement_window": {
+   "api_cpu_cores": {
+    "max": 0.82,
+    "mean": 0.56
+   },
+   "api_rss_bytes": {
+    "max": 437927936,
+    "mean": 432996352.0
+   },
+   "db_active_backends": {
+    "max": 1,
+    "mean": 1.0
+   },
+   "db_block_read_bytes_delta": 0,
+   "db_block_write_bytes_delta": 28400000,
+   "db_cpu_percent_of_one_core": {
+    "max": 18.07,
+    "mean": 17.07
+   },
+   "db_lock_waiters": {
+    "max": 0,
+    "mean": 0.0
+   },
+   "db_mem_bytes": {
+    "max": 96636764,
+    "mean": 95651102.333
+   },
+   "db_ungranted_locks": {
+    "max": 0,
+    "mean": 0.0
+   },
+   "generator_cpu_cores": {
+    "max": 0.055,
+    "mean": 0.043
+   },
+   "generator_load_avg_1m": {
+    "max": 2.27,
+    "mean": 2.213
+   },
+   "interval_s": 3.0,
+   "samples": 3,
+   "truncated": false,
+   "unavailable_after_errors": {}
+  },
+  "observer_overhead": "one `docker stats` and one `docker exec psql` per sample; the generator, the API JVM and the database share one machine, so the generator's CPU competes with the system under test",
+  "samples": [
+   {
+    "api_rss_bytes": 361463808,
+    "db_active_backends": 0,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 56500000,
+    "db_cpu_percent_of_one_core": 33.49,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 89821020,
+    "db_ungranted_locks": 0,
+    "generator_load_avg_1m": 2.12,
+    "t": 0.0
+   },
+   {
+    "api_cpu_cores": 0.82,
+    "api_rss_bytes": 423346176,
+    "db_active_backends": 1,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 62400000,
+    "db_cpu_percent_of_one_core": 18.07,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 94476697,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.034,
+    "generator_load_avg_1m": 2.12,
+    "t": 3.0
+   },
+   {
+    "api_cpu_cores": 0.437,
+    "api_rss_bytes": 437714944,
+    "db_active_backends": 1,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 85000000,
+    "db_cpu_percent_of_one_core": 16.78,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 95839846,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.041,
+    "generator_load_avg_1m": 2.27,
+    "t": 6.0
+   },
+   {
+    "api_cpu_cores": 0.423,
+    "api_rss_bytes": 437927936,
+    "db_active_backends": 1,
+    "db_block_read_bytes_cum": 0,
+    "db_block_write_bytes_cum": 90800000,
+    "db_cpu_percent_of_one_core": 16.36,
+    "db_lock_waiters": 0,
+    "db_mem_bytes": 96636764,
+    "db_ungranted_locks": 0,
+    "generator_cpu_cores": 0.055,
+    "generator_load_avg_1m": 2.25,
+    "t": 9.0
+   }
+  ],
+  "whole_run": {
+   "api_cpu_cores": {
+    "max": 0.82,
+    "mean": 0.56
+   },
+   "api_rss_bytes": {
+    "max": 437927936,
+    "mean": 415113216.0
+   },
+   "db_active_backends": {
+    "max": 1,
+    "mean": 0.75
+   },
+   "db_block_read_bytes_delta": 0,
+   "db_block_write_bytes_delta": 34300000,
+   "db_cpu_percent_of_one_core": {
+    "max": 33.49,
+    "mean": 21.175
+   },
+   "db_lock_waiters": {
+    "max": 0,
+    "mean": 0.0
+   },
+   "db_mem_bytes": {
+    "max": 96636764,
+    "mean": 94193581.75
+   },
+   "db_ungranted_locks": {
+    "max": 0,
+    "mean": 0.0
+   },
+   "generator_cpu_cores": {
+    "max": 0.055,
+    "mean": 0.043
+   },
+   "generator_load_avg_1m": {
+    "max": 2.27,
+    "mean": 2.19
+   },
+   "interval_s": 3.0,
+   "samples": 4,
+   "truncated": false,
+   "unavailable_after_errors": {}
+  }
+ },
+ "run_id": "20261219t065117-35a2",
+ "schema": "ledgerbench.result.v2",
+ "software": {
+  "api_jar_sha256": "84d5567fd5d2f9652500ac40f0ca01e63e81f04995ce633bf63801559e43b45e",
+  "harness_version": "1.1.0",
+  "java": "openjdk 25.0.5.1 2026-11-17 LTS\nOpenJDK Runtime Environment Temurin-25.0.5.1+2 (build 25.0.5.1+2-LTS)\nOpenJDK 64-Bit Server VM Temurin-25.0.5.1+2 (build 25.0.5.1+2-LTS, mixed mode, sharing)",
+  "java_home": "<home>/Library/Java/JavaVirtualMachines/jdk-25.0.5.1+2/Contents/Home",
+  "maven_wrapper": "https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/3.10.3/apache-maven-3.10.3-bin.zip",
+  "python": "3.14.6"
+ },
+ "software_git": {
+  "branch": "main",
+  "commit": "505b71886faa3c805ebe753c6e851c1212767c26",
+  "dirty": true,
+  "uncommitted_paths": [
+   "github/workflows/ci.yml",
+   "docs/progress.md",
+   "docs/testing.md",
+   "ledgersim/tests/fake_api.py",
+   "api/src/test/java/dev/ledgerflow/api/BenchmarkVerification.java",
+   "benchmarks/",
+   "docs/benchmark-results/",
+   "docs/benchmarking.md",
+   "docs/decisions/0012-benchmark-harness.md"
+  ]
+ },
+ "started_utc": "2026-12-19T13:51:17Z",
+ "status": "completed",
+ "system": {
+  "description": "V1 synchronous baseline: HTTP -> JDBC transactions -> PostgreSQL",
+  "name": "sync"
+ },
+ "valid": true,
+ "verdict": {
+  "invalid_reasons": [],
+  "not_sustained_because": [],
+  "sustained": true,
+  "valid": true,
+  "verdict": "VALID, sustained"
+ }
+}

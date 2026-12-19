@@ -40,6 +40,11 @@ jobs:
           python3 -W error::ResourceWarning -m unittest discover -s ledgersim/tests -v 2>&1 | tee ci-reports/ledgersim-unittest.txt
           test "${PIPESTATUS[0]}" -eq 0
         shell: bash
+      - name: Benchmark harness tests (no Docker, no network beyond loopback)
+        run: |
+          python3 -W error::ResourceWarning -m unittest discover -s benchmarks/tests -v 2>&1 | tee ci-reports/benchmarks-unittest.txt
+          test "${PIPESTATUS[0]}" -eq 0
+        shell: bash
       - name: Keep the Python test log
         if: always()
         uses: actions/upload-artifact@v4

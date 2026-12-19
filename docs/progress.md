@@ -5,6 +5,40 @@
 Subphases: 1A domain + persistence · 1B posting · 1C idempotency · 1D reconciliation ·
 1E APIs · 1F LedgerSim · 1G test suite and audit · 1H baseline benchmark.
 
+### 1H.0: synchronous benchmark infrastructure (2026-12-19), conditionally approved; corrections applied
+
+Committed locally (not pushed). No production code, migration (V1 to V5 untouched), dependency or Docker Compose change; no
+Kafka. The live `ledgerflow-postgres` was never used: every run had its own `ledgerflow-bench-<run-id>` container and
+volume, verified removed afterwards (`docker ps -a` / `docker volume ls` show none). Design: ADR-0012 (decisions 1 to 8,
+corrections 9 to 13); methodology, metrics, limitations: `docs/benchmarking.md`; usage: `benchmarks/README.md`.
+k6 is not installed and was not installed (the Python harness is adequate for the initial baseline).
+
+| Item | Result |
+|---|---|
+| Harness | `benchmarks/ledgerbench/`: open-loop constant-arrival-rate generator, keyed workers, bounded queues, shedding with catch-up, fixed-memory histograms, `SystemUnderTest` interface with a `SyncSystem` |
+| Coordinated omission | latency from send and from scheduled arrival, generator lag, understatement factor |
+| Metrics kept separate | delivery throughput (by cohort and by wall clock) vs financial work started (proxy); deliveries vs unique payments, duplicates, conflicts, allocations; reconciliation latency proxy in two groups; retries/failures/unknown; CPU, RSS, GC, locks, pg I/O and WAL; drain time; backlog |
+| Correctness | dashboards, `FinancialValidation.validateFinal`, both audits, row counts, responses vs expected; invalid if any fails |
+
+Review corrections (all four applied):
+
+| Correction | What changed |
+|---|---|
+| 1. Guards | refuse unless data checksums, server and role/database/auto.conf durability settings, the 28 triggers (parsed from the migrations: table, name, function, kind, **enabled**), runtime-role restrictions (flags, ownership, memberships, 15 forbidden privileges) and a real runtime-role login (durability, `session_replication_role`, not superuser, cannot disable triggers) are right; the Java verifier re-checks the session over JDBC. 10 negative unit tests; 6 live faults refused (`--inject-guard-fault`) |
+| 2. Terminology | database `created_at` is a transaction start: per-window financial throughput and reconciliation latency are `*_proxy`, with the basis in the result; cohort vs actually-sent/completed-in-window separated, latency is for the cohort; schema v2 |
+| 3. Deadline | enforced while scheduling (sliced sleeps), queue drain and catch-up; no unbounded `Queue.join`; worker, client-creation and iterator exceptions abort the run, are reported and cannot hang it; tests for each, plus deadline exhaustion in all three phases |
+| 4. Backlog and cleanup | backlog sampled every 0.25 s with window-boundary values, max, slope, growth; `sustained` needs a stable backlog (not just 98%); a failed or unverified cleanup makes the result invalid and `eligible_for_publication=false`; `publish` refuses ineligible results |
+
+Evidence: the first 1H.0 results (schema v1) are kept unchanged in `docs/benchmark-results/1h0/`; schema v2 reruns are in
+`1h0/v2-after-review/`: 1k smoke (valid, sustained), 10k at 400/s (valid, not sustained: backlog grew 0 to 883), 10k at
+250/s (valid, not sustained because of a single 108 ms generator stall; backlog stable), the killed API (INVALID), six
+refused guard faults. All are infrastructure verification, one trial each, one machine hosting generator, API and
+database, run from a dirty tree on top of 505b718.
+
+Tests after the corrections, no exclusions: LedgerSim 76 OK; benchmark 47 OK (was 24); `./mvnw -B -ntp clean verify -Dledgerflow.python.expected=3.14` BUILD SUCCESS in 5:44 min (the Java change is the session-settings check in `BenchmarkVerification`).
+
+### Next: 1H.1 (not started). Stop for review.
+
 ### 1G: test hardening, CI readiness and independent financial validation (2026-12-19), conditionally approved; corrections applied
 
 Committed locally (not pushed). No migration or production code changed: V1 to V5 are untouched (`git status` shows

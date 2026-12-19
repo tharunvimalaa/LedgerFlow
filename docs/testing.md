@@ -12,10 +12,12 @@ Synthetic data only. Everything here runs locally or in CI; none of it touches t
 | `*IT` integration tests | failsafe | JDK 25, **Docker** | schema, constraints, posting, ingestion, reconciliation, concurrency, REST API, audits |
 | `LedgerSimFixtureIT` and `FinancialValidationIT` | failsafe | Docker, **python3** | dataset replay through the real API, retry recovery, independent validation |
 | LedgerSim unit tests | `unittest` | Python 3.14 | generator, oracle, replay client and retry accounting |
+| LedgerBench unit tests (`benchmarks/tests`) | `unittest` | Python 3.14 | open-loop scheduling, latency accounting, coordinated omission, shedding, deadlines, worker failure, backlog, guard negatives, verdicts, cleanup safety; no Docker |
 
 ```sh
 export JAVA_HOME=$(/usr/libexec/java_home -v 25)
 python3 -W error::ResourceWarning -m unittest discover -s ledgersim/tests   # 76 tests
+python3 -W error::ResourceWarning -m unittest discover -s benchmarks/tests   # 47 tests, benchmark harness
 ./mvnw -B clean verify                                                      # needs Docker and python3
 ./mvnw test                                                                 # unit tests only
 ```
@@ -124,6 +126,10 @@ flight; the two transient states (stuck pending evaluation, an awaiting payment 
 defects in flight. `anIncompleteButStructurallyCorrectWorkloadPassesInFlightAndFailsFinalValidation` shows a
 correct but incomplete ledger passing in flight and failing final validation, then passing it once the rest of the
 dataset arrives.
+
+## Benchmark harness
+
+See `docs/benchmarking.md`. `BenchmarkVerification` (api tests) is the benchmark's Java correctness check; it is not part of `./mvnw verify`.
 
 ## Limitations
 

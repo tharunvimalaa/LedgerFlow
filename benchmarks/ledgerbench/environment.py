@@ -1,0 +1,205 @@
+"""Everything needed to interpret and reproduce a result: hardware, software, limits, commit, configuration."""
+
+import json
+import os
+import platform
+import re
+from pathlib import Path
+
+from . import HARNESS_VERSION, ROOT
+from .apiprocess import java_home, sha256_file
+from .shell import CommandError, run
+
+
+def _try(args, **kw):
+    try:
+        return run(args, check=True, timeout=20, **kw).strip()
+    except CommandError:
+        return None
+
+
+def git_state():
+    sha = _try(["git", "-C", str(ROOT), "rev-parse", "HEAD"])
+    status = _try(["git", "-C", str(ROOT), "status", "--porcelain"]) or ""
+    return {"commit": sha, "branch": _try(["git", "-C", str(ROOT), "rev-parse", "--abbrev-ref", "HEAD"]),
+            "dirty": bool(status), "uncommitted_paths": [l[3:] for l in status.splitlines()][:50]}
+
+
+def hardware():
+    hw = {"machine": platform.machine(), "system": platform.platform(), "python": platform.python_version()}
+    if platform.system() == "Darwin":
+        hw.update({"cpu": _try(["sysctl", "-n", "machdep.cpu.brand_string"]),
+                   "logical_cpus": int(_try(["sysctl", "-n", "hw.ncpu"]) or 0),
+                   "physical_cpus": int(_try(["sysctl", "-n", "hw.physicalcpu"]) or 0),
+                   "memory_bytes": int(_try(["sysctl", "-n", "hw.memsize"]) or 0),
+                   "os": _try(["sw_vers", "-productVersion"])})
+    else:
+        hw.update({"logical_cpus": os.cpu_count()})
+    df = _try(["df", "-k", str(ROOT)])
+    hw["disk"] = df.splitlines()[-1] if df else None
+    hw["power_note"] = "laptop-class hardware: thermal and power management are not controlled"
+    return hw
+
+
+def docker_facts(db_name=None):
+    info = _try(["docker", "info", "--format", "{{json .}}"])
+    facts = {}
+    if info:
+        d = json.loads(info)
+        facts = {k: d.get(k) for k in ("ServerVersion", "NCPU", "MemTotal", "OperatingSystem", "Architecture",
+                                       "Driver")}
+    if db_name:
+        ins = _try(["docker", "inspect", "-f",
+                    "{{.HostConfig.NanoCpus}} {{.HostConfig.Memory}} {{.Config.Image}} {{.Image}}", db_name])
+        if ins:
+            nano, mem, image, image_id = ins.split()
+            facts["database_container"] = {"cpus_limit": int(nano) / 1e9, "memory_limit_bytes": int(mem),
+                                           "image": image, "image_id": image_id}
+    return facts
+
+
+def software(jar_path=None):
+    jh = java_home()
+    java = run([os.path.join(jh, "bin", "java"), "-version"], check=True, timeout=20, env=dict(os.environ))
+    return {"java_home": jh, "java": _try([os.path.join(jh, "bin", "java"), "--version"]),
+            "maven_wrapper": (ROOT / ".mvn/wrapper/maven-wrapper.properties").read_text().split("distributionUrl=")[-1].split()[0]
+            if (ROOT / ".mvn/wrapper/maven-wrapper.properties").exists() else None,
+            "python": platform.python_version(), "harness_version": HARNESS_VERSION,
+            "api_jar_sha256": sha256_file(jar_path) if jar_path else None}
+
+
+MIGRATIONS = ROOT / "persistence" / "src" / "main" / "resources" / "db" / "migration"
+DURABILITY = ("fsync", "synchronous_commit", "full_page_writes")
+_TRIGGER = re.compile(r"CREATE\s+(CONSTRAINT\s+)?TRIGGER\s+(\w+)(?:(?!;).)*?\bON\s+(\w+)(?:(?!;).)*?"
+                      r"EXECUTE\s+(?:FUNCTION|PROCEDURE)\s+(\w+)", re.S | re.I)
+_ROLE_FLAGS = ("rolsuper", "rolcreaterole", "rolcreatedb", "rolbypassrls", "rolreplication")
+
+
+def expected_triggers(migrations=MIGRATIONS):
+    """The integrity triggers the migrations define, as {(table, name): (function, is_constraint)}, read from the
+    committed V*.sql files (no hard-coded list to drift). A DROP TRIGGER in a later migration removes one."""
+    found = {}
+    for path in sorted(Path(migrations).glob("V*__*.sql"), key=lambda p: int(p.name[1:].split("__")[0])):
+        text = re.sub(r"--[^\n]*", "", path.read_text(encoding="utf-8"))
+        for m in _TRIGGER.finditer(text):
+            found[(m.group(3).lower(), m.group(2).lower())] = (m.group(4).lower(), bool(m.group(1)))
+        for m in re.finditer(r"DROP\s+TRIGGER\s+(?:IF\s+EXISTS\s+)?(\w+)\s+ON\s+(\w+)", text, re.I):
+            found.pop((m.group(2).lower(), m.group(1).lower()), None)
+    return found
+
+
+def database_settings(db):
+    """Durability and integrity facts read from the running benchmark database. A benchmark must refuse to run
+    if any durability or integrity guard is off. Read three ways: the server, the catalogue, and a real login as the
+    restricted runtime role (which is what the application's connections are)."""
+    d = db.psql_json("""SELECT json_build_object(
+        'version', version(),
+        'fsync', current_setting('fsync'), 'synchronous_commit', current_setting('synchronous_commit'),
+        'full_page_writes', current_setting('full_page_writes'), 'data_checksums', current_setting('data_checksums'),
+        'wal_sync_method', current_setting('wal_sync_method'), 'shared_buffers', current_setting('shared_buffers'),
+        'max_connections', current_setting('max_connections'), 'max_wal_size', current_setting('max_wal_size'),
+        'checkpoint_timeout', current_setting('checkpoint_timeout'),
+        'applied_migrations', (SELECT count(*) FROM flyway_schema_history WHERE success),
+        'failed_migrations', (SELECT count(*) FROM flyway_schema_history WHERE NOT success),
+        'overrides', (SELECT coalesce(json_agg(json_build_object('role', r.rolname, 'database', d.datname, 'config', s.setconfig)), '[]'::json)
+                        FROM pg_db_role_setting s LEFT JOIN pg_roles r ON r.oid = s.setrole LEFT JOIN pg_database d ON d.oid = s.setdatabase),
+        'auto_conf_overrides', (SELECT coalesce(json_agg(name || '=' || setting), '[]'::json) FROM pg_settings
+                                  WHERE sourcefile LIKE '%postgresql.auto.conf'),
+        'triggers', (SELECT coalesce(json_agg(json_build_object('table', c.relname, 'name', t.tgname, 'function', p.proname,
+                          'enabled', t.tgenabled, 'constraint', t.tgconstraint <> 0)), '[]'::json)
+                       FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+                       JOIN pg_proc p ON p.oid = t.tgfoid WHERE NOT t.tgisinternal AND n.nspname = 'public'),
+        'roles', (SELECT json_object_agg(rolname, json_build_object('rolsuper', rolsuper, 'rolcreaterole', rolcreaterole,
+                         'rolcreatedb', rolcreatedb, 'rolbypassrls', rolbypassrls, 'rolreplication', rolreplication, 'rolcanlogin', rolcanlogin))
+                    FROM pg_roles WHERE rolname IN ('ledgerflow_runtime', 'ledgerflow_migrator')),
+        'runtime_owned_relations', (SELECT count(*) FROM pg_class c JOIN pg_roles r ON r.oid = c.relowner
+                                      WHERE r.rolname = 'ledgerflow_runtime' AND c.relnamespace = 'public'::regnamespace),
+        'runtime_memberships', (SELECT coalesce(json_agg(g.rolname), '[]'::json) FROM pg_auth_members a
+                                  JOIN pg_roles g ON g.oid = a.roleid JOIN pg_roles m ON m.oid = a.member WHERE m.rolname = 'ledgerflow_runtime'),
+        'runtime_forbidden_privileges', (SELECT coalesce(json_agg(t || ':' || p), '[]'::json)
+              FROM (VALUES ('journal_transactions','DELETE'), ('journal_transactions','TRUNCATE'), ('journal_lines','UPDATE'),
+                           ('journal_lines','DELETE'), ('journal_lines','TRUNCATE'), ('allocations','UPDATE'), ('allocations','DELETE'),
+                           ('invoices','DELETE'), ('payments','DELETE'), ('payments','TRUNCATE'), ('flyway_schema_history','INSERT'),
+                           ('flyway_schema_history','UPDATE'), ('flyway_schema_history','DELETE'), ('invoices','TRIGGER'), ('payments','TRIGGER'))
+                   AS x(t, p) WHERE has_table_privilege('ledgerflow_runtime', 'public.' || t, p))
+    )""")
+    d["application_session"] = json.loads(db.psql_as("ledgerflow_runtime", db.runtime_password, """SELECT json_build_object(
+        'current_user', current_user, 'is_superuser', current_setting('is_superuser'),
+        'fsync', current_setting('fsync'), 'synchronous_commit', current_setting('synchronous_commit'),
+        'full_page_writes', current_setting('full_page_writes'),
+        'session_replication_role', current_setting('session_replication_role'),
+        'default_transaction_read_only', current_setting('default_transaction_read_only'),
+        'can_disable_triggers_on_payments', has_table_privilege('payments', 'TRIGGER'))"""))
+    return d
+
+
+def require_guards(settings, expected=None):
+    """Raise if durability or integrity is weakened. Never relaxed for a benchmark. Every problem is reported."""
+    expected = expected_triggers() if expected is None else expected
+    problems = []
+    for k in DURABILITY:
+        if settings.get(k) != "on":
+            problems.append("server %s is %r" % (k, settings.get(k)))
+    if settings.get("data_checksums") != "on":
+        problems.append("data_checksums is %r" % settings.get("data_checksums"))
+    if settings.get("failed_migrations") != 0 or settings.get("applied_migrations") != 5:
+        problems.append("migrations: %s applied, %s failed (expected 5 and 0)" % (settings.get("applied_migrations"),
+                                                                                    settings.get("failed_migrations")))
+    for o in settings.get("overrides") or []:
+        for c in o.get("config") or []:
+            if c.split("=", 1)[0].strip().lower() in DURABILITY + ("session_replication_role", "default_transaction_read_only"):
+                problems.append("role/database override %s for role=%s database=%s" % (c, o.get("role"), o.get("database")))
+    for c in settings.get("auto_conf_overrides") or []:
+        if c.split("=", 1)[0] in DURABILITY:
+            problems.append("postgresql.auto.conf overrides %s" % c)
+    # Triggers: exactly the migrations' set, same function, all enabled (origin 'O'; 'D' disabled, 'R' replica-only, 'A' always).
+    actual = {(t["table"], t["name"]): t for t in settings.get("triggers") or []}
+    for key, (fn, is_constraint) in sorted(expected.items()):
+        t = actual.get(key)
+        if t is None:
+            problems.append("trigger %s on %s is missing" % (key[1], key[0]))
+            continue
+        if t["enabled"] != "O":
+            problems.append("trigger %s on %s is not enabled (state %r)" % (key[1], key[0], t["enabled"]))
+        if t["function"] != fn:
+            problems.append("trigger %s on %s runs %s, expected %s" % (key[1], key[0], t["function"], fn))
+        if bool(t["constraint"]) != is_constraint:
+            problems.append("trigger %s on %s changed constraint-trigger kind" % (key[1], key[0]))
+    for key in sorted(set(actual) - set(expected)):
+        problems.append("unexpected trigger %s on %s" % (key[1], key[0]))
+    if len(expected) < 28:
+        problems.append("only %d triggers found in the migrations; the guard cannot be trusted" % len(expected))
+    # Roles.
+    roles = settings.get("roles") or {}
+    rt, mg = roles.get("ledgerflow_runtime"), roles.get("ledgerflow_migrator")
+    if not rt or not mg:
+        problems.append("runtime or migrator role is missing")
+    else:
+        for flag in _ROLE_FLAGS:
+            if rt.get(flag):
+                problems.append("runtime role has %s" % flag)
+            if mg.get(flag):
+                problems.append("migrator role has %s" % flag)
+    if settings.get("runtime_owned_relations") != 0:
+        problems.append("runtime role owns %s relations (it could alter or disable triggers on them)" % settings.get("runtime_owned_relations"))
+    if settings.get("runtime_memberships"):
+        problems.append("runtime role is a member of %s" % settings.get("runtime_memberships"))
+    if settings.get("runtime_forbidden_privileges"):
+        problems.append("runtime role holds forbidden privileges: %s" % settings.get("runtime_forbidden_privileges"))
+    # The application's own kind of connection: a real login as the runtime role.
+    app = settings.get("application_session") or {}
+    if app.get("current_user") != "ledgerflow_runtime":
+        problems.append("application session ran as %r" % app.get("current_user"))
+    for k in DURABILITY:
+        if app.get(k) != "on":
+            problems.append("application session %s is %r" % (k, app.get(k)))
+    if app.get("is_superuser") != "off":
+        problems.append("application session is a superuser")
+    if app.get("session_replication_role") != "origin":
+        problems.append("application session_replication_role is %r (triggers would not fire)" % app.get("session_replication_role"))
+    if app.get("default_transaction_read_only") != "off":
+        problems.append("application session is read-only by default")
+    if app.get("can_disable_triggers_on_payments") is not False:
+        problems.append("application session can disable triggers on payments")
+    if problems:
+        raise CommandError("benchmark refused: " + "; ".join(problems))

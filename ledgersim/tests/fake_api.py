@@ -7,6 +7,7 @@ injected per sequence number. The real API is exercised by api/src/test/java/...
 
 import json
 import threading
+import time
 from collections import defaultdict, deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -31,7 +32,7 @@ def api_shape(dashboard):
 
 
 class FakeApi:
-    def __init__(self, dataset, faults=None, dashboards=None):
+    def __init__(self, dataset, faults=None, dashboards=None, delay=None):
         self.expect = defaultdict(deque)
         self.seq_of_body = {}
         for ev, exp in zip(lines(Path(dataset) / "events.jsonl"), lines(Path(dataset) / "expected.jsonl")):
@@ -41,6 +42,7 @@ class FakeApi:
         self.requests = []                  # (tenant, path, body) in arrival order
         self.committed = {}                 # body -> {"exp", "lost"}: committed requests whose response was lost
         self.replays = 0
+        self.delay = delay                  # optional: seq -> seconds the server takes before answering
         self.lock = threading.Lock()
         api = self
 
@@ -76,6 +78,8 @@ class FakeApi:
                     committed = api.committed.get(key)
                     exp = committed["exp"] if committed else api.expect[key].popleft()
                 fault = api.faults.get(exp["seq"])
+                if api.delay and (d := api.delay(exp["seq"])):
+                    time.sleep(d)
                 if committed:
                     # An identical resubmission of a request whose first attempt was committed: a replay.
                     if committed["lost"] > 0:
