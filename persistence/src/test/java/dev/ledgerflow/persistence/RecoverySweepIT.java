@@ -38,6 +38,7 @@ class RecoverySweepIT {
 
     private static final Instant T0 = Instant.parse("2026-01-01T10:00:00.123456Z");
     private static final Clock CLOCK = Clock.systemUTC();
+    private static final UUID TOPIC_ID = UUID.randomUUID();
 
     private static Money usd(long minor) {
         return Money.ofMinor(minor, CurrencyCode.USD);
@@ -315,7 +316,7 @@ class RecoverySweepIT {
             long offset = 0;
             for (OutboxRepository.Entry e : new OutboxRepository(db.jdbc).findByTenant(t)) {
                 byte[] key = e.partitionKey().getBytes(StandardCharsets.UTF_8);
-                deliveries.add(new NotificationProcessor.Delivery(e.topic(),
+                deliveries.add(new NotificationProcessor.Delivery(e.topic(), TOPIC_ID,
                         PartitionKeys.partitionFor(e.partitionKey(), LedgerTopics.PARTITIONS), offset++, key,
                         e.payload(), 1));
             }

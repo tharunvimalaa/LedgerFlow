@@ -29,7 +29,7 @@ import org.springframework.jdbc.datasource.DataSourceTransactionManager;
  * reconciliation group, one connection pool (as the runtime role), and the existing financial services, reached
  * only through {@link NotificationProcessor}. Scale by running more workers with the same group: Kafka gives each
  * partition one owner at a time. The worker never migrates the database and never creates topics; it refuses to
- * start if V7 or a topic is missing.
+ * start if V7, V8 or a topic is missing.
  *
  * <p>Every database call is bounded ({@link DatabaseSettings}); {@link #close()} stops every thread, aborts the
  * pool's connections if a thread is still blocked in the database after its bounded wait, and throws rather than
@@ -150,16 +150,19 @@ public final class ReconciliationWorker implements AutoCloseable {
 
     private final Config config;
     private final HikariDataSource dataSource;
+    private final Admin admin;
     private final List<ReconciliationConsumer> consumers;
     private final List<Thread> threads;
     private final WorkerStats stats;
     private final Health health;
     private boolean closed;                                  // guarded by this
 
-    private ReconciliationWorker(Config config, HikariDataSource dataSource, List<ReconciliationConsumer> consumers,
-                                 List<Thread> threads, WorkerStats stats, Health health) {
+    private ReconciliationWorker(Config config, HikariDataSource dataSource, Admin admin,
+                                 List<ReconciliationConsumer> consumers, List<Thread> threads, WorkerStats stats,
+                                 Health health) {
         this.config = config;
         this.dataSource = dataSource;
+        this.admin = admin;
         this.consumers = consumers;
         this.threads = threads;
         this.stats = stats;
@@ -200,6 +203,7 @@ public final class ReconciliationWorker implements AutoCloseable {
     static ReconciliationWorker start(Config config, ReconciliationConsumer.Faults faults) {
         HikariDataSource ds = dataSource(config);
         List<ReconciliationConsumer> consumers = new ArrayList<>();
+        Admin admin = null;
         try {
             JdbcClient jdbc = JdbcClient.create(ds);
             Boolean ready = jdbc.sql("""
@@ -207,15 +211,24 @@ public final class ReconciliationWorker implements AutoCloseable {
                        AND to_regclass('public.consumer_quarantine') IS NOT NULL""").query(Boolean.class).single();
             if (!ready) {
                 throw new IllegalStateException("tables consumer_processed_events / consumer_quarantine do not exist: "
-                        + "apply migration V7 first (the worker never migrates the database)");
+                        + "apply migrations V7 and V8 first (the worker never migrates the database)");
             }
-            try (Admin admin = Admin.create(Map.of("bootstrap.servers", config.kafkaBootstrap(),
-                    "client.id", "reconciliation-admin-" + config.name()))) {
-                for (EventType type : EventType.values()) {
-                    TopicProvisioner.verify(admin, type.topic());
-                }
+            Boolean incarnationAware = jdbc.sql("""
+                    SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public'
+                                     AND table_name = 'consumer_quarantine' AND column_name = 'topic_id')""")
+                    .query(Boolean.class).single();
+            if (!incarnationAware) {
+                throw new IllegalStateException("consumer_quarantine has no topic_id column: apply migration V8 first "
+                        + "(the worker never migrates the database)");
+            }
+            // One Admin client for the worker's lifetime: topic verification now, topic identity (ADR-0017) later.
+            admin = Admin.create(Map.of("bootstrap.servers", config.kafkaBootstrap(),
+                    "client.id", "reconciliation-admin-" + config.name()));
+            for (EventType type : EventType.values()) {
+                TopicProvisioner.verify(admin, type.topic());
             }
             ConsumerSettings settings = config.settings();
+            TopicIdentity identity = TopicIdentity.of(admin, settings.shutdownTimeout());
             NotificationProcessor processor = new NotificationProcessor(settings.groupId(),
                     new DataSourceTransactionManager(ds), jdbc, Clock.systemUTC(), settings.limits());
             WorkerStats stats = new WorkerStats();
@@ -223,17 +236,21 @@ public final class ReconciliationWorker implements AutoCloseable {
             for (int i = 0; i < settings.concurrency(); i++) {
                 String clientId = "reconciler-" + config.name() + "-" + i;
                 consumers.add(new ReconciliationConsumer(clientId,
-                        new KafkaConsumer<>(settings.consumerConfig(config.kafkaBootstrap(), clientId)), processor,
-                        settings, stats, health::unexpectedExit, faults));
+                        new KafkaConsumer<>(settings.consumerConfig(config.kafkaBootstrap(), clientId)),
+                        processor::process, identity, settings, stats, health::unexpectedExit, faults));
             }
             List<Thread> threads = new ArrayList<>();
             for (int i = 0; i < consumers.size(); i++) {
                 threads.add(Thread.ofPlatform().name("reconciler-" + config.name() + "-" + i).start(consumers.get(i)));
             }
             LOG.info("reconciliation worker {} started: {}", config.name(), config);
-            return new ReconciliationWorker(config, ds, List.copyOf(consumers), List.copyOf(threads), stats, health);
+            return new ReconciliationWorker(config, ds, admin, List.copyOf(consumers), List.copyOf(threads), stats,
+                    health);
         } catch (RuntimeException e) {
             consumers.forEach(ReconciliationConsumer::closeUnstarted);   // no thread was started yet
+            if (admin != null) {
+                admin.close(config.settings().shutdownTimeout());
+            }
             ds.close();
             throw e;
         }
@@ -296,6 +313,11 @@ public final class ReconciliationWorker implements AutoCloseable {
             }
             LOG.info("reconciliation worker {} stopped: {}", config.name(), stats);
         } finally {
+            try {
+                admin.close(wait);
+            } catch (RuntimeException e) {
+                LOG.warn("{}: admin client close failed: {}", config.name(), LogSafety.describe(e));
+            }
             dataSource.close();
         }
     }

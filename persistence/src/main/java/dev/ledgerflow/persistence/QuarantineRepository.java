@@ -15,9 +15,14 @@ import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
 /**
- * Durable quarantine of permanently invalid Kafka records (V7, ADR-0015). Append-only. {@link #record} is one
- * statement, so it is its own short transaction: when it returns, the evidence is committed and the consumer may
- * acknowledge the offset. If it throws, nothing was stored and the offset must not be acknowledged.
+ * Durable quarantine of permanently invalid Kafka records (V7, ADR-0015; incarnation-aware since V8, ADR-0017).
+ * Append-only. {@link #record} is one statement, so it is its own short transaction: when it returns, the evidence
+ * is committed and the consumer may acknowledge the offset. If it throws, nothing was stored and the offset must
+ * not be acknowledged.
+ *
+ * <p>A record is identified by (group, topic, <b>topic id</b>, partition, offset): the topic id is the Kafka id of
+ * the topic incarnation that delivered it, so a deleted and recreated topic, whose offsets restart at 0, gets its
+ * own rows. Rows written under V7 have no topic id ({@link Entry#topicId()} null); none is invented for them.
  */
 public class QuarantineRepository {
 
@@ -41,14 +46,17 @@ public class QuarantineRepository {
 
     public static final int MAX_DETAIL_LENGTH = 500;
 
-    /** One quarantined record as stored. {@code claimed*} are what the message said, never verified. */
-    public record Entry(UUID id, String consumerGroup, String topic, int partition, long offset, byte[] key,
+    /**
+     * One quarantined record as stored. {@code topicId} is the incarnation (null only for a row written under V7);
+     * {@code claimed*} are what the message said, never verified.
+     */
+    public record Entry(UUID id, String consumerGroup, String topic, UUID topicId, int partition, long offset, byte[] key,
                         byte[] value, Reason reason, String detail, UUID claimedEventId, String claimedTenantId,
                         Instant quarantinedAt) {
     }
 
     private static final String COLUMNS = """
-            id, consumer_group, topic, kafka_partition, kafka_offset, record_key, record_value, reason, detail,
+            id, consumer_group, topic, topic_id, kafka_partition, kafka_offset, record_key, record_value, reason, detail,
             claimed_event_id, claimed_tenant_id, quarantined_at""";
 
     private final JdbcClient jdbc;
@@ -57,11 +65,17 @@ public class QuarantineRepository {
         this.jdbc = Objects.requireNonNull(jdbc);
     }
 
+    /** Kafka's reserved topic ids (no id; the cluster metadata topic): never a user topic's incarnation. */
+    private static final UUID ZERO_TOPIC_ID = new UUID(0, 0);
+    private static final UUID METADATA_TOPIC_ID = new UUID(0, 1);
+
     /**
-     * A different record is already quarantined at these coordinates for this group: the topic was deleted and
-     * recreated (offsets restart at 0), or something else wrote to it. The new record is <b>not</b> quarantined and
-     * must not be acknowledged: counting it as "already recorded" would skip it with no evidence (fail closed,
-     * ADR-0015). The message names the coordinates and which part differs, never bytes.
+     * A different record is already quarantined at these coordinates <i>of the same topic incarnation</i> for this
+     * group. Within one incarnation an offset names one record, so this means the delivery was attributed to the
+     * wrong incarnation (a recreation the consumer did not detect in time, ADR-0017) or something else wrote to the
+     * store. The new record is <b>not</b> quarantined and must not be acknowledged: counting it as "already
+     * recorded" would skip it with no evidence (fail closed, ADR-0015). The message names the coordinates and which
+     * part differs, never bytes.
      */
     public static final class CollisionException extends IllegalStateException {
         private static final long serialVersionUID = 1L;
@@ -73,22 +87,28 @@ public class QuarantineRepository {
 
     /**
      * Stores the record's evidence, committed when this returns. If a record is already quarantined at the same
-     * coordinates for this group with exactly the same key and value bytes, nullness included (a redelivery after a
-     * crash before the acknowledgment), it is kept and this returns false. The detail is reduced to bounded
+     * coordinates of the same topic incarnation for this group with exactly the same key and value bytes, nullness
+     * included (a redelivery after a crash before the acknowledgment), it is kept and this returns false. A record at
+     * the same coordinates of <i>another</i> incarnation is a different record: it gets its own row. The detail is reduced to bounded
      * printable ASCII ({@link #safeDetail}); callers pass fixed templates, never parser or exception text.
      *
-     * @throws CollisionException if the record stored at these coordinates has a different key or value
+     * @param topicId the Kafka topic id the consumer verified for the assignment that delivered the record
+     * @throws CollisionException if the record stored at these coordinates of this incarnation has a different key
+     *                            or value
      */
-    public boolean record(String group, String topic, int partition, long offset, byte[] key, byte[] value,
-                          Reason reason, String detail, UUID claimedEventId, String claimedTenantId) {
+    public boolean record(String group, String topic, UUID topicId, int partition, long offset, byte[] key,
+                          byte[] value, Reason reason, String detail, UUID claimedEventId, String claimedTenantId) {
         Objects.requireNonNull(reason, "reason");
+        requireTopicId(topicId);
         return jdbc.sql("""
-                        INSERT INTO consumer_quarantine (consumer_group, topic, kafka_partition, kafka_offset, record_key,
-                                                         record_value, reason, detail, claimed_event_id, claimed_tenant_id)
-                        VALUES (:g, :topic, :p, :o, :k, :v, :reason, :detail, :event, :tenant)
-                        ON CONFLICT (consumer_group, topic, kafka_partition, kafka_offset) DO NOTHING""")
+                        INSERT INTO consumer_quarantine (consumer_group, topic, topic_id, kafka_partition, kafka_offset,
+                                                         record_key, record_value, reason, detail, claimed_event_id,
+                                                         claimed_tenant_id)
+                        VALUES (:g, :topic, :topicId, :p, :o, :k, :v, :reason, :detail, :event, :tenant)
+                        ON CONFLICT (consumer_group, topic, topic_id, kafka_partition, kafka_offset) DO NOTHING""")
                 .param("g", ProcessedEventRepository.requireGroup(group))
                 .param("topic", Objects.requireNonNull(topic, "topic"))
+                .param("topicId", topicId)
                 .param("p", partition)
                 .param("o", offset)
                 .param("k", key)
@@ -98,7 +118,19 @@ public class QuarantineRepository {
                 .param("event", claimedEventId)
                 .param("tenant", claimedTenantId)
                 .update() == 1
-                || identicalRecordStored(group, topic, partition, offset, key, value);
+                || identicalRecordStored(group, topic, topicId, partition, offset, key, value);
+    }
+
+    /**
+     * A topic id that can name a user topic's incarnation: not null and not one of Kafka's reserved ids. Fail closed:
+     * without a known incarnation a record is not quarantined (and so not acknowledged).
+     */
+    public static UUID requireTopicId(UUID topicId) {
+        if (topicId == null || topicId.equals(ZERO_TOPIC_ID) || topicId.equals(METADATA_TOPIC_ID)) {
+            throw new IllegalArgumentException("a quarantined record needs the verified Kafka topic id of its topic "
+                    + "incarnation, was " + topicId);
+        }
+        return topicId;
     }
 
     /**
@@ -106,12 +138,13 @@ public class QuarantineRepository {
      * throws {@link CollisionException} otherwise. Rows are immutable and the conflicting insert has committed
      * (READ COMMITTED waits for it before DO NOTHING), so this read is stable.
      */
-    private boolean identicalRecordStored(String group, String topic, int partition, long offset, byte[] key,
-                                          byte[] value) {
+    private boolean identicalRecordStored(String group, String topic, UUID topicId, int partition, long offset,
+                                          byte[] key, byte[] value) {
         Entry stored = jdbc.sql("SELECT " + COLUMNS + " FROM consumer_quarantine WHERE consumer_group = :g"
-                        + " AND topic = :topic AND kafka_partition = :p AND kafka_offset = :o")
+                        + " AND topic = :topic AND topic_id = :topicId AND kafka_partition = :p AND kafka_offset = :o")
                 .param("g", group)
                 .param("topic", topic)
+                .param("topicId", topicId)
                 .param("p", partition)
                 .param("o", offset)
                 .query(QuarantineRepository::map)
@@ -125,8 +158,9 @@ public class QuarantineRepository {
         }
         if (!differs.isEmpty()) {
             throw new CollisionException("quarantine collision at " + topic + "-" + partition + "@" + offset
-                    + " for group " + group + ": a different record (" + String.join(", ", differs)
-                    + ") is already quarantined at these coordinates (topic recreated?); not acknowledged");
+                    + " (topic id " + topicId + ") for group " + group + ": a different record ("
+                    + String.join(", ", differs) + ") is already quarantined at these coordinates of this topic "
+                    + "incarnation (undetected recreation?); not acknowledged");
         }
         return false;
     }
@@ -162,7 +196,7 @@ public class QuarantineRepository {
     }
 
     private static Entry map(ResultSet rs, int row) throws SQLException {
-        return new Entry(uuid(rs, "id"), rs.getString("consumer_group"), rs.getString("topic"),
+        return new Entry(uuid(rs, "id"), rs.getString("consumer_group"), rs.getString("topic"), uuid(rs, "topic_id"),
                 rs.getInt("kafka_partition"), rs.getLong("kafka_offset"), rs.getBytes("record_key"),
                 rs.getBytes("record_value"), Reason.valueOf(rs.getString("reason")), rs.getString("detail"),
                 uuid(rs, "claimed_event_id"), rs.getString("claimed_tenant_id"), instant(rs, "quarantined_at"));

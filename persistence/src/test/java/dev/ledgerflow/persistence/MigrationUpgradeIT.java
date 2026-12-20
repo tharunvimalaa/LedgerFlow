@@ -485,7 +485,7 @@ class MigrationUpgradeIT {
             String outboxBefore = db.jdbc().sql("SELECT string_agg(o::text, '|' ORDER BY event_id) FROM outbox o")
                     .query(String.class).single();
 
-            db.migratorFlyway().migrate();
+            Flyway.configure().dataSource(db.as("ledgerflow_migrator", MIGRATOR_PASSWORD)).target("7").load().migrate();
             assertThat(db.currentVersion()).isEqualTo("7");
             assertThat(snapshot(db.jdbc())).as("existing records untouched").isEqualTo(before);
             assertThat(db.jdbc().sql("SELECT string_agg(o::text, '|' ORDER BY event_id) FROM outbox o")
@@ -506,9 +506,79 @@ class MigrationUpgradeIT {
             OutboxRepository.Entry note = new OutboxRepository(runtime).findByTenant(t).stream()
                     .filter(e -> e.recordId().equals(pending.ingestId())).findFirst().orElseThrow();
             NotificationProcessor.Result r = new NotificationProcessor("upgrade-it", txm, runtime, clock,
-                    NotificationProcessor.Limits.defaults()).process(new NotificationProcessor.Delivery(note.topic(), 0, 0,
+                    NotificationProcessor.Limits.defaults()).process(new NotificationProcessor.Delivery(note.topic(), UUID.randomUUID(), 0, 0,
                     note.partitionKey().getBytes(java.nio.charset.StandardCharsets.UTF_8), note.payload(), 1));
             assertThat(r).isInstanceOf(NotificationProcessor.Completed.class);
+            assertThat(new BusinessPostingAudit(db.jdbc()).run().nonZero()).isEmpty();
+        }
+    }
+
+    @Test
+    void v8UpgradesAV7DatabaseKeepingQuarantineEvidenceAndInventingNoTopicIdentity() {
+        try (PostgreSQLContainer pg = new PostgreSQLContainer(IMAGE).withCopyFileToContainer(
+                MountableFile.forClasspathResource("db/bootstrap/bootstrap.sql"), "/ledgerflow/bootstrap.sql")) {
+            pg.start();
+            DisposableDatabases.register(pg, 5432);
+            DataSource ds = new DriverManagerDataSource(DisposableDatabases.requireDisposable("upgrade test",
+                    pg.getJdbcUrl()), pg.getUsername(), pg.getPassword());
+            Db db = new Db(pg, ds, JdbcClient.create(ds), new TransactionTemplate(new DataSourceTransactionManager(ds)));
+            db.bootstrap();
+            Flyway.configure().dataSource(db.as("ledgerflow_migrator", MIGRATOR_PASSWORD)).target("7").load().migrate();
+            assertThat(db.currentVersion()).isEqualTo("7");
+
+            // Evidence written at V7 by the runtime role, the way the 2C consumer wrote it (no topic id exists).
+            JdbcClient runtime = JdbcClient.create(db.as("ledgerflow_runtime", RUNTIME_PASSWORD));
+            for (Object[] row : new Object[][] {
+                    {3, 42L, null, new byte[] {0, 1, (byte) 0xff}},
+                    {3, 43L, "k".getBytes(java.nio.charset.StandardCharsets.UTF_8), new byte[0]},
+                    {5, 0L, new byte[0], null}}) {
+                runtime.sql("""
+                        INSERT INTO consumer_quarantine (consumer_group, topic, kafka_partition, kafka_offset, record_key,
+                                                         record_value, reason, detail)
+                        VALUES ('ledgerflow.reconciliation.v1', 'ledger.payment.v1', :p, :o, :k, :v, 'MALFORMED_JSON',
+                                'event contract violation MALFORMED_JSON')""")
+                        .param("p", row[0]).param("o", row[1]).param("k", row[2]).param("v", row[3]).update();
+            }
+            String v7Columns = """
+                    SELECT string_agg(concat_ws(',', id, consumer_group, topic, kafka_partition, kafka_offset,
+                                                encode(record_key, 'hex'), record_key IS NULL, encode(record_value, 'hex'),
+                                                record_value IS NULL, reason, detail, claimed_event_id, claimed_tenant_id,
+                                                quarantined_at), '|' ORDER BY id) FROM consumer_quarantine""";
+            String before = db.jdbc().sql(v7Columns).query(String.class).single();
+            String financialBefore = snapshot(db.jdbc());
+
+            db.migratorFlyway().migrate();
+            assertThat(db.currentVersion()).isEqualTo("8");
+            assertThat(db.jdbc().sql(v7Columns).query(String.class).single()).as("V7 evidence unchanged").isEqualTo(before);
+            assertThat(db.jdbc().sql("SELECT count(*) FROM consumer_quarantine WHERE topic_id IS NOT NULL")
+                    .query(Long.class).single()).as("no historical topic id is invented").isZero();
+            assertThat(snapshot(db.jdbc())).isEqualTo(financialBefore);
+            assertThat(db.jdbc().sql("""
+                    SELECT convalidated FROM pg_constraint WHERE conname = 'consumer_quarantine_topic_id_required'""")
+                    .query(Boolean.class).single()).as("enforced for new rows, never validated against V7 rows").isFalse();
+
+            // A V7 record redelivered after the upgrade is stored again under its now-known incarnation.
+            QuarantineRepository store = new QuarantineRepository(runtime);
+            UUID incarnation = UUID.randomUUID();
+            assertThat(store.record("ledgerflow.reconciliation.v1", "ledger.payment.v1", incarnation, 3, 42, null,
+                    new byte[] {0, 1, (byte) 0xff}, QuarantineRepository.Reason.MALFORMED_JSON, "again", null, null))
+                    .isTrue();
+            assertThat(store.findByGroup("ledgerflow.reconciliation.v1")).hasSize(4)
+                    .filteredOn(q -> q.partition() == 3 && q.offset() == 42)
+                    .extracting(QuarantineRepository.Entry::topicId).containsExactlyInAnyOrder(null, incarnation);
+            // Nothing may write a row without an incarnation any more, nor give a V7 row one.
+            assertThatThrownBy(() -> runtime.sql("""
+                    INSERT INTO consumer_quarantine (consumer_group, topic, kafka_partition, kafka_offset, reason, detail)
+                    VALUES ('ledgerflow.reconciliation.v1', 'ledger.payment.v1', 3, 44, 'MALFORMED_JSON', 'x')""").update())
+                    .hasMessageContaining("consumer_quarantine_topic_id_required");
+            assertThatThrownBy(() -> db.jdbc().sql("UPDATE consumer_quarantine SET topic_id = gen_random_uuid() "
+                    + "WHERE topic_id IS NULL").update()).hasMessageContaining("immutable");
+            assertThat(runtime.sql("""
+                    SELECT has_table_privilege('consumer_quarantine', 'INSERT')
+                       AND NOT has_table_privilege('consumer_quarantine', 'UPDATE')
+                       AND NOT has_table_privilege('consumer_quarantine', 'DELETE')""").query(Boolean.class).single())
+                    .isTrue();
+            assertThat(new LedgerAudit(db.jdbc()).run().nonZero()).isEmpty();
             assertThat(new BusinessPostingAudit(db.jdbc()).run().nonZero()).isEmpty();
         }
     }

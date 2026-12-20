@@ -223,3 +223,12 @@ redeliveries skip work, but it is not what prevents a second effect. (6) Offsets
 contiguously per partition, after the transaction or quarantine has committed. (7) Payments processed before their
 invoice wait (`AWAITING_INVOICE`) and are woken by issuance or by the invoice notification, whose marker the database
 refuses while any payment still waits.
+
+**Since 2D.0** (ADR-0017): (1) quarantine rows are keyed per topic incarnation (`topic_id`, the Kafka topic id,
+V8), so a recreated topic's records get their own evidence; rows written under V7 keep `topic_id` NULL. (6) The
+committed offset is the end of the contiguous handled prefix, moved over offset gaps (transaction markers,
+compaction) but never past a failed record. A failed commit stays pending and is retried while the partition is
+owned, and a lost partition is never committed. Commit metadata names the topic id; only an offset stamped with
+the current incarnation is trusted, and any other (another incarnation, unstamped, none) replays from the earliest
+retained offset. Committed offsets never decrease within one intact incarnation; a recreated topic starts a new
+sequence. A same-incarnation regression halts the partition with the stamp `... halted=offset-regression`.

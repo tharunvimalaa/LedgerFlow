@@ -51,7 +51,6 @@ import org.apache.kafka.clients.producer.KafkaProducer;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.clients.producer.RecordMetadata;
 import org.apache.kafka.common.TopicPartition;
-import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -64,152 +63,7 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
  * <p>Each test uses its own database and its own consumer group, positioned at the topics' current end before the
  * worker starts, so it reads only the records the test produces.
  */
-class ReconciliationWorkerIT extends WorkerTestSupport {
-
-    private static final Clock CLOCK = Clock.systemUTC();
-    private static final KafkaProducer<byte[], byte[]> PRODUCER = new KafkaProducer<>(
-            KafkaClientConfigs.producer(KAFKA.getBootstrapServers(), "it-reconciliation-producer"));
-    private static final Admin KAFKA_ADMIN = Admin.create(Map.of("bootstrap.servers", KAFKA.getBootstrapServers()));
-
-    @AfterAll
-    static void closeClients() {
-        PRODUCER.close(Duration.ofSeconds(5));
-        KAFKA_ADMIN.close(Duration.ofSeconds(5));
-    }
-
-    // ---- harness ----------------------------------------------------------------------------------------------
-
-    private static String newGroup() {
-        return "it-reconciliation-" + hex(4);
-    }
-
-    private static ConsumerSettings settings(String group, int concurrency) {
-        return new ConsumerSettings(group, concurrency, 50, Duration.ofMillis(100), Duration.ofMillis(50),
-                Duration.ofMillis(500), Duration.ofSeconds(5), new NotificationProcessor.Limits(3, 2, 10));
-    }
-
-    private static ReconciliationWorker.Config config(Database db, ConsumerSettings settings) {
-        return new ReconciliationWorker.Config(jdbcUrl(db.name), "ledgerflow_runtime", RUNTIME_PASSWORD,
-                KAFKA.getBootstrapServers(), "it-" + hex(3), settings, DatabaseSettings.defaults());
-    }
-
-    /** Starts a worker for a new group that reads only what is produced from now on. */
-    private static ReconciliationWorker startWorker(Database db, String group, int concurrency) throws Exception {
-        positionAtEnd(group);
-        return ReconciliationWorker.start(config(db, settings(group, concurrency)));
-    }
-
-    private static List<TopicPartition> partitions() {
-        List<TopicPartition> out = new ArrayList<>();
-        for (EventType type : EventType.values()) {
-            for (int p = 0; p < LedgerTopics.PARTITIONS; p++) {
-                out.add(new TopicPartition(type.topic(), p));
-            }
-        }
-        return out;
-    }
-
-    private static Map<TopicPartition, Long> endOffsets() throws Exception {
-        Map<TopicPartition, OffsetSpec> spec = new HashMap<>();
-        partitions().forEach(tp -> spec.put(tp, OffsetSpec.latest()));
-        Map<TopicPartition, Long> out = new HashMap<>();
-        KAFKA_ADMIN.listOffsets(spec).all().get(30, TimeUnit.SECONDS).forEach((tp, info) -> out.put(tp, info.offset()));
-        return out;
-    }
-
-    /** Commits the group's offsets at the current end of every partition (the group has no members yet). */
-    private static void positionAtEnd(String group) throws Exception {
-        Map<TopicPartition, OffsetAndMetadata> offsets = new HashMap<>();
-        endOffsets().forEach((tp, end) -> offsets.put(tp, new OffsetAndMetadata(end)));
-        KAFKA_ADMIN.alterConsumerGroupOffsets(group, offsets).all().get(30, TimeUnit.SECONDS);
-    }
-
-    private static Map<TopicPartition, Long> committed(String group) {
-        try {
-            Map<TopicPartition, Long> out = new HashMap<>();
-            KAFKA_ADMIN.listConsumerGroupOffsets(group).partitionsToOffsetAndMetadata().get(30, TimeUnit.SECONDS)
-                    .forEach((tp, om) -> out.put(tp, om == null ? -1 : om.offset()));
-            return out;
-        } catch (InterruptedException | ExecutionException | TimeoutException e) {
-            throw new IllegalStateException(e);
-        }
-    }
-
-    /** Waits until the group has acknowledged every record produced so far, on every partition. */
-    private static void awaitCaughtUp(String group, Duration max) throws Exception {
-        Map<TopicPartition, Long> end = endOffsets();
-        awaitCondition("group " + group + " caught up to " + end, max, () -> {
-            Map<TopicPartition, Long> c = committed(group);
-            return end.entrySet().stream().allMatch(e -> c.getOrDefault(e.getKey(), -1L) >= e.getValue());
-        });
-    }
-
-    private static RecordMetadata produce(String topic, byte[] key, byte[] value) {
-        try {
-            return PRODUCER.send(new ProducerRecord<>(topic, key, value)).get(30, TimeUnit.SECONDS);
-        } catch (InterruptedException | ExecutionException | TimeoutException e) {
-            throw new IllegalStateException(e);
-        }
-    }
-
-    /** Sends the outbox row's exact key and bytes, as the relay would. */
-    private static RecordMetadata publish(OutboxRepository.Entry e) {
-        return produce(e.topic(), e.partitionKey().getBytes(StandardCharsets.UTF_8), e.payload());
-    }
-
-    private static OutboxRepository.Entry entry(Database db, TenantId t, UUID recordId) {
-        return db.outbox.findByTenant(t).stream().filter(e -> e.recordId().equals(recordId)).findFirst().orElseThrow();
-    }
-
-    private static PaymentIngestionService ingestOnly(Database db) {
-        return new PaymentIngestionService(db.txm, db.jdbc, CLOCK, NotificationMode.OUTBOX);
-    }
-
-    private static IngestionResult payment(Database db, TenantId t, String ref, InvoiceReference invoice, long amount) {
-        return ingestOnly(db).ingest(PaymentSubmission.v1(t, "ledgersim", "evt-" + ref, ref, invoice, usd(amount), T0));
-    }
-
-    private static InvoiceIssuanceService.Result invoice(Database db, TenantId t, String ref, long amount) {
-        return db.issuing.issue(new InvoiceSubmission(t, "billing", ref, usd(amount), T0, null));
-    }
-
-    /** Superuser connection to the test's own database (to revoke and restore privileges). */
-    private static JdbcClient admin(Database db) {
-        return JdbcClient.create(new DriverManagerDataSource(jdbcUrl(db.name), POSTGRES.getUsername(),
-                POSTGRES.getPassword()));
-    }
-
-    private static void restoreGrants(Database db) {
-        admin(db).sql("SELECT ledgerflow_apply_runtime_grants()").query(Object.class).single();
-    }
-
-    private static String state(Database db, TenantId t, UUID paymentId) {
-        return db.jdbc.sql("SELECT reconciliation_state FROM payments WHERE tenant_id = :t AND id = :id")
-                .param("t", t.value()).param("id", paymentId).query(String.class).single();
-    }
-
-    private static long applied(Database db, TenantId t, UUID paymentId) {
-        return db.jdbc.sql("SELECT amount_minor - unapplied_minor FROM payments WHERE tenant_id = :t AND id = :id")
-                .param("t", t.value()).param("id", paymentId).query(Long.class).single();
-    }
-
-    private static long allocated(Database db, TenantId t, String invoiceRef) {
-        return db.jdbc.sql("SELECT allocated_minor FROM invoices WHERE tenant_id = :t AND external_ref = :r")
-                .param("t", t.value()).param("r", invoiceRef).query(Long.class).single();
-    }
-
-    private static long count(Database db, String sql) {
-        return db.jdbc.sql(sql).query(Long.class).single();
-    }
-
-    private static List<ProcessedEventRepository.Marker> markers(Database db, String group, TenantId t) {
-        return new ProcessedEventRepository(db.jdbc).findByTenant(group, t);
-    }
-
-    private static void auditsClean(Database db) {
-        assertThat(new LedgerAudit(db.jdbc).run().nonZero()).as("ledger audit").isEmpty();
-        assertThat(new BusinessPostingAudit(db.jdbc).run().nonZero()).as("business posting audit").isEmpty();
-    }
+class ReconciliationWorkerIT extends ReconciliationTestSupport {
 
     // ---- tests ------------------------------------------------------------------------------------------------
 
@@ -348,30 +202,66 @@ class ReconciliationWorkerIT extends WorkerTestSupport {
     }
 
     @Test
-    void aDifferentRecordAtAlreadyQuarantinedCoordinatesIsNeverAcknowledged() throws Exception {
+    void anEarlierIncarnationsQuarantineRowAtTheSameCoordinatesIsADifferentRecord() throws Exception {
         try (Database db = new Database()) {
             String group = newGroup();
             TopicPartition tp = new TopicPartition(EventType.PAYMENT_RECEIVED.topic(), 3);
             positionAtEnd(group);
             long next = endOffsets().get(tp);
+            UUID current = topicId(tp.topic());
+            UUID earlier = UUID.randomUUID();
             // As if the topic had been recreated: an earlier incarnation's record is quarantined at the offset the
-            // next record will take.
+            // next record of this incarnation will take.
             QuarantineRepository store = new QuarantineRepository(db.jdbc);
-            assertThat(store.record(group, tp.topic(), tp.partition(), next, null,
-                    "{earlier incarnation".getBytes(StandardCharsets.UTF_8), QuarantineRepository.Reason.MALFORMED_JSON,
-                    "earlier", null, null)).isTrue();
+            byte[] earlierBytes = "{earlier incarnation".getBytes(StandardCharsets.UTF_8);
+            assertThat(store.record(group, tp.topic(), earlier, tp.partition(), next, null, earlierBytes,
+                    QuarantineRepository.Reason.MALFORMED_JSON, "earlier", null, null)).isTrue();
             try (ReconciliationWorker worker = ReconciliationWorker.start(config(db, settings(group, 1)))) {
                 byte[] garbage = "{this incarnation".getBytes(StandardCharsets.UTF_8);
-                RecordMetadata m;
-                try {
-                    m = PRODUCER.send(new ProducerRecord<>(tp.topic(), tp.partition(), null, garbage)).get(30, TimeUnit.SECONDS);
-                } catch (ExecutionException e) {
-                    throw new IllegalStateException(e);
-                }
+                RecordMetadata m = produceTo(tp, null, garbage);
+                assertThat(m.offset()).isEqualTo(next);
+                awaitCaughtUp(group, Duration.ofSeconds(30));
+                assertThat(worker.stats().snapshot().quarantined()).isEqualTo(1);
+                assertThat(worker.stats().failures()).as("no collision").isZero();
+            }
+            assertThat(store.findByGroup(group)).as("one row per incarnation at the same coordinates").hasSize(2)
+                    .allSatisfy(q -> {
+                        assertThat(q.topic()).isEqualTo(tp.topic());
+                        assertThat(q.partition()).isEqualTo(tp.partition());
+                        assertThat(q.offset()).isEqualTo(next);
+                    })
+                    .anySatisfy(q -> {
+                        assertThat(q.topicId()).isEqualTo(earlier);
+                        assertThat(q.value()).isEqualTo(earlierBytes);
+                        assertThat(q.detail()).isEqualTo("earlier");
+                    })
+                    .anySatisfy(q -> {
+                        assertThat(q.topicId()).as("the verified incarnation").isEqualTo(current);
+                        assertThat(q.value()).isEqualTo("{this incarnation".getBytes(StandardCharsets.UTF_8));
+                    });
+        }
+    }
+
+    @Test
+    void aDifferentRecordAtQuarantinedCoordinatesOfTheSameIncarnationIsNeverAcknowledged() throws Exception {
+        try (Database db = new Database()) {
+            String group = newGroup();
+            TopicPartition tp = new TopicPartition(EventType.PAYMENT_RECEIVED.topic(), 3);
+            positionAtEnd(group);
+            long next = endOffsets().get(tp);
+            // Within one incarnation an offset names one record: a different one there cannot be "already recorded".
+            QuarantineRepository store = new QuarantineRepository(db.jdbc);
+            assertThat(store.record(group, tp.topic(), topicId(tp.topic()), tp.partition(), next, null,
+                    "{something else".getBytes(StandardCharsets.UTF_8), QuarantineRepository.Reason.MALFORMED_JSON,
+                    "earlier", null, null)).isTrue();
+            try (ReconciliationWorker worker = ReconciliationWorker.start(config(db, settings(group, 1)))) {
+                RecordMetadata m = produceTo(tp, null, "{this record".getBytes(StandardCharsets.UTF_8));
                 assertThat(m.offset()).isEqualTo(next);
                 awaitCondition("collision retried", Duration.ofSeconds(30), () -> worker.stats().failures() >= 2);
                 assertThat(committed(group).get(tp)).as("fail closed: not acknowledged").isEqualTo(next);
                 assertThat(worker.stats().snapshot().quarantined()).as("not counted as already quarantined").isZero();
+                assertThat(worker.stats().snapshot().identityChanges()).as("the identity was re-verified: same")
+                        .isZero();
                 assertThat(store.findByGroup(group)).singleElement()
                         .satisfies(q -> assertThat(q.detail()).isEqualTo("earlier"));
                 assertThat(worker.isHealthy()).as("a stalled partition, not a dead thread").isTrue();
@@ -629,10 +519,14 @@ class ReconciliationWorkerIT extends WorkerTestSupport {
     }
 
     @Test
-    void theWorkerRefusesADatabaseWithoutV7AndStopsWithinItsBound() throws Exception {
+    void theWorkerRefusesADatabaseWithoutV7OrV8AndStopsWithinItsBound() throws Exception {
         try (Database v6 = new Database("6")) {
             assertThatThrownBy(() -> ReconciliationWorker.start(config(v6, settings(newGroup(), 1))))
                     .hasMessageContaining("V7");
+        }
+        try (Database v7 = new Database("7")) {
+            assertThatThrownBy(() -> ReconciliationWorker.start(config(v7, settings(newGroup(), 1))))
+                    .hasMessageContaining("V8");
         }
         try (Database db = new Database()) {
             ReconciliationWorker worker = startWorker(db, newGroup(), 3);

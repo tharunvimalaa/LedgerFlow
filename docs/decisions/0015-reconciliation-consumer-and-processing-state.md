@@ -2,6 +2,10 @@
 
 Date: 2026-12-19 · Status: accepted (Stage 2C.0; decisions approved at review, with the three corrections in section 6)
 
+> 2D.0 note: section 6.1's coordinates, and the first, second and fourth requirements of section 7, are refined by
+> [ADR-0017](0017-reliable-offsets-ownership-and-topic-incarnations.md) (incarnation-aware quarantine in V8,
+> pending offset commits, ownership-scoped state). The wake-up bound and per-partition backoff remain for 2D.1.
+
 ## Context
 2A defined the notification contract and the consumer requirements (ADR-0013); 2B made PostgreSQL produce the
 notifications through a transactional outbox (ADR-0014). Nothing consumed them. 2C.0 adds the first consumer: a worker

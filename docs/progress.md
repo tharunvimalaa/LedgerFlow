@@ -2,6 +2,83 @@
 
 ## Stage 2: distributed workers (started 2026-12-19)
 
+### 2D.0: reliable offsets, assignment ownership and topic-incarnation-aware quarantine (2026-12-20), accepted with review corrections
+
+Built from approved commit b148a44. Conditionally approved at review subject to three corrections (below); they were
+made and the stage is **committed locally, not pushed**. 2D.1 (bounded partition scheduler, per-partition backoff,
+polling during slow database work, the wake-up bound) not started. No retry parking, no distributed benchmark, no
+benchmark run, no performance work. The consumer's execution model is unchanged: one thread, partitions in turn,
+thread-wide backoff. Decision record: [ADR-0017](decisions/0017-reliable-offsets-ownership-and-topic-incarnations.md)
+(accepted). The live `ledgerflow-postgres` was only read, read-only, around the test runs
+(`default_transaction_read_only=on`: 7 successful migrations, highest V7) and was not migrated. V1 to V7 are
+byte-identical (pinned).
+
+**Done**
+- **Offset tracking** (`PartitionProgress`, one per partition per ownership period): the watermark is the contiguous
+  handled prefix. After every poll, empty ones included, it moves over offset gaps to the consumer's position (the
+  loop seeks back to the first unhandled record whenever a partition stops early, so the position never runs ahead
+  of unhandled work), and never past a failed record. Commits go out with `commitSync` for every partition beyond
+  its last commit. A failed commit stays pending and is retried with backoff (`min(base × 2^(n-1), max)`) while the
+  partition is owned, also without new records. Committed offsets never decrease within one intact topic
+  incarnation; a recreated topic starts a new sequence.
+- **Ownership**: on revocation, one bounded commit of the handled prefix, then the state is discarded. On loss,
+  the state is discarded with no commit. A new assignment starts from fresh state (new epoch, retry counts at 1).
+  Database work committed before a rebalance is redelivered and found complete. Markers, quarantine rows and the
+  Stage 1 unique keys are unchanged.
+- **Topic identity** (`TopicIdentity`, one `Admin` client per worker): the topic id is established on assignment.
+  Commit metadata is `ledgerflow.v1 topic_id=<uuid>`. Without an established id, nothing is processed or committed.
+  The id is verified again after a quarantine, a collision or an offset regression; if it changed, the state is
+  discarded and the new incarnation is re-read from its beginning. `Delivery` carries the verified topic id.
+- **V8** (append-only): `consumer_quarantine.topic_id`; unique per (group, topic, topic id, partition, offset);
+  `CHECK (topic_id IS NOT NULL) NOT VALID` for new rows; reserved Kafka ids refused; V7 rows keep NULL, unique
+  among themselves (partial index). No row changed, no grant changed. The worker refuses to start without V8.
+- **Docs**: ADR-0017; ADR-0015 pointer; runbook (offsets, new log lines, safe topic recreation, offset-regression
+  recovery); `architecture.md`, `testing.md`, `data-contracts.md`. LedgerBench's guard test pin updated from 7 to 8
+  migrations; V8 adds no trigger, so 38 stays. A benchmark database must now be at V8 for the guard to pass.
+
+**Review corrections**
+1. **Verified start.** An ownership's start is set once, from the verified assignment: the trusted committed offset
+   or the earliest retained offset, with an explicit seek. It is no longer inferred from the first record or the
+   position after an empty poll, which left an ownership whose only offsets were gaps one offset behind for ever.
+2. **Unstamped offsets are not trusted.** A committed offset without the incarnation stamp (2C.x, or by hand)
+   replays from the earliest retained offset, like a stale stamp or none (`unstampedOffsets`, WARN). No operator
+   override is offered. Upgrading a 2C.x group replays each partition once; every record is found complete.
+3. **Same-incarnation regression halts.** A stamped offset beyond the log's end at assignment, or a record or
+   position below the ownership's start or watermark with an unchanged topic id, pauses the partition and re-commits
+   the group's offset unchanged with `... halted=offset-regression`, so every later owner stays halted, even after
+   the log grows past it. Operator recovery in the runbook (stop, investigate, reset to earliest, restart: replay).
+   Before the correction the worker re-handled and kept the higher committed offset, which could skip new records
+   after a restart. Topics must still be recreated with workers stopped; online recreation is not claimed safe.
+
+**Verification** (JDK 25, Docker Desktop, Apple M3 on battery under `caffeinate -i`; disposable Testcontainers
+PostgreSQL 18.7 and Kafka 4.4.0)
+
+| Check | Result |
+|---|---|
+| `./mvnw -B clean verify` (all modules, final code, after the review corrections) | BUILD SUCCESS in 15:33 min: domain 118; events 27 unit + 12 IT; persistence 15 unit + 383 IT; worker 35 unit + 44 IT; api 31 unit + 128 IT; 0 failures, 0 errors, 0 skipped |
+| Before review | full build green in 14:43 min (worker 32 unit + 41 IT). One earlier run had failed only on `ProcessingModeStartupIT`, still expecting version 7; corrected |
+| `ReconciliationConsumerTest` (13), `PartitionProgressTest` (4) | offsets, gaps, pending commits, ownership, identity; review corrections: only-skipped-offsets partition reaches zero lag from its verified start, unstamped offset replayed, same-incarnation regression halts (also after reassignment), stamped offset beyond the end halts at assignment. 15 consecutive clean runs after fixing a race in one new test (a record appended before its failure was scripted) |
+| Mutation checks | as submitted: 8 safeguards each caught. Corrections: trusting unstamped offsets, no beyond-end check, no mid-ownership halt, ignoring the halt stamp: each caught |
+| `OffsetStartIT` (3, own broker) | an ownership whose only offset is a real transaction marker reaches the end offset with nothing delivered; unstamped and stale-stamped offsets replay from the earliest offset; a beyond-end offset halts, stays halted across a restart after 12 records pass it, and the operator reset replays everything |
+| `OffsetTrackingIT` (5), `TopicRecreationIT` (1), `ReconciliationWorkerIT` (10) | as before review; their group positioning now commits stamped offsets, as a worker would (unstamped ones are now replayed) |
+| `ConsumerProcessingIT` (20), `MigrationUpgradeIT` (19), `MigrationIT` (8) | incarnation-aware quarantine; V7→V8 keeps V7 evidence with no invented topic id; V8 pinned |
+| LedgerSim unit tests (`-W error::ResourceWarning`) | 85 OK |
+| LedgerBench unit tests | 47 OK (migration-count pin 7 → 8) |
+| Live `ledgerflow-postgres` (read-only session) | 7 successful migrations, highest V7: unchanged |
+
+**Limits**
+- Records carry no topic id. A topic recreated **while** a worker owns it can be handled under the old id until the
+  next verification (quarantine, collision, regression, rebalance). Valid notifications are unaffected. An invalid
+  record may be quarantined under the old id and again, correctly, on re-read; its bytes are never lost. A
+  recreation *during* an assignment is tested only with `MockConsumer`; the real-broker test covers recreation with
+  workers stopped plus a stale stamped offset.
+- A real log truncation was not produced: the halt is tested with a committed offset beyond the end of the log
+  (real broker) and a mid-ownership regression through `MockConsumer`. Records Kafka lost are not recovered.
+- Records deleted by retention before they were handled are skipped by the reset to the earliest offset, as before.
+- Not tested: a process kill between the database commit and the offset commit, a broker restart.
+- One `describeTopics` per topic per assignment and per batch with a quarantine, plus three offset reads per
+  assignment. Not measured.
+
 ### 2C.1: asynchronous acceptance and the periodic recovery sweeper (2026-12-19), accepted with review corrections
 
 Built from approved commit 038462d. The asynchronous architecture was approved at review, subject to four corrections

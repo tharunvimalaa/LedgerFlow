@@ -66,14 +66,22 @@ public abstract class WorkerTestSupport {
             .withCopyFileToContainer(MountableFile.forClasspathResource("db/bootstrap/bootstrap.sql"),
                     "/ledgerflow/bootstrap.sql");
 
-    public static final KafkaContainer KAFKA = new KafkaContainer(DockerImageName.parse(kafkaImage()))
-            .withEnv("KAFKA_AUTO_CREATE_TOPICS_ENABLE", "false")
-            .withEnv("KAFKA_OFFSETS_TOPIC_NUM_PARTITIONS", "8")
-            .withEnv("KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS", "0")
-            .withEnv("KAFKA_HEAP_OPTS", "-Xms128m -Xmx384m")
-            .withCreateContainerCmdModifier(cmd -> cmd.getHostConfig().withMemory(768L * 1024 * 1024))
-            .waitingFor(Wait.forLogMessage(".*Kafka Server started.*", 1))
-            .withStartupTimeout(Duration.ofMinutes(3));
+    public static final KafkaContainer KAFKA = kafkaContainer();
+
+    /**
+     * A disposable broker configured like infra/compose.yaml (no auto-creation). {@link #KAFKA} is the shared one; a
+     * test that deletes and recreates topics starts its own, so it cannot disturb the others.
+     */
+    public static KafkaContainer kafkaContainer() {
+        return new KafkaContainer(DockerImageName.parse(kafkaImage()))
+                .withEnv("KAFKA_AUTO_CREATE_TOPICS_ENABLE", "false")
+                .withEnv("KAFKA_OFFSETS_TOPIC_NUM_PARTITIONS", "8")
+                .withEnv("KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS", "0")
+                .withEnv("KAFKA_HEAP_OPTS", "-Xms128m -Xmx384m")
+                .withCreateContainerCmdModifier(cmd -> cmd.getHostConfig().withMemory(768L * 1024 * 1024))
+                .waitingFor(Wait.forLogMessage(".*Kafka Server started.*", 1))
+                .withStartupTimeout(Duration.ofMinutes(3));
+    }
 
     public static final JdbcClient ADMIN;
     private static final AtomicInteger SEQ = new AtomicInteger();

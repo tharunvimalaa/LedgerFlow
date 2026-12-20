@@ -78,8 +78,39 @@ A second delivery or evaluation finds the marker or sees `UNCHANGED`.
 
 Verification separates what is exact from what depends on reconciliation order: ingestion outcomes and every
 order-independent figure are compared exactly, while the RECONCILED/NEEDS_REVIEW split and the allocation count are
-checked by exact sums and bounds (ADR-0016 section 6, `docs/testing.md`). Not yet: retry topics, parking, offset
-batching, partition scheduling (2D); no distributed benchmark.
+checked by exact sums and bounds (ADR-0016 section 6, `docs/testing.md`). Not yet: retry topics, parking, partition
+scheduling (2D.1 onward); no distributed benchmark.
+
+## Stage 2D.0: reliable offsets, ownership and topic incarnations
+
+ADR-0017 hardens the 2C.0 consumer without changing its execution model (one thread, partitions in turn,
+thread-wide backoff):
+
+```
+per assigned partition, per ownership period: PartitionProgress(epoch, topic id, start, watermark, committed, retry)
+  assigned   ─> topic id from the cluster (Admin describeTopics); committed, earliest and end offsets
+             ─> start := committed offset only if stamped with the current id, else the earliest retained offset
+                (stale stamp, no stamp, none); seek there. Stamped beyond the end, or stamped halted ─> HALT
+             ─> id or offsets unknown ─> process nothing, commit nothing, retry with backoff
+  each poll  ─> records in order; a handled record moves the watermark; a failure seeks back and stops the partition
+             ─> watermark := position (offset gaps: transaction markers, compaction), never past a failed record
+             ─> commitSync(watermark, metadata "ledgerflow.v1 topic_id=<id>") for every partition beyond its last
+                commit; a failure stays pending and is retried with backoff, also on empty polls
+  quarantine / collision / record or position below start or watermark ─> verify the topic id again;
+                changed ─> discard the ownership state, re-read the new incarnation from its beginning;
+                unchanged after a regression ─> HALT
+  HALT       ─> pause the partition, re-commit the group's offset unchanged with "... halted=offset-regression";
+                stays halted for every later owner until an operator resets the offset (runbook)
+  revoked    ─> one bounded commit of the handled prefix, then forget
+  lost       ─> forget, commit nothing (the next owner redelivers; markers and unique keys make it harmless)
+
+V8 consumer_quarantine.topic_id: unique (group, topic, topic_id, partition, offset); NOT NULL for new rows
+   (CHECK ... NOT VALID); V7 rows keep NULL (incarnation unknown, never invented)
+```
+
+What cannot be detected: records carry no topic id, so a topic recreated **while** a worker owns it can be handled
+under the old id until the next verification. Topics are recreated with the workers stopped (runbook); online
+recreation is not claimed to be safe.
 
 ## Stage 2C.0: Kafka reconciliation consumer (accepted)
 
@@ -108,11 +139,13 @@ persistence/ NotificationProcessor (Kafka-free):
 V7 consumer_processed_events: PK (group, event_id); FK (tenant, record); trigger: event_id derived, record hash,
                               message_sha256 = sha256(ledger_event_payload(record)), payment evaluated, invoice has
                               no waiting payment, database time; append-only
-   consumer_quarantine:        unique (group, topic, partition, offset); raw key/value, reason, bounded detail,
+   consumer_quarantine:        unique (group, topic, partition, offset) [V8: per topic incarnation, ADR-0017];
+                              raw key/value, reason, bounded detail,
                               claimed (unverified) event id and tenant; database time; append-only
 ```
 
-Quarantine fails closed when different bytes arrive at already-quarantined coordinates (a recreated topic), and its
+Quarantine fails closed when different bytes arrive at already-quarantined coordinates (a recreated topic; since
+V8 only within one topic incarnation), and its
 `detail` is a fixed printable-ASCII template; the bytes are only in the bytea columns. A consumer thread that dies
 makes the worker unhealthy; the standalone process stops the rest and exits with status 2 (ADR-0015 section 6).
 

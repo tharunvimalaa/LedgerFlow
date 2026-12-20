@@ -56,6 +56,8 @@ class ConsumerProcessingIT extends PostgresTestSupport {
     private static final DataSourceTransactionManager TXM = new DataSourceTransactionManager(DATA_SOURCE);
     private static final Clock CLOCK = Clock.systemUTC();
     private static final AtomicLong OFFSETS = new AtomicLong();
+    /** The topic incarnation the deliveries of this test class come from (a Kafka topic id). */
+    private static final UUID TOPIC_ID = UUID.randomUUID();
 
     private final InvoiceIssuanceService issuing = new InvoiceIssuanceService(TXM, JDBC, CLOCK, NotificationMode.OUTBOX);
     private final PaymentIngestionService ingesting = new PaymentIngestionService(TXM, JDBC, CLOCK, NotificationMode.OUTBOX);
@@ -95,7 +97,7 @@ class ConsumerProcessingIT extends PostgresTestSupport {
     private static Delivery delivery(String topic, byte[] key, byte[] value, int attempt) {
         int partition = key == null ? 0
                 : PartitionKeys.partitionFor(new String(key, StandardCharsets.UTF_8), LedgerTopics.PARTITIONS);
-        return new Delivery(topic, partition, OFFSETS.incrementAndGet(), key, value, attempt);
+        return new Delivery(topic, TOPIC_ID, partition, OFFSETS.incrementAndGet(), key, value, attempt);
     }
 
     /** The genuine notification the outbox stored for this record (exact stored bytes). */
@@ -394,10 +396,10 @@ class ConsumerProcessingIT extends PostgresTestSupport {
                 real.transportEventId(), real.invoice(), real.recordedAt());
         Delivery first = delivery(crossTenant);
         for (int attempt = 1; attempt < 3; attempt++) {
-            Delivery d = new Delivery(first.topic(), first.partition(), first.offset(), first.key(), first.value(), attempt);
+            Delivery d = new Delivery(first.topic(), TOPIC_ID, first.partition(), first.offset(), first.key(), first.value(), attempt);
             assertThatThrownBy(() -> p.process(d)).isInstanceOf(NotificationProcessor.RecordNotVisibleException.class);
         }
-        Delivery last = new Delivery(first.topic(), first.partition(), first.offset(), first.key(), first.value(), 3);
+        Delivery last = new Delivery(first.topic(), TOPIC_ID, first.partition(), first.offset(), first.key(), first.value(), 3);
         assertThat(p.process(last)).isEqualTo(new Quarantined(Reason.RECORD_NOT_FOUND, true));
         assertThat(p.process(last)).as("redelivery of the same offset").isEqualTo(new Quarantined(Reason.RECORD_NOT_FOUND,
                 false));
@@ -668,27 +670,27 @@ class ConsumerProcessingIT extends PostgresTestSupport {
     @Test
     void quarantineIsAppendOnlyAtDatabaseTimeAndOncePerCoordinates() {
         String g = group();
-        assertThat(quarantine.record(g, "ledger.invoice.v1", 3, 42, null, new byte[] {1, 2}, Reason.MALFORMED_JSON,
+        assertThat(quarantine.record(g, "ledger.invoice.v1", TOPIC_ID, 3, 42, null, new byte[] {1, 2}, Reason.MALFORMED_JSON,
                 "x", null, null)).isTrue();
         // The same record redelivered (crash before the acknowledgment): nothing new, even with another reason.
-        assertThat(quarantine.record(g, "ledger.invoice.v1", 3, 42, null, new byte[] {1, 2}, Reason.TOO_LARGE,
+        assertThat(quarantine.record(g, "ledger.invoice.v1", TOPIC_ID, 3, 42, null, new byte[] {1, 2}, Reason.TOO_LARGE,
                 "again", null, null)).isFalse();
         assertThat(quarantine.findByGroup(g)).singleElement().satisfies(q -> {
             assertThat(q.value()).containsExactly(1, 2);
             assertThat(q.detail()).isEqualTo("x");
         });
-        assertThat(quarantine.record(g, "ledger.invoice.v1", 3, 43, null, null, Reason.MALFORMED_JSON,
+        assertThat(quarantine.record(g, "ledger.invoice.v1", TOPIC_ID, 3, 43, null, null, Reason.MALFORMED_JSON,
                 "d".repeat(2000), null, null)).isTrue();
         assertThat(quarantine.findByGroup(g).getLast().detail()).hasSize(QuarantineRepository.MAX_DETAIL_LENGTH);
 
         assertViolation(() -> JDBC.sql("""
-                INSERT INTO consumer_quarantine (consumer_group, topic, kafka_partition, kafka_offset, reason, detail,
+                INSERT INTO consumer_quarantine (consumer_group, topic, topic_id, kafka_partition, kafka_offset, reason, detail,
                                                  quarantined_at)
-                VALUES ('%s', 't', 0, 1, 'MALFORMED_JSON', 'x', now() - interval '1 hour')""".formatted(g)).update(),
+                VALUES ('%s', 't', gen_random_uuid(), 0, 1, 'MALFORMED_JSON', 'x', now() - interval '1 hour')""".formatted(g)).update(),
                 CHECK_VIOLATION, "consumer_quarantine_database_time");
         assertViolation(() -> JDBC.sql("""
-                INSERT INTO consumer_quarantine (consumer_group, topic, kafka_partition, kafka_offset, reason, detail)
-                VALUES ('%s', 't', 0, 2, 'SOMETHING_ELSE', 'x')""".formatted(g)).update(),
+                INSERT INTO consumer_quarantine (consumer_group, topic, topic_id, kafka_partition, kafka_offset, reason, detail)
+                VALUES ('%s', 't', gen_random_uuid(), 0, 2, 'SOMETHING_ELSE', 'x')""".formatted(g)).update(),
                 CHECK_VIOLATION, "consumer_quarantine_reason_valid");
         String where = " WHERE consumer_group = '" + g + "'";
         assertDeniedToRuntimeAndRefusedForOwner("UPDATE consumer_quarantine SET detail = 'y'" + where, "immutable");
@@ -701,9 +703,9 @@ class ConsumerProcessingIT extends PostgresTestSupport {
         String g = group();
         String topic = EventType.PAYMENT_RECEIVED.topic();
         byte[] key = "k".getBytes(StandardCharsets.UTF_8);
-        assertThat(quarantine.record(g, topic, 5, 7, key, new byte[] {1, 2}, Reason.MALFORMED_JSON, "x", null, null))
+        assertThat(quarantine.record(g, topic, TOPIC_ID, 5, 7, key, new byte[] {1, 2}, Reason.MALFORMED_JSON, "x", null, null))
                 .isTrue();
-        assertThat(quarantine.record(g, topic, 5, 8, null, new byte[0], Reason.MALFORMED_JSON, "x", null, null))
+        assertThat(quarantine.record(g, topic, TOPIC_ID, 5, 8, null, new byte[0], Reason.MALFORMED_JSON, "x", null, null))
                 .isTrue();
         record Case(long offset, byte[] key, byte[] value, String names) {
         }
@@ -715,7 +717,7 @@ class ConsumerProcessingIT extends PostgresTestSupport {
                 new Case(8, new byte[0], new byte[0], "key stored null, delivered non-null"),
                 new Case(8, null, null, "value stored non-null, delivered null"));   // empty is not null
         for (Case c : collisions) {
-            assertThatThrownBy(() -> quarantine.record(g, topic, 5, c.offset(), c.key(), c.value(),
+            assertThatThrownBy(() -> quarantine.record(g, topic, TOPIC_ID, 5, c.offset(), c.key(), c.value(),
                     Reason.MALFORMED_JSON, "y", null, null))
                     .as("%s", c.names())
                     .isInstanceOf(QuarantineRepository.CollisionException.class)
@@ -728,12 +730,71 @@ class ConsumerProcessingIT extends PostgresTestSupport {
 
         // Through the processor: a malformed record at those coordinates is not reported as quarantined.
         NotificationProcessor p = processor(g);
-        Delivery reused = new Delivery(topic, 5, 7, key, "{".getBytes(StandardCharsets.UTF_8), 1);
+        Delivery reused = new Delivery(topic, TOPIC_ID, 5, 7, key, "{".getBytes(StandardCharsets.UTF_8), 1);
         assertThatThrownBy(() -> p.process(reused)).isInstanceOf(QuarantineRepository.CollisionException.class);
-        assertThat(p.process(new Delivery(topic, 5, 7, key, new byte[] {1, 2}, 1)))
+        assertThat(p.process(new Delivery(topic, TOPIC_ID, 5, 7, key, new byte[] {1, 2}, 1)))
                 .as("the same bytes again are the existing entry")
                 .isEqualTo(new Quarantined(Reason.MALFORMED_JSON, false));
         assertThat(quarantine.findByGroup(g)).hasSize(2);
+    }
+
+    @Test
+    void theSameCoordinatesOfAnotherTopicIncarnationAreADifferentRecord() {
+        String g = group();
+        String topic = EventType.PAYMENT_RECEIVED.topic();
+        UUID a = UUID.randomUUID();
+        UUID b = UUID.randomUUID();
+        byte[] x = {1, 2};
+        byte[] y = {3, 4};
+        assertThat(quarantine.record(g, topic, a, 5, 7, null, x, Reason.MALFORMED_JSON, "a", null, null)).isTrue();
+        // The recreated topic's offset 7: another record, stored beside the first, nothing stalls.
+        assertThat(quarantine.record(g, topic, b, 5, 7, null, y, Reason.MALFORMED_JSON, "b", null, null)).isTrue();
+        // Identical bytes in a third incarnation are still a record of their own.
+        UUID c = UUID.randomUUID();
+        assertThat(quarantine.record(g, topic, c, 5, 7, null, x, Reason.MALFORMED_JSON, "c", null, null)).isTrue();
+        // Redeliveries within an incarnation are the existing entry; a different record there still fails closed.
+        assertThat(quarantine.record(g, topic, b, 5, 7, null, y, Reason.TOO_LARGE, "again", null, null)).isFalse();
+        assertThatThrownBy(() -> quarantine.record(g, topic, a, 5, 7, null, y, Reason.MALFORMED_JSON, "z", null, null))
+                .isInstanceOf(QuarantineRepository.CollisionException.class)
+                .hasMessageContaining(topic + "-5@7")
+                .hasMessageContaining(a.toString())
+                .hasMessageContaining("value differs");
+        assertThat(quarantine.findByGroup(g)).hasSize(3)
+                .extracting(QuarantineRepository.Entry::topicId, QuarantineRepository.Entry::detail)
+                .containsExactlyInAnyOrder(org.assertj.core.groups.Tuple.tuple(a, "a"),
+                        org.assertj.core.groups.Tuple.tuple(b, "b"), org.assertj.core.groups.Tuple.tuple(c, "c"));
+
+        // Through the processor: the delivery's verified incarnation is what is stored.
+        NotificationProcessor p = processor(g);
+        UUID d = UUID.randomUUID();
+        assertThat(p.process(new Delivery(topic, d, 5, 7, null, x, 1))).isEqualTo(new Quarantined(Reason.MALFORMED_JSON, true));
+        assertThat(quarantine.findByGroup(g)).filteredOn(q -> d.equals(q.topicId())).singleElement()
+                .satisfies(q -> assertThat(q.value()).isEqualTo(x));
+    }
+
+    @Test
+    void nothingIsQuarantinedWithoutAKnownTopicIncarnation() {
+        String g = group();
+        String topic = EventType.PAYMENT_RECEIVED.topic();
+        for (UUID bad : java.util.Arrays.asList(null, new UUID(0, 0), new UUID(0, 1))) {
+            assertThatThrownBy(() -> new Delivery(topic, bad, 0, 1, null, new byte[] {1}, 1))
+                    .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> quarantine.record(g, topic, bad, 0, 1, null, new byte[] {1}, Reason.MALFORMED_JSON,
+                    "x", null, null)).isInstanceOf(IllegalArgumentException.class);
+        }
+        // The database refuses it too, whoever writes it (V8).
+        assertViolation(() -> JDBC.sql("""
+                INSERT INTO consumer_quarantine (consumer_group, topic, kafka_partition, kafka_offset, reason, detail)
+                VALUES (:g, 't', 0, 1, 'MALFORMED_JSON', 'x')""").param("g", g).update(),
+                CHECK_VIOLATION, "consumer_quarantine_topic_id_required");
+        for (String reserved : List.of("00000000-0000-0000-0000-000000000000", "00000000-0000-0000-0000-000000000001")) {
+            assertViolation(() -> JDBC.sql("""
+                    INSERT INTO consumer_quarantine (consumer_group, topic, topic_id, kafka_partition, kafka_offset,
+                                                     reason, detail)
+                    VALUES (:g, 't', CAST(:id AS uuid), 0, 2, 'MALFORMED_JSON', 'x')""").param("g", g).param("id", reserved)
+                    .update(), CHECK_VIOLATION, "consumer_quarantine_topic_id_assignable");
+        }
+        assertThat(quarantine.findByGroup(g)).isEmpty();
     }
 
     @Test
@@ -756,7 +817,7 @@ class ConsumerProcessingIT extends PostgresTestSupport {
         for (byte[] value : values) {
             for (byte[] k : java.util.Arrays.asList(key, null)) {
                 long o = offset++;
-                Result r = p.process(new Delivery(topic, 1, o, k, value, 1));
+                Result r = p.process(new Delivery(topic, TOPIC_ID, 1, o, k, value, 1));
                 assertThat(r).isInstanceOf(Quarantined.class);
                 Reason reason = ((Quarantined) r).reason();
                 QuarantineRepository.Entry q = quarantine.findByGroup(g).getLast();
@@ -775,14 +836,14 @@ class ConsumerProcessingIT extends PostgresTestSupport {
         // The database refuses unsafe detail text and an unvalidated claimed tenant, even from the owner.
         for (String detail : List.of("a\u0001b", "line\nbreak", "tab\there", "\u001b[0m", "caf\u00e9")) {
             assertViolation(() -> JDBC.sql("""
-                    INSERT INTO consumer_quarantine (consumer_group, topic, kafka_partition, kafka_offset, reason, detail)
-                    VALUES (:g, 't', 0, 900, 'MALFORMED_JSON', :d)""").param("g", g).param("d", detail).update(),
+                    INSERT INTO consumer_quarantine (consumer_group, topic, topic_id, kafka_partition, kafka_offset, reason, detail)
+                    VALUES (:g, 't', gen_random_uuid(), 0, 900, 'MALFORMED_JSON', :d)""").param("g", g).param("d", detail).update(),
                     CHECK_VIOLATION, "consumer_quarantine_detail_printable");
         }
         assertViolation(() -> JDBC.sql("""
-                INSERT INTO consumer_quarantine (consumer_group, topic, kafka_partition, kafka_offset, reason, detail,
+                INSERT INTO consumer_quarantine (consumer_group, topic, topic_id, kafka_partition, kafka_offset, reason, detail,
                                                  claimed_tenant_id)
-                VALUES (:g, 't', 0, 901, 'MALFORMED_JSON', 'x', 'Tenant One')""").param("g", g).update(),
+                VALUES (:g, 't', gen_random_uuid(), 0, 901, 'MALFORMED_JSON', 'x', 'Tenant One')""").param("g", g).update(),
                 CHECK_VIOLATION, "consumer_quarantine_claimed_tenant_bounded");
     }
 
@@ -792,7 +853,7 @@ class ConsumerProcessingIT extends PostgresTestSupport {
         long offset = 1000;
         Set<String> accepted = new java.util.HashSet<>();
         for (Reason r : Reason.values()) {
-            quarantine.record(g, "ledger.payment.v1", 0, offset++, null, null, r, "reason check", null, null);
+            quarantine.record(g, "ledger.payment.v1", TOPIC_ID, 0, offset++, null, null, r, "reason check", null, null);
             accepted.add(r.name());
         }
         for (dev.ledgerflow.events.EventContractException.Reason c : dev.ledgerflow.events.EventContractException.Reason.values()) {

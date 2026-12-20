@@ -140,9 +140,9 @@ class GuardTest(unittest.TestCase):
 
     def test_the_expected_triggers_come_from_the_migrations(self):
         exp = environment.expected_triggers()
-        self.assertEqual(len(exp), 38)                    # V2-V5: 28, V6 (outbox): 4, V7 (consumer state): 6
+        self.assertEqual(len(exp), 38)                    # V2-V5: 28, V6 (outbox): 4, V7 (consumer state): 6, V8: 0
         self.assertEqual(exp[("outbox", "outbox_lifecycle")], ("ledger_outbox_transition", False))
-        self.assertEqual(environment.expected_migrations(), 7)
+        self.assertEqual(environment.expected_migrations(), 8)   # V8: quarantine topic identity (no trigger)
         self.assertEqual(exp[("consumer_processed_events", "consumer_processed_events_matches_record")],
                          ("ledger_processed_event_before_insert", False))
         self.assertEqual(exp[("journal_lines", "journal_lines_immutable_row")][0].startswith("ledger"), True)

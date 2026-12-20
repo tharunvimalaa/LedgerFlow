@@ -163,14 +163,14 @@ class ProcessingModeStartupIT {
                 assertThat(publicTables(rejected)).as("no table, not even flyway_schema_history, after %s + %s",
                         bad[0], bad[1]).isZero();
             }
-            // The control: the same database settings with a valid configuration migrate it to V7.
+            // The control: the same database settings with a valid configuration migrate it to the latest version (V8).
             ConfigurableApplicationContext started = new SpringApplicationBuilder(LedgerFlowApiApplication.class)
                     .run(realDatabase(control, "asynchronous", "outbox").toArray(String[]::new));
             started.close();
             assertThat(publicTables(control)).isPositive();
             assertThat(JdbcClient.create(new DriverManagerDataSource(url(control), ApiTestSupport.POSTGRES.getUsername(),
                     ApiTestSupport.POSTGRES.getPassword())).sql("SELECT max(version::int) FROM flyway_schema_history")
-                    .query(Integer.class).single()).isEqualTo(7);
+                    .query(Integer.class).single()).isEqualTo(8);
         } finally {
             ADMIN.sql("DROP DATABASE IF EXISTS " + rejected + " WITH (FORCE)").update();
             ADMIN.sql("DROP DATABASE IF EXISTS " + control + " WITH (FORCE)").update();

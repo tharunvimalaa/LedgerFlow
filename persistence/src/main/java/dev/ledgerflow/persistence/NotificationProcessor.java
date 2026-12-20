@@ -83,10 +83,16 @@ public class NotificationProcessor {
         }
     }
 
-    /** One Kafka record as received. {@code attempt} counts deliveries of this offset to this consumer, from 1. */
-    public record Delivery(String topic, int partition, long offset, byte[] key, byte[] value, int attempt) {
+    /**
+     * One Kafka record as received. {@code topicId} is the Kafka id of the topic incarnation the consumer verified
+     * for the assignment that delivered it (ADR-0017): required, so nothing can be quarantined without a known
+     * incarnation. {@code attempt} counts deliveries of this offset to this consumer in this assignment, from 1.
+     */
+    public record Delivery(String topic, UUID topicId, int partition, long offset, byte[] key, byte[] value,
+                           int attempt) {
         public Delivery {
             Objects.requireNonNull(topic, "topic");
+            QuarantineRepository.requireTopicId(topicId);
             if (partition < 0 || offset < 0 || attempt < 1) {
                 throw new IllegalArgumentException("partition and offset must be >= 0, attempt >= 1");
             }
@@ -347,7 +353,7 @@ public class NotificationProcessor {
     // ---- writes -------------------------------------------------------------------------------------------------
 
     private Quarantined quarantine(Delivery d, Reason reason, String detail, LedgerEvent claimed) {
-        boolean inserted = quarantine.record(group, d.topic(), d.partition(), d.offset(), d.key(), d.value(), reason,
+        boolean inserted = quarantine.record(group, d.topic(), d.topicId(), d.partition(), d.offset(), d.key(), d.value(), reason,
                 detail, claimed == null ? null : claimed.eventId(), claimed == null ? null : claimed.tenantId().value());
         return new Quarantined(reason, inserted);
     }
