@@ -30,7 +30,7 @@ import org.springframework.jdbc.datasource.DataSourceTransactionManager;
  * connection pool of {@code concurrency × processingThreads} (as the runtime role), and the existing financial services, reached
  * only through {@link NotificationProcessor}. Scale by running more workers with the same group: Kafka gives each
  * partition one owner at a time. The worker never migrates the database and never creates topics; it refuses to
- * start if V7, V8 or a topic is missing.
+ * start if V7, V8, V9 or a topic is missing.
  *
  * <p>Every database call is bounded ({@link DatabaseSettings}); {@link #close()} stops every thread, aborts the
  * pool's connections if a thread is still blocked in the database after its bounded wait, and throws rather than
@@ -107,7 +107,9 @@ public final class ReconciliationWorker implements AutoCloseable {
                     new NotificationProcessor.Limits(
                             intValue(env, "LEDGERFLOW_RECON_NOT_FOUND_ATTEMPTS", l.notFoundAttempts()),
                             intValue(env, "LEDGERFLOW_RECON_WAKE_BATCH", l.wakeBatch()),
-                            intValue(env, "LEDGERFLOW_RECON_WAKE_ROUNDS", l.maxWakeRounds())),
+                            intValue(env, "LEDGERFLOW_RECON_WAKE_ROUNDS", l.maxWakeRounds()),
+                            intValue(env, "LEDGERFLOW_RECON_WAKE_ATTEMPTS", l.wakeAttempts()),
+                            intValue(env, "LEDGERFLOW_RECON_PROCESSING_ATTEMPTS", l.processingAttempts())),
                     intValue(env, "LEDGERFLOW_RECON_PROCESSING_THREADS", d.processingThreads()),
                     intValue(env, "LEDGERFLOW_RECON_MAX_BUFFERED_RECORDS", d.maxBufferedRecords()),
                     millis(env, "LEDGERFLOW_RECON_REQUEST_TIMEOUT_MS", d.requestTimeout()));
@@ -231,6 +233,15 @@ public final class ReconciliationWorker implements AutoCloseable {
             if (!incarnationAware) {
                 throw new IllegalStateException("consumer_quarantine has no topic_id column: apply migration V8 first "
                         + "(the worker never migrates the database)");
+            }
+            Boolean parking = jdbc.sql("""
+                    SELECT to_regclass('public.consumer_failed_records') IS NOT NULL
+                       AND to_regclass('public.consumer_retry_attempts') IS NOT NULL
+                       AND to_regclass('public.consumer_parked_notifications') IS NOT NULL""").query(Boolean.class).single();
+            if (!parking) {
+                throw new IllegalStateException("tables consumer_failed_records / consumer_retry_attempts / "
+                        + "consumer_parked_notifications do not exist: apply migration V9 first (the worker never "
+                        + "migrates the database)");
             }
             // One Admin client for the worker's lifetime: topic verification now, topic identity (ADR-0017) later.
             admin = Admin.create(Map.of("bootstrap.servers", config.kafkaBootstrap(),

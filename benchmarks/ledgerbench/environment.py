@@ -73,6 +73,39 @@ DURABILITY = ("fsync", "synchronous_commit", "full_page_writes")
 _TRIGGER = re.compile(r"CREATE\s+(CONSTRAINT\s+)?TRIGGER\s+(\w+)(?:(?!;).)*?\bON\s+(\w+)(?:(?!;).)*?"
                       r"EXECUTE\s+(?:FUNCTION|PROCEDURE)\s+(\w+)", re.S | re.I)
 _ROLE_FLAGS = ("rolsuper", "rolcreaterole", "rolcreatedb", "rolbypassrls", "rolreplication")
+# Privileges the restricted runtime role must not hold: probed with has_table_privilege on the running database.
+# Restricted grants come first; the immutability triggers (expected_triggers) are a second, independent layer.
+FORBIDDEN_PRIVILEGES = (
+    ("journal_transactions", "DELETE"), ("journal_transactions", "TRUNCATE"), ("journal_lines", "UPDATE"),
+    ("journal_lines", "DELETE"), ("journal_lines", "TRUNCATE"), ("allocations", "UPDATE"), ("allocations", "DELETE"),
+    ("invoices", "DELETE"), ("payments", "DELETE"), ("payments", "TRUNCATE"), ("flyway_schema_history", "INSERT"),
+    ("flyway_schema_history", "UPDATE"), ("flyway_schema_history", "DELETE"), ("invoices", "TRIGGER"),
+    ("payments", "TRIGGER"),
+    ("outbox", "DELETE"), ("outbox", "TRUNCATE"), ("outbox", "TRIGGER"),
+    ("consumer_processed_events", "UPDATE"), ("consumer_processed_events", "DELETE"),
+    ("consumer_processed_events", "TRUNCATE"), ("consumer_quarantine", "UPDATE"),
+    ("consumer_quarantine", "DELETE"), ("consumer_quarantine", "TRUNCATE"),
+    # V9 (Stage 2E.0): failure evidence and parking are append-only.
+    ("consumer_failed_records", "UPDATE"), ("consumer_failed_records", "DELETE"),
+    ("consumer_failed_records", "TRUNCATE"), ("consumer_failed_records", "TRIGGER"),
+    ("consumer_retry_attempts", "UPDATE"), ("consumer_retry_attempts", "DELETE"),
+    ("consumer_retry_attempts", "TRUNCATE"), ("consumer_retry_attempts", "TRIGGER"),
+    ("consumer_parked_notifications", "UPDATE"), ("consumer_parked_notifications", "DELETE"),
+    ("consumer_parked_notifications", "TRUNCATE"), ("consumer_parked_notifications", "TRIGGER"),
+)
+_IDENTIFIER = re.compile(r"^[a-z_]+$")
+_PRIVILEGES = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER")
+
+
+def forbidden_privileges_sql(pairs=FORBIDDEN_PRIVILEGES):
+    """The probe as SQL: every forbidden (table, privilege) the runtime role holds, as 'table:PRIVILEGE'. Built only
+    from the fixed list above (checked identifiers and privilege names, never input)."""
+    for t, p in pairs:
+        if not _IDENTIFIER.match(t) or p not in _PRIVILEGES:
+            raise ValueError("invalid forbidden privilege %r" % ((t, p),))
+    values = ", ".join("('%s','%s')" % (t, p) for t, p in pairs)
+    return ("(SELECT coalesce(json_agg(t || ':' || p), '[]'::json) FROM (VALUES %s) AS x(t, p) "
+            "WHERE has_table_privilege('ledgerflow_runtime', 'public.' || t, p))" % values)
 
 
 def expected_triggers(migrations=MIGRATIONS):
@@ -121,16 +154,7 @@ def database_settings(db):
                                       WHERE r.rolname = 'ledgerflow_runtime' AND c.relnamespace = 'public'::regnamespace),
         'runtime_memberships', (SELECT coalesce(json_agg(g.rolname), '[]'::json) FROM pg_auth_members a
                                   JOIN pg_roles g ON g.oid = a.roleid JOIN pg_roles m ON m.oid = a.member WHERE m.rolname = 'ledgerflow_runtime'),
-        'runtime_forbidden_privileges', (SELECT coalesce(json_agg(t || ':' || p), '[]'::json)
-              FROM (VALUES ('journal_transactions','DELETE'), ('journal_transactions','TRUNCATE'), ('journal_lines','UPDATE'),
-                           ('journal_lines','DELETE'), ('journal_lines','TRUNCATE'), ('allocations','UPDATE'), ('allocations','DELETE'),
-                           ('invoices','DELETE'), ('payments','DELETE'), ('payments','TRUNCATE'), ('flyway_schema_history','INSERT'),
-                           ('flyway_schema_history','UPDATE'), ('flyway_schema_history','DELETE'), ('invoices','TRIGGER'), ('payments','TRIGGER'),
-                           ('outbox','DELETE'), ('outbox','TRUNCATE'), ('outbox','TRIGGER'),
-                           ('consumer_processed_events','UPDATE'), ('consumer_processed_events','DELETE'),
-                           ('consumer_processed_events','TRUNCATE'), ('consumer_quarantine','UPDATE'),
-                           ('consumer_quarantine','DELETE'), ('consumer_quarantine','TRUNCATE'))
-                   AS x(t, p) WHERE has_table_privilege('ledgerflow_runtime', 'public.' || t, p))
+        'runtime_forbidden_privileges', """ + forbidden_privileges_sql() + """
     )""")
     d["application_session"] = json.loads(db.psql_as("ledgerflow_runtime", db.runtime_password, """SELECT json_build_object(
         'current_user', current_user, 'is_superuser', current_setting('is_superuser'),

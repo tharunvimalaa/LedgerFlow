@@ -81,6 +81,33 @@ order-independent figure are compared exactly, while the RECONCILED/NEEDS_REVIEW
 checked by exact sums and bounds (ADR-0016 section 6, `docs/testing.md`). Not yet: retry topics, parking (2E);
 no distributed benchmark.
 
+## Stage 2E.0: durable retry evidence and parking (accepted)
+
+ADR-0019. Every failure of a parsed notification is classified (`FailureCategory`) and recorded in PostgreSQL before
+the worker decides anything:
+
+```
+delivery ─► failure history at its coordinates? other bytes ─► collision (not acknowledged); parked ─► acknowledged
+failure ─► INFRASTRUCTURE (connection, timeout, lock, privilege, serialisation) ─► never parked; not acknowledged
+        ─► VERIFICATION_FAILED (before the record was verified, incl. a failed quarantine write) ─► never parked
+        ─► RECORD_NOT_FOUND  ─► durable count < NOT_FOUND_ATTEMPTS: retry ─► then quarantined (as before)
+        ─► WAKE_INCOMPLETE   ─► durable count < WAKE_ATTEMPTS: retry       ─► then parked
+        ─► PROCESSING_FAILED ─► durable count < PROCESSING_ATTEMPTS: retry ─► then parked
+contract violations ─► quarantined at once (unchanged)
+
+V9 (append-only, immutable, runtime SELECT/INSERT):
+  consumer_failed_records        unique (group, topic, topic_id, partition, offset); raw key/value; claimed identity
+  consumer_retry_attempts        (failed_record_id, attempt_no) contiguous; category, SQLSTATE, fixed-template detail
+  consumer_parked_notifications  one per failed record; trigger: attempts = stored count, category = last attempt's,
+                                 no processed-event marker at that moment, verified event id required and matching
+```
+
+A notification is acknowledged as parked only after its parking row commits; a redelivery with identical bytes is
+recognised before parsing and writes nothing. Parking writes no marker and changes no financial row: the payment
+keeps its durable state, and the periodic recovery sweeper (2C.1, ADR-0016) reconciles it. All of it runs on the
+scheduler's database threads; the poll thread treats `Parked` like a quarantine: acknowledged after a topic-identity
+recheck. Retrying parked notifications themselves (scheduling, leases, redrive) is Stage 2E.1.
+
 ## Stage 2D.1: bounded partition scheduler (accepted)
 
 ADR-0018 separates polling from database work. The offset, identity and halt rules of 2D.0 are kept:

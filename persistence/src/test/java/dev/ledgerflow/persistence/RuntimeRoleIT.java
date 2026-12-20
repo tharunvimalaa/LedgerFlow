@@ -27,7 +27,7 @@ import org.testcontainers.containers.Container.ExecResult;
 
 /**
  * ADR-0008: the application runs as {@code ledgerflow_runtime}, which is not a superuser, owns
- * nothing, and holds exactly the privileges V5, V6 and V7 grant. Everything else is refused by PostgreSQL
+ * nothing, and holds exactly the privileges V5, V6, V7 and V9 grant. Everything else is refused by PostgreSQL
  * itself: DDL, disabling triggers, TRUNCATE, DELETE, edits of immutable columns, migration
  * history and migrations. The bootstrap script restores that state from any overprivileged one.
  */
@@ -35,10 +35,11 @@ class RuntimeRoleIT extends PostgresTestSupport {
 
     private static final Instant T0 = Instant.parse("2026-01-01T10:00:00Z");
 
-    /** Every ledger table V1-V7 creates. */
+    /** Every ledger table V1-V9 creates. */
     private static final List<String> LEDGER_TABLES = List.of("tenants", "invoices", "payments", "payment_ingest",
             "payment_ingest_conflicts", "allocations", "journal_transactions", "journal_lines", "reconciliation_exceptions",
-            "outbox", "consumer_processed_events", "consumer_quarantine");
+            "outbox", "consumer_processed_events", "consumer_quarantine", "consumer_failed_records",
+            "consumer_retry_attempts", "consumer_parked_notifications");
 
     /** The only columns the runtime role may update, per table (V5). */
     private static final Map<String, Set<String>> UPDATABLE = Map.of(

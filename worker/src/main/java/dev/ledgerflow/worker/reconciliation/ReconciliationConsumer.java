@@ -359,6 +359,14 @@ final class ReconciliationConsumer implements Runnable {
                 LOG.warn("{}: quarantined {}-{}@{} (topic id {}): {}{}", name, r.topic(), r.partition(), r.offset(),
                         p.topicId(), q.reason(), q.newlyRecorded() ? "" : " (already recorded)");
                 p.requestIdentityCheck();                     // confirm the incarnation before committing past it
+            } else if (c.result() instanceof NotificationProcessor.Parked k) {
+                // Durably parked (ADR-0019): acknowledged now so later records proceed. Not processed: no marker.
+                LOG.warn("{}: parked {}-{}@{} (topic id {}) after {} attempts ({}){}; acknowledged, NOT reconciled", name,
+                        r.topic(), r.partition(), r.offset(), p.topicId(), k.attempts(), k.category(),
+                        k.newlyParked() ? "" : " (parked already)");
+                // Acknowledged without its work, like a quarantine: confirm the incarnation before committing past
+                // it (ADR-0017). This detects a recreation; it does not make online recreation supported.
+                p.requestIdentityCheck();
             }
             p.completed(r.offset());
             p.notePending(now);

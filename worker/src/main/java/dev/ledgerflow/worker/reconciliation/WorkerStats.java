@@ -20,12 +20,14 @@ public final class WorkerStats {
      * marks of records held in memory ({@code maxBuffered}: buffered plus in flight) and of records in flight
      * ({@code maxInFlight}) of any one consumer; {@code refetched}: fetched records not retained because they would
      * have exceeded {@code maxBufferedRecords} (sought back, fetched again later; never acknowledged, never lost).
+     * {@code parked}: results that were parked notifications (ADR-0019), newly or on redelivery; acknowledged, not
+     * reconciled.
      */
     public record Snapshot(long polls, long completed, long alreadyComplete, long quarantined, long failures,
                            long commits, long commitFailures, long crashes, long revoked, long lost,
                            long identityUnavailable, long identityChanges, long unstampedOffsets, long halted,
                            long dispatched, long staleCompletions, long abandoned, long pausedPolls,
-                           long maxBuffered, long maxInFlight, long refetched) {
+                           long maxBuffered, long maxInFlight, long refetched, long parked) {
     }
 
     final AtomicLong polls = new AtomicLong();
@@ -49,6 +51,7 @@ public final class WorkerStats {
     final AtomicLong maxBuffered = new AtomicLong();
     final AtomicLong maxInFlight = new AtomicLong();
     final AtomicLong refetched = new AtomicLong();
+    final AtomicLong parked = new AtomicLong();
 
     void highWater(long buffered, long inFlight) {
         maxBuffered.accumulateAndGet(buffered, Math::max);
@@ -60,6 +63,7 @@ public final class WorkerStats {
             case NotificationProcessor.Completed _ -> completed.incrementAndGet();
             case NotificationProcessor.AlreadyComplete _ -> alreadyComplete.incrementAndGet();
             case NotificationProcessor.Quarantined _ -> quarantined.incrementAndGet();
+            case NotificationProcessor.Parked _ -> parked.incrementAndGet();
         }
     }
 
@@ -72,7 +76,7 @@ public final class WorkerStats {
                 commits.get(), commitFailures.get(), crashes.get(), revoked.get(), lost.get(),
                 identityUnavailable.get(), identityChanges.get(), unstampedOffsets.get(), halted.get(),
                 dispatched.get(), staleCompletions.get(), abandoned.get(), pausedPolls.get(), maxBuffered.get(),
-                maxInFlight.get(), refetched.get());
+                maxInFlight.get(), refetched.get(), parked.get());
     }
 
     @Override

@@ -207,6 +207,8 @@ thread stopped.
   Parking such records, per-partition pausing and pipelining are 2D. A quarantine coordinate collision (6.1) is
   such a record by design.
 - The not-found retry counter is in memory: a restart begins again at attempt 1. Bounded per process, not globally.
+  (Superseded in 2E.0: attempts are counted in PostgreSQL and survive restarts and rebalances; records that keep
+  failing are parked after a bounded budget. See ADR-0019.)
 - The supervisor is tested in-process (`supervise`); `main` only adds `System.exit` with its result. A dead
   thread is detected, not prevented or restarted; restarting the process is the operator's or supervisor's job.
 - A payment notification that is never delivered (published-but-lost on the single broker, ADR-0014 section 5)

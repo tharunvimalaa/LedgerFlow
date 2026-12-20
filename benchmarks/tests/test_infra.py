@@ -140,9 +140,13 @@ class GuardTest(unittest.TestCase):
 
     def test_the_expected_triggers_come_from_the_migrations(self):
         exp = environment.expected_triggers()
-        self.assertEqual(len(exp), 38)                    # V2-V5: 28, V6 (outbox): 4, V7 (consumer state): 6, V8: 0
+        self.assertEqual(len(exp), 47)   # V2-V5: 28, V6 (outbox): 4, V7 (consumer state): 6, V8: 0, V9 (retry): 9
         self.assertEqual(exp[("outbox", "outbox_lifecycle")], ("ledger_outbox_transition", False))
-        self.assertEqual(environment.expected_migrations(), 8)   # V8: quarantine topic identity (no trigger)
+        self.assertEqual(environment.expected_migrations(), 9)   # V8: quarantine topic identity; V9: retry and parking
+        self.assertEqual(exp[("consumer_parked_notifications", "consumer_parked_notifications_matches_attempts")],
+                         ("ledger_parked_notification_before_insert", False))
+        self.assertEqual(exp[("consumer_retry_attempts", "consumer_retry_attempts_contiguous")],
+                         ("ledger_retry_attempt_before_insert", False))
         self.assertEqual(exp[("consumer_processed_events", "consumer_processed_events_matches_record")],
                          ("ledger_processed_event_before_insert", False))
         self.assertEqual(exp[("journal_lines", "journal_lines_immutable_row")][0].startswith("ledger"), True)
@@ -200,6 +204,34 @@ class GuardTest(unittest.TestCase):
         self.refused(lambda s: s.update(runtime_memberships=["ledgerflow_migrator"]), "member of")
         self.refused(lambda s: s.update(runtime_forbidden_privileges=["journal_transactions:DELETE"]), "forbidden privileges")
         self.refused(lambda s: s["roles"].pop("ledgerflow_runtime"), "role is missing")
+
+    def test_v9_failure_evidence_privileges_are_forbidden_to_the_runtime_role(self):
+        # Restricted grants are a guard of their own; the V9 immutability triggers do not replace them.
+        for table in ("consumer_failed_records", "consumer_retry_attempts", "consumer_parked_notifications"):
+            for privilege in ("UPDATE", "DELETE", "TRUNCATE", "TRIGGER"):
+                with self.subTest(table=table, privilege=privilege):
+                    self.assertIn((table, privilege), environment.FORBIDDEN_PRIVILEGES)
+                    self.refused(lambda s, t=table, p=privilege: s.update(
+                        runtime_forbidden_privileges=["%s:%s" % (t, p)]), "forbidden privileges")
+
+    def test_every_append_only_consumer_table_has_its_mutating_privileges_probed(self):
+        immutable = {t for (t, _), (fn, _) in environment.expected_triggers().items()
+                     if fn == "ledger_reject_mutation" and t.startswith("consumer_")}
+        self.assertEqual(immutable, {"consumer_processed_events", "consumer_quarantine", "consumer_failed_records",
+                                     "consumer_retry_attempts", "consumer_parked_notifications"})
+        for table in sorted(immutable):
+            for privilege in ("UPDATE", "DELETE", "TRUNCATE"):
+                with self.subTest(table=table, privilege=privilege):
+                    self.assertIn((table, privilege), environment.FORBIDDEN_PRIVILEGES)
+
+    def test_the_privilege_probe_is_generated_from_the_fixed_list_only(self):
+        sql = environment.forbidden_privileges_sql()
+        for table, privilege in environment.FORBIDDEN_PRIVILEGES:
+            self.assertIn("('%s','%s')" % (table, privilege), sql)
+        self.assertIn("has_table_privilege('ledgerflow_runtime'", sql)
+        for bad in ((("x'); DROP TABLE payments; --", "DELETE"),), (("payments", "DELETE; --"),), (("payments", "ALL"),)):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                environment.forbidden_privileges_sql(bad)
 
     def test_migrations_must_all_be_applied_and_successful(self):
         self.refused(lambda s: s.update(applied_migrations=4), "4 applied")

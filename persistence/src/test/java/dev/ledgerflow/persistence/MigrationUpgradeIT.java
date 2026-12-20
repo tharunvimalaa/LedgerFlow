@@ -502,7 +502,9 @@ class MigrationUpgradeIT {
                        AND NOT has_table_privilege('consumer_quarantine', 'DELETE')""").query(Boolean.class).single())
                     .isTrue();
 
-            // A notification written before V7 is processed normally after it.
+            // A notification written before V7 is processed normally after the upgrade (since 2E.0 the processor
+            // also needs V9's retry tables, as the worker checks at startup).
+            db.migratorFlyway().migrate();
             OutboxRepository.Entry note = new OutboxRepository(runtime).findByTenant(t).stream()
                     .filter(e -> e.recordId().equals(pending.ingestId())).findFirst().orElseThrow();
             NotificationProcessor.Result r = new NotificationProcessor("upgrade-it", txm, runtime, clock,
@@ -547,7 +549,7 @@ class MigrationUpgradeIT {
             String before = db.jdbc().sql(v7Columns).query(String.class).single();
             String financialBefore = snapshot(db.jdbc());
 
-            db.migratorFlyway().migrate();
+            Flyway.configure().dataSource(db.as("ledgerflow_migrator", MIGRATOR_PASSWORD)).target("8").load().migrate();
             assertThat(db.currentVersion()).isEqualTo("8");
             assertThat(db.jdbc().sql(v7Columns).query(String.class).single()).as("V7 evidence unchanged").isEqualTo(before);
             assertThat(db.jdbc().sql("SELECT count(*) FROM consumer_quarantine WHERE topic_id IS NOT NULL")
@@ -579,6 +581,72 @@ class MigrationUpgradeIT {
                        AND NOT has_table_privilege('consumer_quarantine', 'DELETE')""").query(Boolean.class).single())
                     .isTrue();
             assertThat(new LedgerAudit(db.jdbc()).run().nonZero()).isEmpty();
+            assertThat(new BusinessPostingAudit(db.jdbc()).run().nonZero()).isEmpty();
+        }
+    }
+
+    @Test
+    void v9UpgradesAV8DatabaseChangingNoEvidenceAndInventingNoRetryHistory() {
+        try (PostgreSQLContainer pg = new PostgreSQLContainer(IMAGE).withCopyFileToContainer(
+                MountableFile.forClasspathResource("db/bootstrap/bootstrap.sql"), "/ledgerflow/bootstrap.sql")) {
+            pg.start();
+            DisposableDatabases.register(pg, 5432);
+            DataSource ds = new DriverManagerDataSource(DisposableDatabases.requireDisposable("upgrade test",
+                    pg.getJdbcUrl()), pg.getUsername(), pg.getPassword());
+            Db db = new Db(pg, ds, JdbcClient.create(ds), new TransactionTemplate(new DataSourceTransactionManager(ds)));
+            db.bootstrap();
+            Flyway.configure().dataSource(db.as("ledgerflow_migrator", MIGRATOR_PASSWORD)).target("8").load().migrate();
+            assertThat(db.currentVersion()).isEqualTo("8");
+
+            // State written at V8 by the runtime role: records, notifications, quarantine evidence of an incarnation.
+            DataSource runtimeDs = db.as("ledgerflow_runtime", RUNTIME_PASSWORD);
+            JdbcClient runtime = JdbcClient.create(runtimeDs);
+            DataSourceTransactionManager txm = new DataSourceTransactionManager(runtimeDs);
+            java.time.Clock clock = java.time.Clock.systemUTC();
+            dev.ledgerflow.domain.common.TenantId t = dev.ledgerflow.domain.common.TenantId.of("upgrade-v9");
+            runtime.sql("INSERT INTO tenants (id) VALUES (:t)").param("t", t.value()).update();
+            new InvoiceIssuanceService(txm, runtime, clock, NotificationMode.OUTBOX).issue(
+                    new dev.ledgerflow.domain.invoice.InvoiceSubmission(t, "billing", "inv-1", usd(1000), T0, null));
+            IngestionResult pending = new PaymentIngestionService(txm, runtime, clock, NotificationMode.OUTBOX).ingest(
+                    dev.ledgerflow.domain.payment.PaymentSubmission.v1(t, "ledgersim", "evt-1", "pay-1",
+                            dev.ledgerflow.domain.invoice.InvoiceReference.qualified("billing", "inv-1"), usd(400), T0));
+            new QuarantineRepository(runtime).record("ledgerflow.reconciliation.v1", "ledger.payment.v1",
+                    UUID.randomUUID(), 2, 7, null, new byte[] {0, (byte) 0xff}, QuarantineRepository.Reason.MALFORMED_JSON,
+                    "event contract violation MALFORMED_JSON", null, null);
+            String evidence = """
+                    SELECT (SELECT coalesce(string_agg(q::text, '|' ORDER BY q.id), '') FROM consumer_quarantine q) || '#'
+                        || (SELECT coalesce(string_agg(m::text, '|' ORDER BY m.event_id), '') FROM consumer_processed_events m)
+                        || '#' || (SELECT string_agg(o::text, '|' ORDER BY event_id) FROM outbox o)""";
+            String evidenceBefore = db.jdbc().sql(evidence).query(String.class).single();
+            String financialBefore = snapshot(db.jdbc());
+
+            db.migratorFlyway().migrate();
+            assertThat(db.currentVersion()).isEqualTo("9");
+            assertThat(snapshot(db.jdbc())).as("financial rows untouched").isEqualTo(financialBefore);
+            assertThat(db.jdbc().sql(evidence).query(String.class).single()).as("V7/V8 evidence untouched")
+                    .isEqualTo(evidenceBefore);
+            assertThat(db.jdbc().sql("""
+                    SELECT (SELECT count(*) FROM consumer_failed_records) + (SELECT count(*) FROM consumer_retry_attempts)
+                         + (SELECT count(*) FROM consumer_parked_notifications)""").query(Long.class).single())
+                    .as("no retry or parking history is invented").isZero();
+            for (String table : java.util.List.of("consumer_failed_records", "consumer_retry_attempts",
+                    "consumer_parked_notifications")) {
+                assertThat(runtime.sql("SELECT has_table_privilege(:t, 'SELECT') AND has_table_privilege(:t, 'INSERT')"
+                        + " AND NOT has_table_privilege(:t, 'UPDATE') AND NOT has_table_privilege(:t, 'DELETE')"
+                        + " AND NOT has_table_privilege(:t, 'TRUNCATE')").param("t", table).query(Boolean.class).single())
+                        .as("runtime role on %s: SELECT and INSERT only", table).isTrue();
+            }
+            assertThat(new LedgerAudit(db.jdbc()).run().nonZero()).isEmpty();
+            assertThat(new BusinessPostingAudit(db.jdbc()).run().nonZero()).isEmpty();
+
+            // A notification written before V9 is processed normally after it.
+            OutboxRepository.Entry note = new OutboxRepository(runtime).findByTenant(t).stream()
+                    .filter(e -> e.recordId().equals(pending.ingestId())).findFirst().orElseThrow();
+            NotificationProcessor.Result r = new NotificationProcessor("upgrade-it", txm, runtime, clock,
+                    NotificationProcessor.Limits.defaults()).process(new NotificationProcessor.Delivery(note.topic(),
+                    UUID.randomUUID(), 0, 0, note.partitionKey().getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                    note.payload(), 1));
+            assertThat(r).isInstanceOf(NotificationProcessor.Completed.class);
             assertThat(new BusinessPostingAudit(db.jdbc()).run().nonZero()).isEmpty();
         }
     }

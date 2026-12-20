@@ -253,6 +253,8 @@ topic-id lookups. The 2C.0 eight-argument `ConsumerSettings` constructor remains
   invoice's residual can therefore vary more than before. It is checked by invariant, as in 2C.1.
 - At-least-once delivery is unchanged. Abandonment on revocation or stop adds redeliveries; it never adds effects.
 - A record that never succeeds still blocks **its** partition for ever, retried with capped backoff. Parking is 2E.
+  (2E.0, ADR-0019: a business failure or an incomplete wake-up is now parked after a durable budget and acknowledged,
+  so the partition proceeds; an infrastructure failure still blocks its partition, deliberately.)
 - Pending commits wait for quiescence or 1 s, so a crash can redeliver up to about one second of handled records per
   partition (more if commits fail). This is harmless and replaces 2D.0's once-per-poll commit. Not measured.
 - `requestTimeout` bounds each request, not the broker. A coordinator that never answers makes commits fail and

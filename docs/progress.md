@@ -2,6 +2,153 @@
 
 ## Stage 2: distributed workers (started 2026-12-19)
 
+### 2E.0: durable failure tracking, bounded retries and parking (2026-12-20), accepted with review corrections
+
+Built from approved commit 6b71cf5. Provisionally approved at review subject to six corrections (below); they were
+made and the stage is **committed locally, not pushed**. Decision record:
+[ADR-0019](decisions/0019-durable-retry-and-parking.md) (accepted). The work adds the append-only migration V9 and
+leaves V1 to V8 byte-identical (checksums pinned in `MigrationIT`). The API is unchanged: reconciliation is still
+synchronous by default. This stage builds no retry scheduler for parked notifications, no leases and no operator redrive
+(2E.1); payments of parked notifications are recovered by the existing periodic recovery sweeper (2C.1).
+It runs no benchmark and makes no performance claim. The live `ledgerflow-postgres` was not touched.
+
+**Done**
+- **Classification** (`FailureCategory`). Failures fall into four categories plus contract violations:
+
+  | Kind | Category | Outcome |
+  |---|---|---|
+  | Environment: connection, timeout, lock, privilege, serialisation; SQLSTATE classes 08, 40, 53, 57, 58, codes 55P03, 42501, 3D000, 3F000; Spring transient types | `INFRASTRUCTURE` | never parked |
+  | Record not visible | `RECORD_NOT_FOUND` | quarantined after its durable budget, as before |
+  | Failure before verification, including a failed quarantine write | `VERIFICATION_FAILED` | never parked, never taken as complete |
+  | Incomplete invoice wake-up | `WAKE_INCOMPLETE` | parked after its budget |
+  | Refused or unexpected business processing | `PROCESSING_FAILED` | parked after its budget, never treated as corruption |
+  | Contract violation | none | quarantined at once, unchanged |
+
+- **V9 adds three tables**, insert-only for the runtime role and immutable for everyone:
+  - `consumer_failed_records`: group, topic, topic id, partition and offset; raw key and value; the claimed event
+    identity;
+  - `consumer_retry_attempts`: contiguous attempt numbers, category, SQLSTATE, a fixed-template detail, the in-memory
+    delivery attempt and the database time;
+  - `consumer_parked_notifications`: one per record. Its trigger requires the stored attempt count, the last attempt's
+    category, no processed-event marker, and a verified event identity.
+- **Processing order.** Every failure of a parsed notification is recorded durably first. If that write fails, the
+  original failure is thrown and nothing is acknowledged. Budgets count the stored attempts in the category, so they
+  survive restarts and rebalances; infrastructure attempts never count towards a parking budget. Before parking, a
+  notification that has completed meanwhile is returned as `AlreadyComplete`. `Parked` is returned, and acknowledged,
+  only after the park row has committed. A redelivery with identical bytes is recognised before parsing and writes
+  nothing. A different record at the same coordinates is a collision: exact bytes, null versus empty included, and the
+  worker fails closed.
+- **Worker.**
+  - `Parked` is applied like any other handled result, so the 2D.0 and 2D.1 offset, ownership, backpressure and
+    shutdown rules are unchanged.
+  - Parking happens on database threads only.
+  - A WARN line `parked ... acknowledged, NOT reconciled`, and a new counter `parked`.
+  - New settings `LEDGERFLOW_RECON_WAKE_ATTEMPTS` (10) and `LEDGERFLOW_RECON_PROCESSING_ATTEMPTS` (5).
+  - The worker refuses a database without V9.
+- **Financial safety.** Parking writes no marker and changes no financial row. The payment keeps its durable state, and
+  the recovery sweep reconciles it once the cause is gone.
+- Docs:
+  - ADR-0019;
+  - pointer notes in ADR-0015 (the in-memory not-found counter is superseded) and ADR-0018;
+  - the runbook: V9 prerequisite, settings, the `parked` stat, failure rows, inspection SQL;
+  - architecture and testing.
+- Tests updated for V9:
+  - `MigrationUpgradeIT`: V8 is now migrated with an explicit target, and a new V8→V9 upgrade test;
+  - `RuntimeRoleIT`: the three new tables;
+  - `MigrationIT`: the V9 checksum;
+  - `ProcessingModeStartupIT`: the latest version is now 9;
+  - LedgerBench `test_infra`: 47 expected triggers, 9 migrations, and the V9 guard triggers by name.
+
+**Tests added**
+- `FailureCategoryTest` (4) covers the classification and budgets.
+- `ConsumerSchedulingTest` (+1) shows that a `Parked` result is acknowledged and the later records proceed.
+- `ConsumerRetryParkingIT` (10, PostgreSQL) covers:
+  - retry exhaustion across restarts (a new processor for each attempt);
+  - redelivery of a parked notification writing nothing;
+  - the sweep recovering the payment with no marker and no second effect;
+  - a notification completed after failing never being parked;
+  - infrastructure never being parked;
+  - failed evidence writes and failed parking transactions not being acknowledged;
+  - not-found counted durably, then quarantined;
+  - a parked wake-up;
+  - coordinate collisions, with topic incarnations kept apart;
+  - concurrent copies;
+  - every V9 guard and immutability;
+  - both audits.
+- `ParkingIT` (5, PostgreSQL and Kafka) uses a test-only trigger that makes PostgreSQL refuse one payment's update. It
+  covers:
+  - the notification parked, and later records on the same partition reconciled and committed past;
+  - redelivery after a rewind adding nothing;
+  - the count surviving a worker restart and a rebalance;
+  - a failing parking transaction blocking the partition until it succeeds;
+  - a V8 database refused;
+  - one financial effect per payment, and both audits.
+
+**Verification at the first review (2026-12-20)**
+- First full `./mvnw -B clean verify`: BUILD FAILURE in 15:50 min. Of 834 tests, 1 failed:
+  `ProcessingModeStartupIT` still expected the latest migration to be V8. I updated that number to 9.
+- Rerun of every test of the `api` module after the fix: BUILD SUCCESS, 0 failures. `BenchmarkVerification` was pulled
+  in by the test pattern and skipped itself; no benchmark ran.
+- Final full `./mvnw -B clean verify` before the review: BUILD SUCCESS in 15:56 min, 834 tests, 0 failures, 0 errors, 0 skipped
+  (domain 118; events 27 + 12; persistence 19 + 394; worker 52 + 53; api 31 + 128, surefire + failsafe). This
+  includes `ConsumerRetryParkingIT` (10), `ParkingIT` (5), `AsynchronousPipelineIT` (2) and every 2D.0/2D.1 worker
+  IT. 813 at 2D.1 plus 21 new: `FailureCategoryTest` 4, `ConsumerSchedulingTest` +1, `ConsumerRetryParkingIT` 10,
+  `ParkingIT` 5, and the `MigrationUpgradeIT` V9 upgrade test 1.
+- Python: LedgerSim 85 tests OK. LedgerBench 47 tests OK, after the trigger-count update; before it, the count check
+  failed at 38 versus 47.
+
+**Review corrections**
+1. **Failed-coordinate collisions.** Any failure history at the delivery's coordinates is now compared, byte for byte
+   with null versus empty, before parsing, processing or quarantine. This is the same single lookup that recognises a
+   parked redelivery (`ConsumerFailureRepository.findEvidence`). Before, coordinates that had failed but were not
+   parked were compared only on another failure, so a different valid message could succeed there.
+2. **Durable budgets only.** `RECORD_NOT_FOUND` uses the durable count of its own category, not
+   `max(in-memory attempt, durable count)`. Two `ConsumerProcessingIT` cases had reached the budget through an
+   in-memory attempt of 3; they now deliver three times, with the same assertions. One of them also shows that an
+   in-memory attempt of 99 alone does not quarantine.
+3. **Verification and quarantine failures.** A new category, `VERIFICATION_FAILED`, covers a failure that is not
+   environmental and happens before the notification was verified: reading or comparing it, or writing its
+   quarantine. Such a failure is never parked and never answered `AlreadyComplete` on its unverified event id. V9 now
+   requires a verified event id for parking.
+4. **Topic identity.** A `Parked` result requests the same identity recheck as a quarantine.
+5. **Benchmark privilege guards.** The LedgerBench forbidden-privilege probe is generated from a checked list
+   (`FORBIDDEN_PRIVILEGES`). It now covers `UPDATE`, `DELETE`, `TRUNCATE` and `TRIGGER` on the three V9 tables.
+6. **Documentation.** The 2C.1 periodic sweeper is distinguished from the future parked-notification retry
+   scheduler. Evidence exists only when its write succeeds. The marker check at parking time does not block a later
+   genuine completion. A stale runbook line ("no scheduled sweeper yet") is corrected.
+
+Regression tests for the corrections:
+- `ConsumerRetryParkingIT`: three new tests, and updated V9 guard cases;
+- `ReconciliationConsumerTest`: one new test;
+- `FailureCategoryTest`: one new test;
+- LedgerBench: three new tests.
+
+Each correction was reverted once to confirm its test fails (ADR-0019 Verification):
+- evidence compared only for parked records: the replacement-collision test failed;
+- `max` restored: the durable not-found test and the `ConsumerProcessingIT` not-found test failed;
+- verification ignored: the forged-notification test failed;
+- identity recheck removed: the parked-identity test failed.
+
+The generated privilege probe was run once against a throwaway `ledgerflow-probecheck` container (PostgreSQL 18.7,
+no published port, V1 to V9 applied). It reported `[]`, and after three grants it reported exactly those three. The
+container was removed. V9 was corrected and re-pinned; V1 to V8 are byte-identical to 6b71cf5.
+
+**Verification after the corrections (2026-12-20)**
+- Full `./mvnw -B clean verify`: BUILD SUCCESS in 15:51 min, 839 tests, 0 failures, 0 errors, 0 skipped (domain 118;
+  events 27 + 12; persistence 20 + 397; worker 53 + 53; api 31 + 128, surefire + failsafe). That is 834 before the
+  corrections plus 5 new tests: `FailureCategoryTest` +1, `ReconciliationConsumerTest` +1, `ConsumerRetryParkingIT`
+  +3 (13 in all). It includes `ParkingIT` (5), `AsynchronousPipelineIT` (2) and every 2D.0/2D.1 worker IT.
+- Python: LedgerSim 85 tests OK; LedgerBench 50 tests OK.
+
+**Known limitations** (ADR-0019, "Consequences and limitations")
+- An infrastructure failure, or a failure before verification, still blocks its partition indefinitely. This is
+  deliberate.
+- Parked notifications are not retried; their payments are recovered by the sweeper (retrying parked notifications
+  is 2E.1).
+- Parking is tracked per coordinates.
+- Classification uses exception types and SQLSTATEs.
+- Each delivery now makes one extra lookup. Its cost has not been measured.
+
 ### 2D.1: bounded partition scheduler (2026-12-20), accepted with review corrections
 
 Built from approved commit a8a9533. Provisionally approved at review subject to three corrections (below); they were

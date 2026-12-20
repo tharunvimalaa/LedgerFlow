@@ -406,7 +406,12 @@ class ConsumerProcessingIT extends PostgresTestSupport {
 
         InvoiceCreated nothing = InvoiceCreated.of(a, UUID.randomUUID(), real.recordHash(), new SourceRef("billing", "x"),
                 T0);
-        Delivery none = delivery(nothing.type().topic(), EventCodec.keyBytes(nothing), EventCodec.serialize(nothing), 3);
+        // 2E.0: the budget is the durable count of not-found attempts at these coordinates; a large in-memory
+        // delivery count (which also counts unrelated failures of the offset) does not use it up.
+        Delivery none = delivery(nothing.type().topic(), EventCodec.keyBytes(nothing), EventCodec.serialize(nothing), 99);
+        assertThatThrownBy(() -> p.process(none)).as("first durable attempt, whatever the in-memory count")
+                .isInstanceOf(NotificationProcessor.RecordNotVisibleException.class);
+        assertThatThrownBy(() -> p.process(none)).isInstanceOf(NotificationProcessor.RecordNotVisibleException.class);
         assertThat(p.process(none)).isEqualTo(new Quarantined(Reason.RECORD_NOT_FOUND, true));
 
         assertThat(financialSnapshot(a)).isEqualTo(beforeA);
@@ -451,7 +456,10 @@ class ConsumerProcessingIT extends PostgresTestSupport {
         PaymentReceived forgedEventConflict = PaymentReceived.of(t, eventConflict.conflictId(),
                 forgedConflict.recordHash(), forgedConflict.payment(), "evt-pay-1", forgedConflict.invoice(), T0);
         Delivery d = delivery(forgedEventConflict.type().topic(), EventCodec.keyBytes(forgedEventConflict),
-                EventCodec.serialize(forgedEventConflict), 3);
+                EventCodec.serialize(forgedEventConflict), 1);
+        for (int attempt = 1; attempt < 3; attempt++) {                   // the durable not-found budget is 3
+            assertThatThrownBy(() -> p.process(d)).isInstanceOf(NotificationProcessor.RecordNotVisibleException.class);
+        }
         assertThat(p.process(d)).isEqualTo(new Quarantined(Reason.RECORD_NOT_FOUND, true));
 
         assertThat(financialSnapshot(t)).isEqualTo(before);

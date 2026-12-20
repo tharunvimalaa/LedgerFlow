@@ -352,6 +352,32 @@ class ReconciliationConsumerTest {
     }
 
     @Test
+    void aParkedResultAlsoReVerifiesTheIncarnationBeforeAnythingIsCommittedPastIt() {
+        // 2E.0 (ADR-0019): a parked notification is acknowledged without its work, like a quarantined one, so the
+        // same identity check runs before its offset is committed.
+        mock.append(P0, 0, 1);
+        script.put(1L, d -> {
+            if (d.topicId().equals(INCARNATION_A)) {
+                ids.put(TOPIC, INCARNATION_B);
+            }
+            return new NotificationProcessor.Parked(dev.ledgerflow.persistence.FailureCategory.PROCESSING_FAILED, 5,
+                    true);
+        });
+        start();
+        await("re-read", () -> deliveries.size() == 4);
+        await("committed", () -> mock.committedNow(P0).map(OffsetAndMetadata::offset).orElse(-1L) == 2);
+        assertThat(deliveries).extracting(Delivery::offset, Delivery::topicId).containsExactly(
+                org.assertj.core.groups.Tuple.tuple(0L, INCARNATION_A), org.assertj.core.groups.Tuple.tuple(1L, INCARNATION_A),
+                org.assertj.core.groups.Tuple.tuple(0L, INCARNATION_B), org.assertj.core.groups.Tuple.tuple(1L, INCARNATION_B));
+        assertThat(mock.commits).as("nothing at or past the parked record committed under the old incarnation")
+                .filteredOn(c -> c.get(P0).metadata().equals(ReconciliationConsumer.metadata(INCARNATION_A)))
+                .allSatisfy(c -> assertThat(c.get(P0).offset()).isEqualTo(1));
+        assertThat(mock.commits.getLast().get(P0))
+                .isEqualTo(new OffsetAndMetadata(2, ReconciliationConsumer.metadata(INCARNATION_B)));
+        assertThat(stats.snapshot().identityChanges()).isEqualTo(1);
+    }
+
+    @Test
     void anOffsetCommittedForAnotherIncarnationIsNotTrustedAndTheTopicIsReadFromItsBeginning() {
         ids.put(TOPIC, INCARNATION_B);
         mock.append(P0, 0, 1, 2, 3);

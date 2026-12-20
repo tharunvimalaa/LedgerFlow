@@ -85,6 +85,7 @@ class ConsumerSchedulingTest {
     private final Map<String, Gate> gates = new ConcurrentHashMap<>();
     private final Map<String, RuntimeException> failures = new ConcurrentHashMap<>();
     private final Map<String, Error> errors = new ConcurrentHashMap<>();
+    private final Map<String, NotificationProcessor.Result> results = new ConcurrentHashMap<>();
     private final WorkerStats stats = new WorkerStats();
     private final AtomicReference<Throwable> unexpectedExit = new AtomicReference<>();
     private ReconciliationConsumer consumer;
@@ -134,7 +135,7 @@ class ConsumerSchedulingTest {
             if (e != null) {
                 throw e;
             }
-            return COMPLETED;
+            return results.getOrDefault(k, COMPLETED);
         }, topic -> Optional.of(INCARNATION), settings, stats, (c, e) -> unexpectedExit.set(e == null ? new Error() : e),
                 ReconciliationConsumer.Faults.NONE);
         thread = Thread.ofPlatform().name("unit-scheduler").start(consumer);
@@ -400,6 +401,22 @@ class ConsumerSchedulingTest {
                     .as("refused records fetched again: every record of %s once, in order", tp).isSorted()
                     .doesNotHaveDuplicates().hasSize(tp.equals(P0) ? 40 : 20);
         }
+    }
+
+    // ---- parking (2E.0) ----------------------------------------------------------------------------------------
+
+    @Test
+    void aParkedRecordIsAcknowledgedLikeAnyResultAndTheRecordsAfterItProceed() {
+        mock.append(P0, 0, 1, 2, 3);
+        results.put(key(P0, 1), new NotificationProcessor.Parked(dev.ledgerflow.persistence.FailureCategory
+                .PROCESSING_FAILED, 3, true));
+        start(quick(2), P0);
+        await("past the parked record", () -> mock.committedOffset(P0) == 4);
+        assertThat(deliveries).extracting(Delivery::offset).containsExactly(0L, 1L, 2L, 3L);
+        WorkerStats.Snapshot s = stats.snapshot();
+        assertThat(s.parked()).isEqualTo(1);
+        assertThat(s.completed()).isEqualTo(3);
+        assertThat(s.failures()).isZero();
     }
 
     // ---- commits -----------------------------------------------------------------------------------------------

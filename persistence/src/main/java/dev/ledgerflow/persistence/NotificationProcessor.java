@@ -61,11 +61,39 @@ import org.springframework.transaction.support.TransactionTemplate;
  *
  * <p>Any exception means: not done, do not acknowledge, retry later. Quarantine is the only way a record is
  * acknowledged without its work, and it is committed before this returns.
+ *
+ * <p><b>Failures (Stage 2E.0, ADR-0019).</b> A failed attempt of a parsed notification is recorded durably first
+ * (V9: the record's raw bytes once, then one numbered attempt with its {@link FailureCategory}), and the decision
+ * uses the durable count of the failure's own category, so it survives restarts and rebalances.
+ * {@link FailureCategory#INFRASTRUCTURE} and {@link FailureCategory#VERIFICATION_FAILED} (a failure before the
+ * notification was verified, including a failed quarantine write) are retried for as long as they last and never
+ * parked. {@link FailureCategory#RECORD_NOT_FOUND} is quarantined after {@link Limits#notFoundAttempts()}. {@link FailureCategory#WAKE_INCOMPLETE} and
+ * {@link FailureCategory#PROCESSING_FAILED} are <b>parked</b> after their budgets: one committed row, and only then
+ * {@link Parked} is returned and the offset may be acknowledged. Parking writes no marker and changes no financial
+ * row: the payment or invoice keeps its durable pending state for the recovery sweeper. If the evidence or the parking
+ * row cannot be written (PostgreSQL unavailable, privileges), the original failure is thrown: not acknowledged.
+ * Failure evidence at the delivery's coordinates is looked up before anything else: a different record there (exact
+ * bytes) is a collision, and a parked one delivered again is returned as parked, without another attempt.
  */
 public class NotificationProcessor {
 
-    /** Bounds of one notification's processing. */
-    public record Limits(int notFoundAttempts, int wakeBatch, int maxWakeRounds) {
+    /**
+     * Bounds of one notification's processing. {@code notFoundAttempts}, {@code wakeAttempts} and
+     * {@code processingAttempts} are durable budgets (attempts stored in V9, whichever process made them) for
+     * {@link FailureCategory#RECORD_NOT_FOUND}, {@link FailureCategory#WAKE_INCOMPLETE} and
+     * {@link FailureCategory#PROCESSING_FAILED}.
+     */
+    public record Limits(int notFoundAttempts, int wakeBatch, int maxWakeRounds, int wakeAttempts,
+                         int processingAttempts) {
+
+        public static final int DEFAULT_WAKE_ATTEMPTS = 10;
+        public static final int DEFAULT_PROCESSING_ATTEMPTS = 5;
+
+        /** The 2C.0 bounds, with the default parking budgets. */
+        public Limits(int notFoundAttempts, int wakeBatch, int maxWakeRounds) {
+            this(notFoundAttempts, wakeBatch, maxWakeRounds, DEFAULT_WAKE_ATTEMPTS, DEFAULT_PROCESSING_ATTEMPTS);
+        }
+
         public Limits {
             if (notFoundAttempts < 1 || notFoundAttempts > 100) {
                 throw new IllegalArgumentException("notFoundAttempts must be between 1 and 100");
@@ -76,6 +104,23 @@ public class NotificationProcessor {
             if (maxWakeRounds < 1 || maxWakeRounds > 100) {
                 throw new IllegalArgumentException("maxWakeRounds must be between 1 and 100");
             }
+            if (wakeAttempts < 1 || wakeAttempts > 100) {
+                throw new IllegalArgumentException("wakeAttempts must be between 1 and 100");
+            }
+            if (processingAttempts < 1 || processingAttempts > 100) {
+                throw new IllegalArgumentException("processingAttempts must be between 1 and 100");
+            }
+        }
+
+        /** The durable budget of a parkable category. */
+        int budget(FailureCategory category) {
+            return switch (category) {
+                case WAKE_INCOMPLETE -> wakeAttempts;
+                case PROCESSING_FAILED -> processingAttempts;
+                case RECORD_NOT_FOUND -> notFoundAttempts;
+                case INFRASTRUCTURE, VERIFICATION_FAILED ->
+                        throw new IllegalArgumentException(category + " failures have no budget");
+            };
         }
 
         public static Limits defaults() {
@@ -86,7 +131,8 @@ public class NotificationProcessor {
     /**
      * One Kafka record as received. {@code topicId} is the Kafka id of the topic incarnation the consumer verified
      * for the assignment that delivered it (ADR-0017): required, so nothing can be quarantined without a known
-     * incarnation. {@code attempt} counts deliveries of this offset to this consumer in this assignment, from 1.
+     * incarnation. {@code attempt} counts deliveries of this offset to this consumer in this assignment, from 1: kept
+     * as evidence, and never trusted alone (the durable count of V9 decides, ADR-0019).
      */
     public record Delivery(String topic, UUID topicId, int partition, long offset, byte[] key, byte[] value,
                            int attempt) {
@@ -100,7 +146,7 @@ public class NotificationProcessor {
     }
 
     /** What happened. Every result may be acknowledged; an exception may not. */
-    public sealed interface Result permits Completed, AlreadyComplete, Quarantined {
+    public sealed interface Result permits Completed, AlreadyComplete, Quarantined, Parked {
     }
 
     /** The work was done now and its marker committed with it. */
@@ -115,6 +161,14 @@ public class NotificationProcessor {
     public record Quarantined(Reason reason, boolean newlyRecorded) implements Result {
     }
 
+    /**
+     * The notification failed {@code attempts} times (durably counted) and is parked: its parking row is committed
+     * ({@code newlyParked} false when it was parked already, a redelivery). It is <b>not</b> processed: no marker, no
+     * financial effect. The offset may be acknowledged.
+     */
+    public record Parked(FailureCategory category, int attempts, boolean newlyParked) implements Result {
+    }
+
     /** The named record is not visible (yet). Retryable until the attempts are used up. */
     public static final class RecordNotVisibleException extends RuntimeException {
         private static final long serialVersionUID = 1L;
@@ -127,9 +181,16 @@ public class NotificationProcessor {
     /** An invoice's wake-up did not finish in this attempt; what it did is committed, the rest is retried. */
     public static final class WakeIncompleteException extends RuntimeException {
         private static final long serialVersionUID = 1L;
+        private final boolean environmental;
 
-        WakeIncompleteException(String message) {
+        WakeIncompleteException(String message, boolean environmental) {
             super(message);
+            this.environmental = environmental;
+        }
+
+        /** True if every waiting payment that failed did so for an environmental reason (infrastructure). */
+        public boolean environmental() {
+            return environmental;
         }
     }
 
@@ -140,6 +201,7 @@ public class NotificationProcessor {
     private final ReconciliationService reconciliation;
     private final ProcessedEventRepository processed;
     private final QuarantineRepository quarantine;
+    private final ConsumerFailureRepository failures;
 
     public NotificationProcessor(String group, PlatformTransactionManager transactions, JdbcClient jdbc, Clock clock,
                                  Limits limits) {
@@ -157,6 +219,7 @@ public class NotificationProcessor {
         this.reconciliation = Objects.requireNonNull(reconciliation, "reconciliation");
         this.processed = new ProcessedEventRepository(jdbc);
         this.quarantine = new QuarantineRepository(jdbc);
+        this.failures = new ConsumerFailureRepository(jdbc);
     }
 
     public String group() {
@@ -167,6 +230,16 @@ public class NotificationProcessor {
         Objects.requireNonNull(d, "delivery");
         if (TransactionSynchronizationManager.isActualTransactionActive()) {
             throw new IllegalStateException("NotificationProcessor owns its transactions; do not call it inside another");
+        }
+        // Failure evidence at these coordinates (ADR-0019): checked first, before parsing, processing or quarantine,
+        // so a different record (exact bytes, nullness included) at coordinates with a failure history is a
+        // collision whether it would succeed, fail or be quarantined. A parked one (a redelivery) is not attempted
+        // again.
+        Optional<ConsumerFailureRepository.Evidence> evidence = failures.findEvidence(group, d.topic(), d.topicId(),
+                d.partition(), d.offset(), d.key(), d.value());
+        if (evidence.isPresent() && evidence.get().parked().isPresent()) {
+            ConsumerFailureRepository.Parked parked = evidence.get().parked().get();
+            return new Parked(parked.category(), parked.attempts(), false);
         }
         Optional<EventType> expected = Arrays.stream(EventType.values()).filter(t -> t.topic().equals(d.topic())).findFirst();
         if (expected.isEmpty()) {
@@ -181,24 +254,113 @@ public class NotificationProcessor {
             return quarantine(d, Reason.of(e.reason()), "event contract violation " + e.reason()
                     + "; parser message not stored, see record_key/record_value", null);
         }
-        return switch (event) {
-            case InvoiceCreated invoice -> onInvoice(d, invoice);
-            case PaymentReceived payment -> onPayment(d, payment);
-        };
+        Verification verification = new Verification();
+        try {
+            return switch (event) {
+                case InvoiceCreated invoice -> onInvoice(d, invoice, verification);
+                case PaymentReceived payment -> onPayment(d, payment, verification);
+            };
+        } catch (QuarantineRepository.CollisionException e) {
+            throw e;                                      // fail closed (ADR-0015 6.1): never counted, never parked
+        } catch (RuntimeException e) {
+            return failed(d, event, verification, e);
+        }
+    }
+
+    /**
+     * Whether this attempt verified the notification against PostgreSQL: the record exists in the tenant, the message
+     * matches it and it is eligible. Set only after verification and any quarantine of it have completed, so a
+     * failure while reading, comparing or quarantining is never a business failure (never parked).
+     */
+    private static final class Verification {
+        boolean verified;
+    }
+
+    // ---- failures (2E.0) --------------------------------------------------------------------------------------
+
+    /**
+     * Records the failed attempt durably, then retries (throws {@code failure}), quarantines or parks by the durable
+     * count. If the evidence cannot be written, {@code failure} is thrown with the write's failure suppressed.
+     */
+    private Result failed(Delivery d, LedgerEvent event, Verification verification, RuntimeException failure) {
+        FailureCategory category = FailureCategory.of(failure, verification.verified);
+        String detail = attemptDetail(category, failure);
+        UUID recordId;
+        ConsumerFailureRepository.Counts counts;
+        try {
+            recordId = failures.recordFailure(group, d.topic(), d.topicId(), d.partition(), d.offset(), d.key(),
+                    d.value(), event);
+            counts = failures.recordAttempt(recordId, category, TransientFailures.sqlState(failure), detail,
+                    d.attempt());
+        } catch (QuarantineRepository.CollisionException collision) {
+            collision.addSuppressed(failure);
+            throw collision;
+        } catch (RuntimeException evidence) {
+            failure.addSuppressed(evidence);
+            throw failure;                                // nothing durable: not acknowledged
+        }
+        switch (category) {
+            case INFRASTRUCTURE, VERIFICATION_FAILED -> throw failure;
+            case RECORD_NOT_FOUND -> {
+                // The durable count of this category only: neither other categories' attempts nor the consumer's
+                // in-memory delivery count (which counts every failure of the offset) can use up this budget.
+                int attempts = counts.inCategory();
+                if (attempts < limits.notFoundAttempts()) {
+                    throw failure;
+                }
+                return quarantine(d, Reason.RECORD_NOT_FOUND, "no " + (event instanceof InvoiceCreated ? "invoice"
+                        : "payment delivery") + " " + event.recordId() + " in tenant " + event.tenantId() + " after "
+                        + attempts + " attempts", event);
+            }
+            case WAKE_INCOMPLETE, PROCESSING_FAILED -> {
+                if (counts.inCategory() < limits.budget(category)) {
+                    throw failure;
+                }
+                if (!verification.verified) {             // the category requires it; never park a claim
+                    throw new IllegalStateException("unverified notification classified " + category, failure);
+                }
+                // An attempt whose outcome looked failed may have committed (a lost commit acknowledgment): a
+                // complete notification is never parked. The event id is verified (it matched the stored record),
+                // so the marker found is this notification's own.
+                if (processed.find(group, event.eventId()).isPresent()) {
+                    return new AlreadyComplete(event.type(), event.eventId());
+                }
+                ConsumerFailureRepository.ParkResult parked;
+                try {
+                    parked = failures.park(recordId, category, event.eventId(),
+                            "parked after " + counts.total() + " attempts; last: " + detail);
+                } catch (RuntimeException parking) {
+                    failure.addSuppressed(parking);
+                    throw failure;                        // not parked: not acknowledged
+                }
+                return new Parked(parked.parked().category(), parked.parked().attempts(), parked.newlyParked());
+            }
+            default -> throw new IllegalStateException("unknown category " + category);
+        }
+    }
+
+    /** A fixed template over verified tokens: this processor's own messages, or the failure's type and SQLSTATE. */
+    private static String attemptDetail(FailureCategory category, RuntimeException failure) {
+        if (failure instanceof RecordNotVisibleException || failure instanceof WakeIncompleteException) {
+            return category + ": " + failure.getMessage();
+        }
+        String state = TransientFailures.sqlState(failure);
+        return category + ": " + failure.getClass().getSimpleName() + (state == null ? "" : ", sqlState " + state);
     }
 
     // ---- invoice.created --------------------------------------------------------------------------------------
 
-    private Result onInvoice(Delivery d, InvoiceCreated message) {
+    private Result onInvoice(Delivery d, InvoiceCreated message, Verification verification) {
         Optional<InvoiceCreated> stored = storedInvoice(message.tenantId(), message.recordId());
         if (stored.isEmpty()) {
-            return notVisible(d, message, "invoice");
+            throw notVisible(d, message, "invoice");
         }
         List<String> differences = differences(message, stored.get());
         if (!differences.isEmpty()) {
             return quarantine(d, Reason.RECORD_MISMATCH, "invoice " + message.recordId() + " differs from the message: "
                     + String.join(", ", differences), message);
         }
+        verification.verified = true;
         if (processed.find(group, message.eventId()).isPresent()) {
             return new AlreadyComplete(message.type(), message.eventId());
         }
@@ -209,14 +371,16 @@ public class NotificationProcessor {
                     reconciliation.reconcileAwaiting(message.tenantId(), reference, limits.wakeBatch());
             if (!woken.failures().isEmpty()) {
                 ReconciliationService.Failure first = woken.failures().getFirst();
+                boolean environmental = woken.failures().stream()
+                        .allMatch(f -> f.retryable() || FailureCategory.environmentalSqlState(f.sqlState()));
                 throw new WakeIncompleteException(woken.failures().size() + " waiting payment(s) failed, first "
-                        + first.paymentId() + " (" + first.kind() + ", sqlState " + first.sqlState() + ")");
+                        + first.paymentId() + " (" + first.kind() + ", sqlState " + first.sqlState() + ")", environmental);
             }
             drained = !woken.limitReached();
         }
         if (!drained) {
             throw new WakeIncompleteException("more than " + limits.maxWakeRounds() * limits.wakeBatch()
-                    + " waiting payments; continuing on redelivery");
+                    + " waiting payments; continuing on redelivery", false);
         }
         ProcessedEventRepository.Marker marker = marker(d, message, "WAKE_COMPLETE");
         tx.executeWithoutResult(s -> processed.insertIfAbsent(marker));   // V7: refused while any payment waits
@@ -225,10 +389,10 @@ public class NotificationProcessor {
 
     // ---- payment.received -------------------------------------------------------------------------------------
 
-    private Result onPayment(Delivery d, PaymentReceived message) {
+    private Result onPayment(Delivery d, PaymentReceived message, Verification verification) {
         Optional<StoredDelivery> stored = storedDelivery(message.tenantId(), message.recordId());
         if (stored.isEmpty()) {
-            return notVisible(d, message, "payment delivery");
+            throw notVisible(d, message, "payment delivery");
         }
         List<String> differences = differences(message, stored.get().notification());
         if (!differences.isEmpty()) {
@@ -240,6 +404,7 @@ public class NotificationProcessor {
             return quarantine(d, Reason.RECORD_NOT_ELIGIBLE, "payment delivery " + message.recordId() + " is " + status
                     + "; only accepted or duplicate deliveries may trigger reconciliation", message);
         }
+        verification.verified = true;
         if (processed.find(group, message.eventId()).isPresent()) {
             return new AlreadyComplete(message.type(), message.eventId());
         }
@@ -341,13 +506,10 @@ public class NotificationProcessor {
         return out;
     }
 
-    private Result notVisible(Delivery d, LedgerEvent message, String what) {
-        String detail = "no " + what + " " + message.recordId() + " in tenant " + message.tenantId();
-        if (d.attempt() < limits.notFoundAttempts()) {
-            throw new RecordNotVisibleException(detail + " (attempt " + d.attempt() + " of "
-                    + limits.notFoundAttempts() + ")");
-        }
-        return quarantine(d, Reason.RECORD_NOT_FOUND, detail + " after " + d.attempt() + " attempts", message);
+    /** The record is not visible in the message's tenant: a failure the durable not-found budget decides on. */
+    private RecordNotVisibleException notVisible(Delivery d, LedgerEvent message, String what) {
+        return new RecordNotVisibleException("no " + what + " " + message.recordId() + " in tenant "
+                + message.tenantId() + " (delivery attempt " + d.attempt() + ")");
     }
 
     // ---- writes -------------------------------------------------------------------------------------------------
