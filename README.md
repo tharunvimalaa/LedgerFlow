@@ -4,7 +4,7 @@ An open-source, self-hosted financial reconciliation engine prototype. It import
 and payment events, matches transactions, explains discrepancies and keeps an auditable,
 balanced ledger despite duplicates, delays and worker failures.
 
-> **Status: Stage 1 complete (correct synchronous MVP and its baseline benchmark, 1A to 1H.1). Stage 2 not started.** Invoices, idempotent payment
+> **Status: Stage 1 complete (correct synchronous MVP and its baseline benchmark, 1A to 1H.1). Stage 2A (Kafka foundation and event contracts) is complete; no financial service uses Kafka yet.** Invoices, idempotent payment
 > ingestion, exact reconciliation and a double-entry ledger are reachable over a local REST API
 > ([`docs/api/`](docs/api/README.md)). This is a synthetic-data engineering prototype, not a real-money processor, accounting product or compliance guarantee.
 > The API has no authentication and binds to `127.0.0.1` only.
@@ -63,12 +63,31 @@ The API connects as the restricted `ledgerflow_runtime` role and migrates as
 Resetting local data is destructive: `docker compose -f infra/compose.yaml down -v` deletes the
 `ledgerflow-pgdata` volume. Only disposable synthetic data should ever be in it.
 
+### Kafka (optional, Stage 2A)
+
+Kafka is in the `distributed` Compose profile and is **not** needed by the API or by any current test except `events/`.
+
+```bash
+infra/kafka-up.sh        # starts Kafka, then exits non-zero unless the kafka-init step exited 0 (topics created)
+docker compose -f infra/compose.yaml --profile distributed stop kafka kafka-init   # stop; the volume keeps messages
+```
+
+One Apache Kafka 4.4.0 broker (KRaft, combined controller and broker) on `127.0.0.1:59092`
+(`LEDGERFLOW_KAFKA_PORT` overrides), limited to 1 CPU / 1 GiB. **A single broker is not highly available**:
+it is a local development setup, PLAINTEXT, no authentication. Topics `ledger.invoice.v1` and
+`ledger.payment.v1` have 8 partitions and time/size retention. Retention is **not a disk quota**: Kafka deletes only closed
+segments, on a periodic check, so the volume can exceed the configured sizes; the Docker volume has no hard limit. Contracts: [`docs/data-contracts.md`](docs/data-contracts.md);
+decision and reliability settings: [ADR-0013](docs/decisions/0013-kafka-and-event-contracts.md).
+To discard only Kafka's data, stop Kafka and run `docker volume rm ledgerflow-kafkadata`. Do **not** use
+`down -v` for this: it also deletes `ledgerflow-pgdata`.
+
 ## Modules
 
 | Module | Purpose |
 |---|---|
 | `domain/` | Pure Java domain model and invariants (`Money` in exact minor units). No Spring, no JDBC. |
 | `persistence/` | Flyway migrations and explicit JDBC code. No ORM. |
+| `events/` | Stage 2A: versioned Kafka event contracts, partition keys, topic specification and client reliability settings. Independent of PostgreSQL; nothing publishes yet. |
 | `api/` | Spring Boot 4 HTTP service: `/v1` REST API ([OpenAPI](docs/api/openapi.yaml)), `/actuator/health`, `/actuator/prometheus`. |
 | `ledgersim/` | Python standard-library dataset generator and replay CLI: deterministic synthetic workloads with independent ground truth ([README](ledgersim/README.md)). |
 | `benchmarks/` | LedgerBench: open-loop benchmark harness and the 1H.1 trial runner ([README](benchmarks/README.md), [method](docs/benchmarking.md)). |
@@ -80,7 +99,7 @@ Resetting local data is destructive: `docker compose -f infra/compose.yaml down 
 ## Pinned versions
 
 Spring Boot 4.2.1 (Spring Framework 7.1.1) · PostgreSQL 18.7 (`postgres:18.7-trixie`) ·
-Flyway 12.11.0 · PostgreSQL JDBC 42.7.15 · HikariCP 7.1.0 · Testcontainers 2.0.5 · JUnit 6.1.3 ·
+Apache Kafka 4.4.0 (`apache/kafka:4.4.0`, clients 4.4.0 managed by Spring Boot) · Flyway 12.11.0 · PostgreSQL JDBC 42.7.15 · HikariCP 7.1.0 · Testcontainers 2.0.5 · JUnit 6.1.3 ·
 AssertJ 3.27.7 · Maven 3.10.3 (wrapper 3.3.4). Library versions come from the Spring Boot parent.
 See [ADR-0001](docs/decisions/0001-stack-build-and-versions.md).
 

@@ -11,6 +11,8 @@ Synthetic data only. Everything here runs locally or in CI; none of it touches t
 | `persistence` / `api` unit tests (`*Test`) | surefire | JDK 25 | failure classification, subprocess bounds |
 | `*IT` integration tests | failsafe | JDK 25, **Docker** | schema, constraints, posting, ingestion, reconciliation, concurrency, REST API, audits |
 | `LedgerSimFixtureIT` and `FinancialValidationIT` | failsafe | Docker, **python3** | dataset replay through the real API, retry recovery, independent validation |
+| `events` unit tests (`*Test`) | surefire | JDK 25 | event codec and rejection reasons, golden vectors, partition keys, client settings, Compose/ADR drift, documented examples |
+| `events` Kafka integration tests (`*IT`) | failsafe | Docker | disposable Kafka (Testcontainers `apache/kafka`): readiness, topic spec, publish/receive, routing, consumer groups, redelivery, invalid contracts, broker restart. No PostgreSQL |
 | LedgerSim unit tests | `unittest` | Python 3.14 | generator, oracle, replay client and retry accounting |
 | LedgerBench unit tests (`benchmarks/tests`) | `unittest` | Python 3.14 | open-loop scheduling, latency accounting, coordinated omission, shedding, deadlines, worker failure, backlog, guard negatives, verdicts, cleanup safety; no Docker |
 

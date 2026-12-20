@@ -1,6 +1,6 @@
 # LedgerFlow architecture
 
-Status: Stage 1C (approved). This describes the target shape and what exists today. The blueprint
+Status: Stage 2A (accepted). This describes the target shape and what exists today. The blueprint
 (`LedgerFlow-Blueprint.md`, sections 3 to 5) is the detailed source.
 
 ## Shape: modular monolith first
@@ -34,6 +34,35 @@ flowchart TD
 
 Correctness never depends on the broker: duplicate prevention lives in PostgreSQL unique keys and
 atomic writes (outbox + idempotent consumer). Kafka delivery is at-least-once.
+
+## Stage 2A: Kafka and event contracts (at review)
+
+2A adds the transport foundation only. No financial service publishes or consumes yet: ingestion and reconciliation
+behave exactly as in Stage 1, migrations V1 to V5 and the live database are untouched (ADR-0013).
+
+```
+infra/compose.yaml --profile distributed
+  kafka       apache/kafka:4.4.0, KRaft combined broker+controller, 127.0.0.1:59092, 1 CPU / 1 GiB, volume ledgerflow-kafkadata
+  kafka-init  one-shot: creates ledger.invoice.v1 and ledger.payment.v1 (8 partitions, RF 1, 7 d / 64 MiB per partition)
+
+events/ (new module: domain + kafka-clients + Jackson 3; no persistence, no api)
+  LedgerEvent = InvoiceCreated | PaymentReceived      notifications: ids and hashes of PostgreSQL records, no amounts
+  EventCodec     strict, deterministic JSON; 11 permanent rejection reasons; version read first
+  PartitionKeys  tenant/source/ref; LedgerTopics (explicit spec); KafkaClientConfigs (acks=all, idempotent, manual commit)
+  TopicProvisioner  idempotent create + verify
+```
+
+```mermaid
+flowchart LR
+  P[(PostgreSQL: authoritative record)] -. 2B outbox, not built .-> K1[ledger.invoice.v1]
+  P -. 2B outbox, not built .-> K2[ledger.payment.v1]
+  K1 --> W[2C workers: group ledgerflow.reconciliation.v1]
+  K2 --> W
+  W -->|re-read record, idempotent transaction, then commit offset| P
+```
+
+Kafka is at-least-once and unordered across topics; correctness stays in PostgreSQL unique keys and atomic
+transactions. A single broker is not highly available. Contracts: [`data-contracts.md`](data-contracts.md).
 
 ## What exists now (Stage 1F, at review)
 

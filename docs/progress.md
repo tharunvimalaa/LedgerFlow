@@ -1,10 +1,107 @@
 # LedgerFlow progress log
 
+## Stage 2: distributed workers (started 2026-12-19)
+
+### 2A: Kafka foundation and event contracts (2026-12-19), approved with four corrections (applied)
+
+Committed locally after the corrections; not pushed. No outbox, no change to ingestion or reconciliation, no migration (V1 to V5 untouched;
+`persistence/` has no diff; the live database still reports Flyway version 5), no live-database write, no API change.
+The synchronous baseline (`docs/benchmark-report-1h1.md`) is untouched and no benchmark was run. Decision record:
+[ADR-0013](decisions/0013-kafka-and-event-contracts.md). Contracts: [`data-contracts.md`](data-contracts.md).
+
+**Done**
+- **Version check.** The Apache downloads page lists Kafka 4.4.0 (released 2026-10-22), 4.3.2 and 4.2.2 as supported.
+  Spring Boot 4.2.1 manages `kafka-clients` 4.4.0 and `spring-kafka` 4.2.1, so the broker is **`apache/kafka:4.4.0`**.
+  The manifest lists amd64 and arm64; the pulled image is arm64 (digest `sha256:833b867a...f777e0f`, 707 MB). KRaft combined
+  broker+controller, no ZooKeeper. Apache's KRaft docs say combined mode is for development, not critical deployments.
+- **Compose.** Profile `distributed`: `ledgerflow-kafka` (1 CPU, 1 GiB, heap 256 to 512 MiB, volume `ledgerflow-kafkadata`) and
+  one-shot `ledgerflow-kafka-init`. Host port `127.0.0.1:59092` (free beforehand; `LEDGERFLOW_KAFKA_PORT` overrides), every
+  published port loopback-only. The `postgres` service block is unchanged; starting Kafka left `ledgerflow-postgres` (same
+  container id and start time, healthy). No other container was touched; Docker Desktop allocation unchanged.
+  Measured idle: about 351 MiB resident, 1.8 % CPU. `kafka-init` exited 0 and is idempotent (re-run created nothing).
+  Kafka was **stopped** after verification (`docker compose -f infra/compose.yaml --profile distributed stop kafka kafka-init`);
+  its volume remains.
+- **New module `events/`** (domain + kafka-clients + Jackson 3; no PostgreSQL, no financial code): `LedgerEvent`
+  (`InvoiceCreated`, `PaymentReceived`), strict deterministic `EventCodec`, `PartitionKeys`, `LedgerTopics`,
+  `KafkaClientConfigs`, `TopicProvisioner`. Messages are notifications of PostgreSQL records (ids, source-qualified
+  references, `record.hash`), with no amounts or balances.
+- **Reliability.** Topics `ledger.invoice.v1`, `ledger.payment.v1`: 8 partitions, RF 1, 7 days and 64 MiB per partition
+  (about 1 GiB worst case), 16 MiB segments, 4096-byte messages, auto-create off. Producer `acks=all`, idempotent;
+  consumer manual commit, `earliest`, classic protocol; future group `ledgerflow.reconciliation.v1`; acknowledgment
+  contract, retention and replay documented. The documentation states plainly that one broker is not highly available.
+
+**Verification** (JDK 25, Docker Desktop, Apple M3; every Kafka test uses a disposable Testcontainers broker)
+
+| Check | Result |
+|---|---|
+| `./mvnw -B clean verify` (all modules) | BUILD SUCCESS: domain 118; persistence 5 unit + 311 IT; **events 21 unit + 12 IT**; api 31 unit + 112 IT; 0 failures, 0 skipped |
+| LedgerSim unit tests | 76 OK |
+| LedgerBench unit tests | 47 OK |
+| Broker readiness, KRaft roles, auto-create off, topic spec, drift detection, size bound (`KafkaBrokerIT`) | 5 pass |
+| Publish and receive both types; routing (120 keys x 3 sends from two producers: partition equals `murmur2`, one partition per key, per-key order kept, all 8 partitions used); consumer group split (two members, disjoint, no duplicates) and a second group reading everything; manual-ack redelivery; 7 invalid messages (6 distinct reasons, including a wrong key) rejected without blocking the valid message behind them (`EventTransportIT`) | 6 pass |
+| Broker stop/start: messages, topic config and committed offsets persist; a producer open across the restart publishes again (`BrokerRestartIT`; the test asserts the container really restarted) | 1 pass (about 47 s) |
+| Codec, rejection reasons, golden vectors, key and partition functions, client settings (`EventCodecTest`, `KafkaClientConfigsTest`) | 17 pass |
+| Compose, `pom.xml` image and the Java topic spec cannot drift; docs examples parse (`EventsInfrastructureTest`) | 4 pass |
+
+The golden event id and digest in `GoldenValues` and the two documented examples were computed with an independent Python
+implementation of the canonical text, then compared with the Java output (they agree).
+
+**Problems found and fixed during 2A**
+- A flaky `UnknownTopicOrPartitionException` when describing a topic immediately after creating it (metadata lag). Fixed
+  in `TopicProvisioner.verify` with a bounded 10 s retry; the full suite passed afterwards.
+- A test bug (a valid event published under another event's key correctly failed `KEY_MISMATCH`), rewritten with payment
+  events that genuinely share a key.
+
+**Review corrections (all applied; ADR-0013 is now accepted)**
+1. **Timestamp.** `occurred_at` is replaced by `recorded_at` = the persisted `invoices.created_at` / `payment_ingest.received_at`
+   (microsecond precision). No commit time is claimed: both columns default to `now()`, the transaction start. A test rebuilds
+   notifications from the same stored values and gets identical bytes; sub-microsecond input is rejected.
+2. **Invoice references.** `PaymentReceived.invoice` is `InvoiceClaim`: absent (`null`), unqualified (`{"source":null,"ref":...}`,
+   preserved, never guessed) or qualified. Only a qualified claim routes by the invoice key; the others use the stable
+   payment key. Round-trip, partition-key (including a qualified source different from the payment's) and key-smuggling tests added.
+3. **Topic layout and operations.** `TopicProvisioner.checkLayout` verifies the replica count of every partition (unit-tested
+   with constructed descriptions, since one broker cannot produce a bad RF). Retention is documented as a deletion trigger,
+   not a disk quota, in the ADR, README, Compose and `LedgerTopics`. `infra/kafka-up.sh` starts Kafka and fails unless
+   `kafka-init` exited 0 (checked live, and with a stubbed failing `docker`, which exits 1).
+4. **Consumer contract.** Permanently invalid messages must be durably quarantined in PostgreSQL before the offset is
+   acknowledged; if that write fails, do not acknowledge. Future consumers must verify the record, tenant, hash, references
+   and `recorded_at` against PostgreSQL and never treat `payload_sha256` as authentication. Recorded in ADR-0013 and
+   `docs/data-contracts.md` ("Consumer requirements") for 2C to 2E; **nothing of that is implemented**.
+Golden vectors and the four documented examples were recomputed with the independent Python implementation.
+
+**Re-verification after the corrections** (`./mvnw -B clean verify`: BUILD SUCCESS; domain 118; persistence 5 + 311 IT;
+**events 27 unit + 12 IT**; api 31 + 112 IT; 0 failures, 0 skipped. LedgerSim 76 OK, LedgerBench 47 OK). `persistence/` has no
+diff (V1 to V5 untouched), no live-database access, Kafka stopped afterwards.
+
+**Known limitations and open points** (original list; the first bullet's field set is now approved)
+- Nothing publishes or consumes yet (2B outbox, 2C workers). The notification field set is a proposal; the owner should
+  confirm it, in particular carrying `record.hash` and the claimed invoice reference on `payment.received`.
+- Single broker, RF 1, PLAINTEXT, no ACLs: not highly available, not secure. Kafka does not fsync each message by default, so a
+  power loss can lose recently acknowledged notifications; the outbox and sweeper (2B/2C) are what make that harmless.
+- `payload_sha256` detects corruption, not forgery.
+- 4.4.0 is the newest minor (about two months old); 4.3.2 is the supported fallback.
+- `kafka-init` does not repair a hand-altered topic (`TopicProvisioner.verify` detects it).
+- `docker compose up --wait` returns once `kafka-init` has started, not finished, and `docker wait` exits 0 regardless of the code; use `infra/kafka-up.sh`, which checks the status.
+- CI has never run (no remote). The `maven` job picks up `events/` automatically and will pull `apache/kafka:4.4.0`
+  (amd64 manifest exists) but this is unverified.
+- Restart persistence is proven for a graceful stop/start of one broker with its filesystem kept, not for a kill or power loss.
+- No Kafka throughput or latency was measured, and none is claimed.
+
+**Commands**
+```bash
+export JAVA_HOME=$(/usr/libexec/java_home -v 25)
+./mvnw -B clean verify
+infra/kafka-up.sh
+docker compose -f infra/compose.yaml --profile distributed stop kafka kafka-init
+```
+
+Next: 2B (transactional outbox and publisher leases). **Not started.**
+
 ## Stage 1: LedgerCore synchronous baseline (started 2026-12-18), complete (2026-12-19)
 
 Stage 1 is complete: 1A to 1H.1 are approved and committed locally (nothing pushed). Exit criteria (blueprint section 9):
 the duplicate, conflict, race, out-of-order and cross-tenant tests and the independent ledger audit (1A to 1G); the 10K
-sample verified (1F, 1G); the benchmark baseline (1H.1). Stage 2 has not started.
+sample verified (1F, 1G); the benchmark baseline (1H.1). Stage 2 started with 2A (see above).
 
 ### Carried forward from Stage 1
 

@@ -2,8 +2,13 @@
 # Usage (from repo root):  docker compose -f infra/compose.yaml up -d --wait
 #
 # Ports bind to 127.0.0.1 only. Host port 55432 avoids clashing with other local
-# PostgreSQL instances (5432, Supabase 54322). Kafka, observability, analytics and
-# chaos profiles are added in later stages.
+# PostgreSQL instances (5432, Supabase 54322). Kafka is in the `distributed` profile (Stage 2A,
+# ADR-0013); observability, analytics and chaos profiles are added in later stages.
+#
+#   core (no profile)  PostgreSQL only. Unchanged by Stage 2A.
+#   distributed        one Kafka broker (KRaft) + a one-shot topic creator:
+#       infra/kafka-up.sh      (starts both, then FAILS unless kafka-init exited 0; plain `up --wait` does not check)
+#       docker compose -f infra/compose.yaml --profile distributed stop kafka   # keeps data
 name: ledgerflow
 
 services:
@@ -49,6 +54,99 @@ services:
         max-file: "3"
     restart: unless-stopped
 
+  # ---- profile: distributed (Stage 2A) --------------------------------------------------------------------
+  # ONE broker that is both KRaft controller and broker. It is NOT highly available: stopping it stops all
+  # messaging, and replication factor 1 means a lost volume loses the messages. Acceptable because Kafka only
+  # carries notifications; PostgreSQL holds every financial fact (ADR-0013). Image tag must equal
+  # ledgerflow.kafka.image in pom.xml (checked by EventsInfrastructureTest).
+  kafka:
+    profiles: ["distributed"]
+    image: apache/kafka:4.4.0
+    container_name: ledgerflow-kafka
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      CLUSTER_ID: MQQrT4QWTA6p5Cfg5UrkdA          # fixed id of this disposable local cluster
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      # INTERNAL: other containers (kafka:9092). EXTERNAL: the host, loopback only (see ports below).
+      KAFKA_LISTENERS: INTERNAL://:9092,CONTROLLER://:9093,EXTERNAL://:9094
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:9092,EXTERNAL://127.0.0.1:${LEDGERFLOW_KAFKA_PORT:-59092}
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      # Topics are created explicitly by kafka-init, never implicitly by a first produce.
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      # Single broker: every internal topic must have replication factor 1 or the broker cannot start them.
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_OFFSETS_TOPIC_NUM_PARTITIONS: 8
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      # Disk growth is limited by retention, NOT capped: Kafka deletes only closed segments on a periodic check, so the
+      # volume can exceed these sizes (ADR-0013). Small segments let retention act sooner; 7 days unless a topic overrides it.
+      KAFKA_LOG_SEGMENT_BYTES: 16777216
+      KAFKA_LOG_RETENTION_HOURS: 168
+      # Bounded memory inside the 1 GiB container limit (heap + page cache + metaspace headroom).
+      KAFKA_HEAP_OPTS: -Xms256m -Xmx512m
+    ports:
+      - "127.0.0.1:${LEDGERFLOW_KAFKA_PORT:-59092}:9094"
+    volumes:
+      - ledgerflow-kafkadata:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server kafka:9092 >/dev/null 2>&1"]
+      interval: 15s
+      timeout: 15s
+      retries: 10
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+          memory: 1g
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    restart: unless-stopped
+
+  # One-shot: creates the contract topics if absent and prints what the broker holds. Exits 0.
+  # Values repeat LedgerTopics (events module); EventsInfrastructureTest fails if they drift.
+  kafka-init:
+    profiles: ["distributed"]
+    image: apache/kafka:4.4.0
+    container_name: ledgerflow-kafka-init
+    depends_on:
+      kafka:
+        condition: service_healthy
+    restart: "no"
+    environment:
+      KAFKA_HEAP_OPTS: -Xms64m -Xmx128m
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        for topic in ledger.invoice.v1 ledger.payment.v1; do
+          /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists \
+            --topic "$$topic" --partitions 8 --replication-factor 1 \
+            --config cleanup.policy=delete \
+            --config retention.ms=604800000 \
+            --config retention.bytes=67108864 \
+            --config segment.bytes=16777216 \
+            --config max.message.bytes=4096 \
+            --config min.insync.replicas=1
+          /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --describe --topic "$$topic"
+        done
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256m
+
 volumes:
   ledgerflow-pgdata:
     name: ledgerflow-pgdata
+  ledgerflow-kafkadata:
+    name: ledgerflow-kafkadata
