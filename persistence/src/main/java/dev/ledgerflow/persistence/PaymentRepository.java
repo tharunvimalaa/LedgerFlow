@@ -171,6 +171,32 @@ public class PaymentRepository {
                 .list();
     }
 
+    /**
+     * Tenants that have at least one payment {@link #findPendingWork} would return, in tenant id order, strictly
+     * after {@code after} if given, at most {@code limit} (Stage 2C.1: the recovery sweeper's fair traversal). One
+     * bounded query over {@code tenants}; each tenant's check is a tenant-scoped lookup.
+     */
+    public List<TenantId> findTenantsWithPendingWork(TenantId after, int limit) {
+        return jdbc.sql("""
+                        SELECT t.id FROM tenants t
+                         WHERE (CAST(:first AS boolean) OR t.id > :after)
+                           AND EXISTS (SELECT 1 FROM payments p
+                                        WHERE p.tenant_id = t.id
+                                          AND (p.reconciliation_state = 'PENDING_EVALUATION'
+                                               OR (p.reconciliation_state = 'AWAITING_INVOICE'
+                                                   AND EXISTS (SELECT 1 FROM invoices i
+                                                                WHERE i.tenant_id = p.tenant_id
+                                                                  AND i.source = p.invoice_source
+                                                                  AND i.external_ref = p.invoice_ref))))
+                         ORDER BY t.id
+                         LIMIT :limit""")
+                .param("first", after == null)
+                .param("after", after == null ? "" : after.value())
+                .param("limit", limit)
+                .query((rs, n) -> TenantId.of(rs.getString(1)))
+                .list();
+    }
+
     /** Optimistic update of the mutable fields. Returns false if the version moved on. */
     public boolean update(Payment next, long expectedVersion) {
         return jdbc.sql("""

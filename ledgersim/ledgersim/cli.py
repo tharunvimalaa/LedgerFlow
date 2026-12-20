@@ -18,7 +18,8 @@ from pathlib import Path
 from . import GENERATOR_VERSION
 from .config import ConfigError, DEFAULT_WEIGHTS, Workload, parse_count
 from .generate import generate
-from .replay import Refused, check_dataset, ensure_clean_tenants, load_manifest, parse_target, run_replay, verify, Client
+from .replay import (PROCESSING_MODES, VERIFY_CHECKS, Client, Refused, check_dataset, ensure_clean_tenants,
+                     load_manifest, parse_target, run_replay, verify)
 
 
 def _peak_rss_bytes():
@@ -81,6 +82,10 @@ def build_parser():
     r.add_argument("--mode", choices=("sequential", "keyed"), default="sequential",
                    help="sequential: exact delivery order. keyed: --workers threads, per-scenario order preserved")
     r.add_argument("--workers", type=int, default=4)
+    r.add_argument("--processing", choices=PROCESSING_MODES, default="synchronous",
+                   help="how the target API is configured (ledgerflow.processing.mode). asynchronous: ingestion "
+                        "is compared exactly and reconciliation must be DEFERRED; verify afterwards, once the "
+                        "worker and sweeper have drained, with 'verify --check async'")
     r.add_argument("--max-problems", type=int, default=50, help="abort after this many mismatches or failures")
     r.add_argument("--verify", action="store_true", help="afterwards compare dashboards with the ground truth")
     r.add_argument("--allow-nonempty-tenants", action="store_true")
@@ -93,7 +98,9 @@ def build_parser():
     v = sub.add_parser("verify", help="compare tenants' dashboards with the dataset's ground truth (read-only)")
     v.add_argument("dataset")
     v.add_argument("--base-url", required=True)
-    v.add_argument("--check", choices=("full", "invariants"), default="full")
+    v.add_argument("--check", choices=VERIFY_CHECKS, default="full",
+                   help="full: the sequential expectation. async: after asynchronous processing has drained. "
+                        "invariants: order-independent totals and conservation only")
     return p
 
 
@@ -147,13 +154,17 @@ def _run(a):
     # replay
     manifest = check_dataset(a.dataset)
     plan = {"dataset": str(a.dataset), "events": manifest["counts"]["events"], "tenants": manifest["tenants"],
-            "target": "http://%s:%d" % (host, port), "mode": a.mode, "workers": a.workers if a.mode == "keyed" else 1}
+            "target": "http://%s:%d" % (host, port), "mode": a.mode, "workers": a.workers if a.mode == "keyed" else 1,
+            "processing": a.processing}
     if not (a.execute and a.target_is_disposable_database):
         print(json.dumps({"dry_run": True, "plan": plan,
                           "message": "nothing was sent. Replay writes data through the API into its database; add "
                                      "--execute --target-is-disposable-database to confirm it is local and disposable"},
                          indent=1))
         return 0 if not a.execute else 2
+    if a.verify and a.processing == "asynchronous":
+        raise Refused("--verify compares immediately, but asynchronous processing settles later: wait until the "
+                      "worker and sweeper have drained, then run 'verify --check async'")
     if a.mode == "keyed" and not 1 <= a.workers <= 64:
         raise Refused("--workers must be in [1, 64]")
     if not 0 <= a.retries <= 10 or not 0 <= a.retry_backoff <= 10:
@@ -165,7 +176,7 @@ def _run(a):
     finally:
         client.close()
     report = run_replay(a.dataset, host, port, a.mode, a.workers, a.max_problems, a.progress,
-                        retries=a.retries, backoff=a.retry_backoff)
+                        retries=a.retries, backoff=a.retry_backoff, processing=a.processing)
     report["plan"] = plan
     report["manifest_workload_sha256"] = manifest["workload_sha256"]
     ok = (report["complete"] and report["classes"]["mismatch"] == 0 and report["classes"]["unexpected_failure"] == 0

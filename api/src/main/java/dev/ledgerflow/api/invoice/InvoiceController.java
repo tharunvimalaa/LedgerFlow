@@ -65,6 +65,9 @@ public class InvoiceController {
     static final Paging.Limits TIMELINE_LIMITS = new Paging.Limits(100, 500);
     private static final String RECOVERY = "payments still waiting for this invoice stay AWAITING_INVOICE; repeating"
             + " this request (an identical replay) or the recovery sweep reconciles them";
+    static final String DEFERRED = "asynchronous processing: this request recorded the invoice and its notification"
+            + " and did not wake waiting payments; the reconciliation worker or the recovery sweeper does. DEFERRED"
+            + " says nothing about whether any payment is still waiting";
 
     private final InvoiceIssuanceService issuance;
     private final InvoiceRepository invoices;
@@ -213,6 +216,9 @@ public class InvoiceController {
     }
 
     private static WakeUpView wakeUp(InvoiceIssuanceService.Result result) {
+        if (result.wakeDeferred()) {
+            return new WakeUpView("DEFERRED", 0, 0, null, List.of(), null, null, DEFERRED);
+        }
         if (result.wakeFailure() != null) {
             return new WakeUpView("FAILED", 0, 0, false, List.of(), result.wakeFailure().kind().name(),
                     result.wakeFailure().retryable(), RECOVERY);

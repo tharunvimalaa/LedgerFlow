@@ -18,12 +18,17 @@ Synthetic data only. Everything here runs locally or in CI; none of it touches t
 | `worker` relay ITs (`OutboxPublisherIT`, `OutboxRelayResilienceIT`) | failsafe | Docker | Stage 2B: disposable PostgreSQL **and** Kafka; publication, two publishers, broker unavailable, crash after claim, crash after acknowledgment, stale publisher, bounded shutdown, relay start; database timeouts, lock waits, a database that stops answering, cut connections, shutdown that must terminate or fail loudly, log safety |
 | `persistence` consumer ITs (`ConsumerProcessingIT`) | failsafe | Docker | Stage 2C.0: one notification's processing without Kafka: reconciliation with its marker in one transaction (injected crash rolls back both), redeliveries, duplicate business payments, two groups, invoice wake-up completion (incomplete rounds, a failing waiting payment, V7 refusing a premature marker), forged/cross-tenant/missing/conflicting notifications quarantined with raw bytes and no financial change, contract violations, concurrent copies and concurrent over-subscription, V7 guards and immutability, quarantine coordinate collisions failing closed (nullness included), fixed-template details for malformed records with NULs, control characters, invalid UTF-8 and credential-like strings with the raw bytes kept; V6→V7 upgrade (in `MigrationUpgradeIT`). `QuarantineDetailTest` (unit): the detail sanitizer |
 | `worker` reconciliation tests (`ConsumerSettingsTest`; `ReconciliationWorkerIT`) | surefire; failsafe | JDK 25; Docker | Stage 2C.0: consumer bounds, manual acknowledgment settings, backoff, configuration redaction; on disposable PostgreSQL **and** Kafka: end to end through the relay, invoice wake-up not acknowledged while it fails, marker or quarantine write failures prevent acknowledgment (committed offsets checked through the Admin API), invalid/forged/cross-tenant/conflicting records quarantined and acknowledged, shuffled duplicated delivery over two tenants with exact order-independent results and invariant checks for the order-dependent residual, refusal of a V6 database, bounded shutdown, a collision at already-quarantined coordinates never acknowledged, a consumer thread killed by an injected `Error` reported as unhealthy and the supervisor stopping everything with status 2 |
-| LedgerSim unit tests | `unittest` | Python 3.14 | generator, oracle, replay client and retry accounting |
+| Stage 2C.1 processing-mode tests (`ProcessingModeTest`; `AsynchronousProcessingIT`, `RecoverySweepIT`) | surefire; failsafe | JDK 25; Docker | strict mode parsing and the refused combination; DEFERRED issuance and intake with unchanged replays, duplicates and conflicts; the Kafka-free sweep core: tenant fairness and rotation, failures that cannot starve later payments, structured and redacted failure reports, notifications marked published but lost recovered with the outbox byte-identical and resting payments untouched, 4 sweeper threads racing 4 Kafka-path processors over one invoice (allocated exactly once) |
+| `worker` sweeper tests (`SweeperSettingsTest`; `RecoverySweeperIT`) | surefire; failsafe | JDK 25; Docker | schedule bounds and environment configuration (no Kafka setting, password never printed); the scheduled sweeper with **no Kafka**: draining, idle cadence (no busy loop), skipping while another sweeper holds the advisory lock, whole-pass backoff while a privilege is revoked, a locked payment reported (SQLSTATE 57014) while the others reconcile, bounded close while blocked in the database, unhealthy exit 2, refusal without the schema |
+| `api` asynchronous tests (`AsynchronousApiIT`, `ProcessingModeStartupIT`) | failsafe | Docker | DEFERRED over HTTP with unchanged status codes, idempotency outcomes, status URLs, conflict evidence, money above 2^53 and post-commit lookup failure; startup refused for `asynchronous` + `none` and unknown values before the context refreshes: with the unreachable sentinel and Flyway off (a control shows valid combinations start), and on a fresh disposable database with **Flyway enabled**, which still has no table after four refusals while a valid configuration migrates it to V7 |
+| Database isolation guard (`DisposableDatabasesTest`; `DatabaseIsolationIT`) | surefire (persistence); failsafe (api) | none; Docker | allow-list rules (unregistered port, the compose port, no port, several hosts, non-loopback, credentials in the authority, wrong scheme, missing URL, the sentinel with Flyway on, forwarders, password redaction); real Spring startups refused before any connection for an overridden runtime URL, an overridden Flyway URL, a missing URL and the sentinel with Flyway on |
+| `AsynchronousPipelineIT` (api) | failsafe | Docker, **python3**, the packaged worker jar | Stage 2C.1 end to end: the real API (asynchronous) plus relay, worker and sweeper as separate processes; a 1500-event LedgerSim replay accepted while no broker exists (and the relay refuses to start); relay and worker SIGKILLed mid-run; convergence checked by `verify --check async`, `validateFinalOrderIndependent` and both audits; a second full replay with no effect; notifications deleted from Kafka after publication recovered by the sweeper; sweeper-then-worker (`UNCHANGED` markers) and simultaneous races; a locked payment that does not starve the others |
+| LedgerSim unit tests | `unittest` | Python 3.14 | generator, oracle, replay client and retry accounting; asynchronous classification and the `async` check, whose order-independence claims are tested against the oracle over every permutation of a delivery set |
 | LedgerBench unit tests (`benchmarks/tests`) | `unittest` | Python 3.14 | open-loop scheduling, latency accounting, coordinated omission, shedding, deadlines, worker failure, backlog, guard negatives, verdicts, cleanup safety; no Docker |
 
 ```sh
 export JAVA_HOME=$(/usr/libexec/java_home -v 25)
-python3 -W error::ResourceWarning -m unittest discover -s ledgersim/tests   # 76 tests
+python3 -W error::ResourceWarning -m unittest discover -s ledgersim/tests   # 85 tests
 python3 -W error::ResourceWarning -m unittest discover -s benchmarks/tests   # 47 tests, benchmark harness
 ./mvnw -B clean verify                                                      # needs Docker and python3
 ./mvnw test                                                                 # unit tests only
@@ -152,6 +157,51 @@ flight; the two transient states (stuck pending evaluation, an awaiting payment 
 defects in flight. `anIncompleteButStructurallyCorrectWorkloadPassesInFlightAndFailsFinalValidation` shows a
 correct but incomplete ledger passing in flight and failing final validation, then passing it once the rest of the
 dataset arrives.
+
+### Asynchronous processing (Stage 2C.1)
+
+Under asynchronous processing the dataset fixes the delivery order but not the order in which the worker and the
+sweeper reconcile payments. **`validateFinalOrderIndependent`** therefore compares everything that every
+reconciliation order produces exactly:
+
+- every count, total and balance of the dataset, and the stored deliveries;
+- each invoice's allocated amount, `min(amount, Σ new accepted payments naming it)`, computed by
+  `expectedAllocatedByInvoice` from the raw deliveries and cross-checked against the oracle's total;
+- AWAITING_INVOICE exactly, and no PENDING_EVALUATION.
+
+What legitimately depends on the order (which payment of an over-paid invoice keeps the residual) is checked by its
+exact sum (RECONCILED + NEEDS_REVIEW) and by properties every order has:
+
+- paid invoices ≤ allocations ≤ settled payments, and at most one allocation per payment;
+- no allocation to an invoice the payment does not name;
+- no residual left while the named invoice is outstanding;
+- an open OVERPAYMENT item for every residual against an invoice.
+
+`FinancialValidationIT` shows it passes a correct ledger and reports every introduced defect, a wrong per-invoice
+expectation and an under-applied payment. LedgerSim's `verify --check async` is the same split for the dashboard. The
+Python tests show, with the oracle, that every permutation of a delivery set agrees on what it compares exactly, while
+the sequential figures differ. "Drained" additionally requires every outbox row PUBLISHED, exactly one processed-event marker per row for
+the worker's group (or the notification deliberately lost), and no AWAITING_INVOICE payment whose invoice exists. That
+is one marker and one financial effect per event, not one Kafka delivery: the worker is killed with uncommitted
+offsets, so its successor may receive notifications again, and those redeliveries must add nothing.
+
+**Database isolation (Stage 2C.1 review correction).** No test may reach a database it did not create.
+`dev.ledgerflow.testsupport.DisposableDatabases` (persistence test-jar, used by persistence, worker and api tests) is
+an allow-list. It accepts a JDBC URL only if the URL names a running Testcontainers PostgreSQL that the test JVM
+registered: loopback host, exact mapped port, one host, explicit port. Anything else is refused before a connection
+is opened, including a missing URL. Where it is enforced:
+
+- every api application context (`DatabaseIsolationInitializer`, test `META-INF/spring.factories`), on the
+  *effective* `spring.datasource.url` / `spring.flyway.url` after every property source;
+- `ServiceProcess`, before a relay, worker or sweeper subprocess is launched;
+- the persistence, worker and migration-upgrade helpers that build JDBC URLs.
+
+A test that wants no database uses `DisposableDatabases.UNREACHABLE_URL`, which is refused unless Flyway is disabled.
+`DisposableDatabasesTest` (unit) and `DatabaseIsolationIT` (real Spring startups) are the regression tests: a URL
+overridden by a higher-precedence source (the 2C.1 incident), an overridden Flyway URL, a missing URL, and the
+sentinel with Flyway on. In every case the context fails before any connection attempt. Removing the initializer
+makes all four `DatabaseIsolationIT` tests fail. `BenchmarkVerification` is outside the guard on purpose: it is an operator tool run by hand against the
+benchmark database (`docs/benchmarking.md`), not a test, and is not part of `./mvnw verify`.
 
 ## Benchmark harness
 

@@ -57,11 +57,13 @@ public final class InvoiceDtos {
     /**
      * What happened to payments that were waiting for this invoice, after the invoice committed.
      *
-     * @param status      COMPLETED, COMPLETED_WITH_FAILURES or FAILED (the wake-up could not run;
-     *                    the invoice is committed regardless)
-     * @param morePending true when more payments may be waiting than one wake-up handles
+     * @param status      COMPLETED, COMPLETED_WITH_FAILURES, FAILED (the wake-up could not run;
+     *                    the invoice is committed regardless) or DEFERRED (asynchronous processing: this request
+     *                    did not wake anything)
+     * @param morePending true when more payments may be waiting than one wake-up handles; null when DEFERRED
+     *                    (not known: nothing was looked at)
      */
-    public record WakeUpView(String status, int reconciled, int failed, boolean morePending,
+    public record WakeUpView(String status, int reconciled, int failed, Boolean morePending,
                              List<PaymentFailureView> failures, String failureKind, Boolean retryable,
                              String recovery) {
     }

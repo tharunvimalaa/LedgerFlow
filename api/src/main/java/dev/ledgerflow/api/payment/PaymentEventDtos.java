@@ -62,7 +62,9 @@ public final class PaymentEventDtos {
     /**
      * The reconciliation transaction that follows a committed ingestion.
      *
-     * @param status  COMPLETED, FAILED (the ingestion above is still committed) or NOT_ATTEMPTED
+     * @param status  COMPLETED, FAILED (the ingestion above is still committed), NOT_ATTEMPTED (a conflicting
+     *                delivery never reconciles) or DEFERRED (asynchronous processing: this request did not
+     *                reconcile; it does not say the payment is still pending)
      * @param outcome the reconciliation outcome code, for COMPLETED
      */
     public record ReconciliationView(String status, String outcome, UUID invoiceId, String appliedMinor,

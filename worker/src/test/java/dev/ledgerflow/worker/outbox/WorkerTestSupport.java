@@ -15,6 +15,7 @@ import dev.ledgerflow.persistence.NotificationMode;
 import dev.ledgerflow.persistence.OutboxRepository;
 import dev.ledgerflow.persistence.PaymentIntake;
 import dev.ledgerflow.persistence.TenantRepository;
+import dev.ledgerflow.testsupport.DisposableDatabases;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -79,8 +80,10 @@ public abstract class WorkerTestSupport {
 
     static {
         POSTGRES.start();
+        DisposableDatabases.register(POSTGRES, 5432);
         KAFKA.start();
-        ADMIN = JdbcClient.create(new DriverManagerDataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(),
+        ADMIN = JdbcClient.create(new DriverManagerDataSource(DisposableDatabases.requireDisposable("worker test",
+                POSTGRES.getJdbcUrl()), POSTGRES.getUsername(),
                 POSTGRES.getPassword()));
         try (Admin admin = Admin.create(Map.of("bootstrap.servers", KAFKA.getBootstrapServers()))) {
             for (EventType type : EventType.values()) {
@@ -98,7 +101,8 @@ public abstract class WorkerTestSupport {
     }
 
     public static String jdbcUrl(String database) {
-        return "jdbc:postgresql://" + POSTGRES.getHost() + ":" + POSTGRES.getMappedPort(5432) + "/" + database;
+        return DisposableDatabases.requireDisposable("worker test",
+                "jdbc:postgresql://" + POSTGRES.getHost() + ":" + POSTGRES.getMappedPort(5432) + "/" + database);
     }
 
     /** A fresh, bootstrapped, fully migrated database; the services and repository act as the runtime role. */

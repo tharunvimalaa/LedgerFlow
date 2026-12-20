@@ -13,6 +13,7 @@ import dev.ledgerflow.events.EventType;
 import dev.ledgerflow.persistence.OutboxRepository;
 import dev.ledgerflow.persistence.OutboxRepository.Entry;
 import dev.ledgerflow.persistence.OutboxRepository.Status;
+import dev.ledgerflow.testsupport.DisposableDatabases;
 import dev.ledgerflow.worker.outbox.OutboxPublisher.BatchReport;
 import dev.ledgerflow.worker.outbox.PublisherFaults.Point;
 import java.io.IOException;
@@ -233,7 +234,7 @@ class OutboxRelayResilienceIT extends WorkerTestSupport {
         DatabaseSettings fast = new DatabaseSettings(Duration.ofSeconds(1), Duration.ofSeconds(2), Duration.ofSeconds(1),
                 Duration.ofMillis(500), Duration.ofSeconds(5), Duration.ofMillis(1500));
         try (TcpProxy proxy = new TcpProxy(POSTGRES.getHost(), POSTGRES.getMappedPort(5432))) {
-            OutboxRelay.Config c = config("jdbc:postgresql://127.0.0.1:" + proxy.port() + "/" + db.name, "frozen",
+            OutboxRelay.Config c = config(proxyUrl(proxy, db.name), "frozen",
                     quick(10), fast);
             OutboxRelay relay = OutboxRelay.start(c);
             awaitCondition("drained", Duration.ofSeconds(30), () -> db.outbox.summary().pending() == 0);
@@ -259,7 +260,7 @@ class OutboxRelayResilienceIT extends WorkerTestSupport {
         DatabaseSettings fast = new DatabaseSettings(Duration.ofSeconds(1), Duration.ofSeconds(2), Duration.ofSeconds(1),
                 Duration.ofMillis(500), Duration.ofSeconds(5), Duration.ofMillis(1500));
         try (TcpProxy proxy = new TcpProxy(POSTGRES.getHost(), POSTGRES.getMappedPort(5432));
-             OutboxRelay relay = OutboxRelay.start(config("jdbc:postgresql://127.0.0.1:" + proxy.port() + "/" + db.name,
+             OutboxRelay relay = OutboxRelay.start(config(proxyUrl(proxy, db.name),
                      "cut", quick(10), fast))) {
             awaitCondition("first rows published", Duration.ofSeconds(30), () -> db.outbox.summary().pending() == 0);
             long connectionsBefore = proxy.accepted();
@@ -395,5 +396,12 @@ class OutboxRelayResilienceIT extends WorkerTestSupport {
                         .hasSizeLessThanOrEqualTo(LogSafety.MAX_LENGTH);
             }
         }
+    }
+
+    /** A fault-injecting proxy's URL, registered with and checked by the isolation guard (it forwards to POSTGRES). */
+    private static String proxyUrl(TcpProxy proxy, String database) {
+        DisposableDatabases.registerForwarder(proxy.port(), POSTGRES.getMappedPort(5432));
+        return DisposableDatabases.requireDisposable("relay via proxy",
+                "jdbc:postgresql://127.0.0.1:" + proxy.port() + "/" + database);
     }
 }

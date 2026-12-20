@@ -2,6 +2,102 @@
 
 ## Stage 2: distributed workers (started 2026-12-19)
 
+### 2C.1: asynchronous acceptance and the periodic recovery sweeper (2026-12-19), accepted with review corrections
+
+Built from approved commit 038462d. The asynchronous architecture was approved at review, subject to four corrections
+(below). They were made, and the stage is **committed locally, not pushed**. 2D not started; no distributed benchmark.
+No migration (V1 to V7 unchanged, `git status` clean under `db/migration`). Synchronous processing stays the default.
+Decision record: [ADR-0016](decisions/0016-asynchronous-acceptance-and-recovery-sweeper.md) (accepted). Runbooks:
+[`processing-modes.md`](runbooks/processing-modes.md) (starting and stopping API, relay, worker and sweeper
+independently), [`recovery-sweeper.md`](runbooks/recovery-sweeper.md).
+
+**Incident during this stage (live database).** An early version of `ProcessingModeStartupIT` passed its overrides as
+Spring *default* properties, which `application.yaml` outranks. Two test contexts therefore started against the local
+compose database (`127.0.0.1:55432`, the default URL), and Flyway applied **V6 and V7 to the live
+`ledgerflow-postgres`** (Flyway log, 20:26:38 local time; it had been at V5). The database held no rows (all
+business, outbox and consumer tables count 0, read-only check). Only those two migrations' schema objects and grants
+were added; no data was written and no request was served. The test was fixed before any further run. It now uses
+command-line arguments (highest precedence), an unreachable database, invalid credentials and Flyway disabled, and a
+control test shows valid combinations start under the same settings. A rerun's log contains no `55432`, and the live
+history stayed at 7 rows. Reverting the live database to V5 is the user's decision (it is destructive); nothing was
+reverted. **Decision at review: the live database stays at V7.** Its volume is not deleted, reset, rebuilt or rolled
+back.
+
+**Read-only verification of the live database (review correction 1).** Every query ran in a session with
+`default_transaction_read_only=on` (confirmed `on` in the output). `flyway_schema_history` has 7 rows, all
+`success = t`: V1 `baseline` (installed by the admin role, as in Stage 1A), and V2 to V7 installed by
+`ledgerflow_migrator`. Scripts and descriptions match the repository. Flyway checksums computed from the approved files
+(CRC32 over each line, as Flyway computes them; the files are identical to commit 038462d) match all seven stored
+checksums: V1 189266098, V2 -750000593, V3 -1738439536, V4 -992227413, V5 -332725770, V6 2102566050,
+V7 -1713017898. All 12 tables other than the history hold **0 rows**: allocations, consumer_processed_events,
+consumer_quarantine, invoices, journal_lines, journal_transactions, outbox, payment_ingest, payment_ingest_conflicts,
+payments, reconciliation_exceptions and tenants. No financial data was written.
+
+**Review corrections**
+1. Live database verified read-only (above); the incident record is kept.
+2. **Fail-closed database isolation guard** (`dev.ledgerflow.testsupport.DisposableDatabases`, shared via the
+   persistence test-jar). It is an allow-list of the Testcontainers databases this JVM started and registered
+   (loopback, exact mapped port), not a blocklist of 55432. It is enforced on every api application context
+   (`DatabaseIsolationInitializer`, test `spring.factories`, on the effective URLs before any bean exists), on every
+   subprocess (`ServiceProcess`, before launch), and in the persistence and worker URL helpers and the relay's
+   fault-injection proxy. The unreachable sentinel is allowed only with Flyway disabled. Regression tests:
+   `DisposableDatabasesTest` (6) and `DatabaseIsolationIT` (4: overridden runtime URL, overridden Flyway URL, missing
+   URL, sentinel with Flyway on). With the initializer removed, all 4 `DatabaseIsolationIT` tests fail.
+3. **Processing-mode validation before the context refreshes** (`ProcessingModeInitializer`, main
+   `spring.factories`). It runs before any DataSource or Flyway exists. In
+   `ProcessingModeStartupIT.aRejectedConfigurationNeverMigratesARealDatabaseWithFlywayEnabled`, a fresh, bootstrapped,
+   disposable database with Flyway enabled still has 0 tables after four rejected configurations, while a valid
+   configuration migrates its twin to V7. With the initializer removed, that test fails: the rejected configuration
+   created tables before `ApiConfiguration` refused it.
+4. **Wording**: ADR-0016, architecture, testing, both runbooks, README and the pipeline test now say that Kafka
+   delivery stays at least once, and that what is exactly once is the financial effect and the one processed-event
+   marker per (consumer group, event id).
+
+**Done**
+- **Processing modes**: `ProcessingMode` (`synchronous` default, `asynchronous`), strict parsing.
+  `asynchronous` + `none` and unknown values refuse to start (`ProcessingModeInitializer`, before the context
+  refreshes, so before Flyway; repeated in `ApiConfiguration` and the service constructors). `synchronous` + `outbox` remains the diagnostic mode.
+- **Asynchronous API**: issuance commits invoice + journal + outbox row without the inline wake-up; ingestion commits
+  delivery + receipt + outbox row without inline reconciliation. New `DEFERRED` status for `reconciliation` and
+  `wake_up` (`more_pending` null). It means "this request did not reconcile", not "pending". Status codes, idempotency
+  outcomes, conflict evidence, status URLs, money strings and post-commit lookup handling are unchanged. The API never
+  talks to Kafka. OpenAPI updated.
+- **Recovery sweep** (`RecoverySweep`, persistence, Kafka-free): bounded passes (tenant batch × page × rounds) over
+  the existing cursor sweep; tenants listed with pending work (`PaymentRepository.findTenantsWithPendingWork`);
+  round-robin pages; rotation; per-tenant cursors kept across passes; structured, redacted `PassReport` /
+  `FailureReport`. It recovers PENDING_EVALUATION payments, and AWAITING_INVOICE payments whose invoice exists. It
+  never touches the outbox and writes no markers.
+- **Sweeper process** (`worker/…/sweeper`): `RecoverySweeper` (one thread; interval / backlog delay / doubling backoff;
+  `pg_try_advisory_lock(int,int)` on a dedicated connection, evicted if the unlock is unconfirmed; bounded close;
+  health), `SweeperSettings`, `SweeperStats`, `RecoverySweeperMain` (exit 0 / 1 / 2). It has no Kafka configuration.
+- **LedgerSim**: `replay --processing asynchronous` (ingestion exact, DEFERRED required; `--verify` refused) and
+  `verify --check async` (order-independent figures exact; RECONCILED + NEEDS_REVIEW sum, PENDING = 0, allocation
+  bounds). `FakeApi` answers asynchronously on request.
+- **Java oracle**: `FinancialValidation.validateFinalOrderIndependent` and `expectedAllocatedByInvoice` (per-invoice
+  `min(amount, Σ payments naming it)` from the raw deliveries).
+- **Docs**: ADR-0016, two runbooks, `architecture.md`, `testing.md`, README, `ledgersim/README.md`, OpenAPI, worker
+  POM description, `application.yaml`. The LedgerBench guard needed no change (no migration, trigger or grant
+  change); its 47 tests pass.
+
+**Verification** (JDK 25, Docker Desktop, Apple M3; disposable Testcontainers PostgreSQL 18.7 and Kafka 4.4.0; run
+under `caffeinate -i`)
+
+| Check | Result |
+|---|---|
+| `./mvnw -B clean verify` (all modules, after the review corrections) | BUILD SUCCESS in 15:19 min: domain 118; events 27 unit + 12 IT; persistence 15 unit + 380 IT; worker 18 unit + 34 IT; api 31 unit + 128 IT; 0 failures, 0 errors, 0 skipped. The build log contains no `55432`; the live database was unchanged afterwards (7 history rows, every table 0 rows, read-only) |
+| LedgerSim unit tests (`-W error::ResourceWarning`) | 85 OK (76 before; `test_async.py` adds 9) |
+| LedgerBench unit tests | 47 OK |
+| `ProcessingModeTest` (2), `ProcessingModeStartupIT` (4) | refused combinations and values; valid ones start with the same unreachable database; with Flyway enabled on a fresh disposable database, 4 refusals leave 0 tables and a valid configuration migrates to V7 |
+| `DisposableDatabasesTest` (6), `DatabaseIsolationIT` (4) | the isolation guard refuses unregistered, missing and overridden URLs before any connection; the sentinel only with Flyway off |
+| `AsynchronousProcessingIT` (5), `AsynchronousApiIT` (3) | DEFERRED at service and HTTP level; replays, duplicates, payment/event/invoice conflicts unchanged; 2^53+1 exact; post-commit lookup failures keep 202/201 and claim no state |
+| `RecoverySweepIT` (6) | fairness (small tenant done in pass 1 beside a 60-payment tenant), rotation, 25 failing payments cannot starve 5 healthy ones, lost published notifications recovered with the outbox byte-identical, 4 sweepers racing 4 Kafka-path processors: allocated exactly 1000 |
+| `RecoverySweeperIT` (7), `SweeperSettingsTest` (3) | no Kafka; idle cadence; skip while locked; whole-pass backoff (7 failed passes in ~2 s at 100 to 400 ms, not a spin); locked payment reported with SQLSTATE 57014 while 5 others reconcile; bounded close; unhealthy exit 2 |
+| `FinancialValidationIT` (16) | the order-independent validation passes a correct ledger and reports all 12 introduced defects, a wrong per-invoice expectation and an under-applied payment |
+| `AsynchronousPipelineIT` (2, 134 s) | 1500-event LedgerSim replay accepted with **no broker in existence** (the relay refused to start, exit 1): 0 mismatches, every payment PENDING_EVALUATION, 0 allocations, 0 published. Then relay SIGKILLed after 20 of 1437 notifications (35 in the pre-review run; the kill point depends on timing) and worker SIGKILLed after 6 markers; successors drained: 1437 rows published, exactly 1437 processed-event markers (one per event for the group; Kafka may redeliver after the kills, so this is not a delivery count), 0 quarantined. `verify --check async` 0 differences, order-independent validation clean for 3 tenants, both audits clean. A second full replay: snapshot unchanged, no new outbox row. Notifications deleted from Kafka after publication: 0 markers, payments waiting, recovered by the sweeper, outbox rows unchanged. Sweeper-then-worker: 8 `UNCHANGED` markers, allocations unchanged. Simultaneous race: each invoice exactly 900. Locked payment: reported once, the 9 others reconciled, then recovered |
+
+Not measured: the cost of the sweeper queries on large tables (no new index), reconciliation latency in asynchronous
+mode. No performance claim is made.
+
 ### 2C.0: Kafka reconciliation consumer and durable processing state (2026-12-19), accepted with review corrections
 
 Built from approved commit 156c034. Architectural decisions approved at review; three scoped corrections were made

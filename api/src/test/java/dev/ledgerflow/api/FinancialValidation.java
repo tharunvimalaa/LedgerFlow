@@ -90,6 +90,54 @@ final class FinancialValidation {
         return out;
     }
 
+    /**
+     * Stage 2C.1: each invoice's allocated amount once asynchronous processing has drained, computed here from the
+     * dataset's raw deliveries (not from the oracle, not from the database): min(invoice amount, sum of the new
+     * accepted payments that name it with a qualified reference). Reconciliation applies min(payment, outstanding)
+     * to each payment in turn, so this holds whatever order the worker and the sweeper chose. Keyed by tenant, then
+     * {@code source/external_ref}.
+     */
+    static Map<String, Map<String, BigInteger>> expectedAllocatedByInvoice(Path dataset, JsonMapper json)
+            throws IOException {
+        Map<String, Map<String, BigInteger>> amounts = new LinkedHashMap<>();
+        Map<String, Map<String, BigInteger>> paid = new LinkedHashMap<>();
+        try (BufferedReader events = Files.newBufferedReader(dataset.resolve("events.jsonl"));
+             BufferedReader expected = Files.newBufferedReader(dataset.resolve("expected.jsonl"))) {
+            String eventLine;
+            while ((eventLine = events.readLine()) != null) {
+                JsonNode ev = json.readTree(eventLine);
+                JsonNode x = json.readTree(expected.readLine());
+                if (ev.get("seq").asLong() != x.get("seq").asLong()) {
+                    throw new IllegalStateException("events and expectations are misaligned at " + ev.get("seq"));
+                }
+                String tenant = ev.get("tenant").asString();
+                JsonNode body = ev.get("body");
+                BigInteger amount = new BigInteger(body.get("amount_minor").asString());
+                if ("invoice".equals(ev.get("op").asString())) {
+                    if (x.get("status").asInt() == 201) {
+                        String key = body.get("source").asString() + "/" + body.get("external_ref").asString();
+                        if (amounts.computeIfAbsent(tenant, k -> new LinkedHashMap<>()).put(key, amount) != null) {
+                            throw new IllegalStateException("invoice created twice in the expectations: " + key);
+                        }
+                    }
+                } else if (x.get("status").asInt() == 202 && "ACCEPTED".equals(x.get("outcome").asString())
+                        && !x.get("replayed").asBoolean() && body.hasNonNull("invoice_source")
+                        && body.hasNonNull("invoice_ref")) {
+                    String key = body.get("invoice_source").asString() + "/" + body.get("invoice_ref").asString();
+                    paid.computeIfAbsent(tenant, k -> new LinkedHashMap<>()).merge(key, amount, BigInteger::add);
+                }
+            }
+        }
+        Map<String, Map<String, BigInteger>> out = new LinkedHashMap<>();
+        amounts.forEach((tenant, invoices) -> {
+            Map<String, BigInteger> named = paid.getOrDefault(tenant, Map.of());
+            Map<String, BigInteger> m = new LinkedHashMap<>();
+            invoices.forEach((key, amount) -> m.put(key, amount.min(named.getOrDefault(key, BigInteger.ZERO))));
+            out.put(tenant, m);
+        });
+        return out;
+    }
+
     private final JdbcClient jdbc;
 
     FinancialValidation(JdbcClient jdbc) {
@@ -161,6 +209,99 @@ final class FinancialValidation {
         }
         // A payment is evaluated by a transaction after the one that stores it, so only a drained workload has none.
         equal(found, "payments still PENDING_EVALUATION", 0, states.getOrDefault("PENDING_EVALUATION", 0L));
+        return found;
+    }
+
+    /**
+     * Stage 2C.1: final validation of a drained workload processed <em>asynchronously</em>. Everything in
+     * {@link #validateFinal} that does not depend on the order in which payments were reconciled is compared
+     * exactly: every row count and total of the dataset, every account balance, the stored deliveries, each
+     * invoice's allocated amount ({@code allocatedByInvoice}, from {@link #expectedAllocatedByInvoice}), the
+     * AWAITING_INVOICE count, and no PENDING_EVALUATION. What legitimately depends on the order (which payment of an
+     * over-paid invoice carries the residual) is compared by its exact sum (RECONCILED + NEEDS_REVIEW) and by
+     * properties every order satisfies: at most one allocation per payment, allocations between the number of paid
+     * invoices and the number of settled payments, no residual left on a payment whose invoice still has an
+     * outstanding balance, and an open OVERPAYMENT item for every payment that kept a residual against an invoice.
+     */
+    List<String> validateFinalOrderIndependent(TenantId tenant, Expected e, Map<String, BigInteger> allocatedByInvoice) {
+        List<String> found = new ArrayList<>();
+        String t = tenant.value();
+        structural(found, t, true);
+
+        equal(found, "invoices", e.invoices(), count("SELECT count(*) FROM invoices WHERE tenant_id = :t", t));
+        equal(found, "payments (one per accepted new payment)", e.payments(),
+                count("SELECT count(*) FROM payments WHERE tenant_id = :t", t));
+        Map<String, Long> ingest = ingestByStatus(t);
+        equal(found, "stored deliveries PROCESSED", e.ingestProcessed(), ingest.getOrDefault("PROCESSED", 0L));
+        equal(found, "stored deliveries DUPLICATE_PAYMENT", e.ingestDuplicate(), ingest.getOrDefault("DUPLICATE_PAYMENT", 0L));
+        equal(found, "stored deliveries CONFLICT", e.ingestConflict(), ingest.getOrDefault("CONFLICT", 0L));
+        equal(found, "deliveries neither resolved nor rejected", 0, ingest.entrySet().stream()
+                .filter(x -> !List.of("PROCESSED", "DUPLICATE_PAYMENT", "CONFLICT").contains(x.getKey()))
+                .mapToLong(Map.Entry::getValue).sum());
+        Map<String, Long> kinds = kinds(t);
+        equal(found, "INVOICE_ISSUED journals", e.invoices(), kinds.getOrDefault("INVOICE_ISSUED", 0L));
+        equal(found, "PAYMENT_RECEIVED journals", e.payments(), kinds.getOrDefault("PAYMENT_RECEIVED", 0L));
+
+        equal(found, "sum of invoice amounts", e.invoiced(), sum("SELECT sum(amount_minor) FROM invoices WHERE tenant_id = :t", t));
+        equal(found, "sum of invoice allocated counters", e.allocated(),
+                sum("SELECT sum(allocated_minor) FROM invoices WHERE tenant_id = :t", t));
+        equal(found, "sum of allocation rows", e.allocated(), sum("SELECT sum(amount_minor) FROM allocations WHERE tenant_id = :t", t));
+        equal(found, "sum of payment amounts", e.received(), sum("SELECT sum(amount_minor) FROM payments WHERE tenant_id = :t", t));
+        equal(found, "sum of payment unapplied counters", e.unapplied(),
+                sum("SELECT sum(unapplied_minor) FROM payments WHERE tenant_id = :t", t));
+        equal(found, "sum of payment applied amounts", e.applied(),
+                sum("SELECT sum(amount_minor - unapplied_minor) FROM payments WHERE tenant_id = :t", t));
+        equal(found, "CASH balance = received", e.received(), balance(t, "CASH", true));
+        equal(found, "REVENUE balance = invoiced", e.invoiced(), balance(t, "REVENUE", false));
+        equal(found, "ACCOUNTS_RECEIVABLE balance = invoiced - allocated", e.invoiced().subtract(e.allocated()),
+                balance(t, "ACCOUNTS_RECEIVABLE", true));
+        equal(found, "UNAPPLIED_RECEIPTS balance = received - allocated", e.received().subtract(e.allocated()),
+                balance(t, "UNAPPLIED_RECEIPTS", false));
+
+        // ---- each invoice: allocated = min(amount, sum of the payments naming it), from the raw deliveries ----
+        BigInteger expectedTotal = allocatedByInvoice.values().stream().reduce(BigInteger.ZERO, BigInteger::add);
+        equal(found, "per-invoice expectation adds up to the oracle's allocated total", e.allocated(), expectedTotal);
+        Map<String, BigInteger> actual = new LinkedHashMap<>();
+        jdbc.sql("SELECT source || '/' || external_ref, allocated_minor FROM invoices WHERE tenant_id = :t").param("t", t)
+                .query((rs, i) -> actual.put(rs.getString(1), BigInteger.valueOf(rs.getLong(2)))).list();
+        equal(found, "invoices with an expectation", allocatedByInvoice.keySet().stream().sorted().toList(),
+                actual.keySet().stream().sorted().toList());
+        long wrong = allocatedByInvoice.entrySet().stream()
+                .filter(x -> !x.getValue().equals(actual.get(x.getKey()))).count();
+        equal(found, "invoices whose allocated amount is not min(amount, payments naming it)", 0, wrong);
+        long withAllocation = allocatedByInvoice.values().stream().filter(v -> v.signum() > 0).count();
+
+        // ---- states: the order-independent parts exactly, the rest by exact sums and bounds ----
+        Map<String, Long> states = states(t);
+        equal(found, "payments still PENDING_EVALUATION", 0, states.getOrDefault("PENDING_EVALUATION", 0L));
+        equal(found, "payments AWAITING_INVOICE", e.paymentStates().getOrDefault("AWAITING_INVOICE", 0L),
+                states.getOrDefault("AWAITING_INVOICE", 0L));
+        long settled = e.paymentStates().getOrDefault("RECONCILED", 0L) + e.paymentStates().getOrDefault("NEEDS_REVIEW", 0L);
+        equal(found, "payments RECONCILED + NEEDS_REVIEW", settled,
+                states.getOrDefault("RECONCILED", 0L) + states.getOrDefault("NEEDS_REVIEW", 0L));
+        long allocations = count("SELECT count(*) FROM allocations WHERE tenant_id = :t", t);
+        if (allocations < withAllocation || allocations > settled) {
+            found.add("allocations: expected between " + withAllocation + " (invoices with an allocation) and " + settled
+                    + " (settled payments), actual " + allocations);
+        }
+        equal(found, "payments with more than one allocation", 0, count("""
+                SELECT count(*) FROM (SELECT payment_id FROM allocations WHERE tenant_id = :t
+                                       GROUP BY payment_id HAVING count(*) > 1) d""", t));
+        equal(found, "allocations whose payment names another invoice", 0, count("""
+                SELECT count(*) FROM allocations a JOIN payments p ON p.id = a.payment_id JOIN invoices i ON i.id = a.invoice_id
+                 WHERE a.tenant_id = :t AND (p.invoice_source IS DISTINCT FROM i.source
+                                             OR p.invoice_ref IS DISTINCT FROM i.external_ref)""", t));
+        equal(found, "payments with a residual while the invoice they name is still outstanding", 0, count("""
+                SELECT count(*) FROM payments p JOIN invoices i ON i.tenant_id = p.tenant_id
+                       AND i.source = p.invoice_source AND i.external_ref = p.invoice_ref
+                 WHERE p.tenant_id = :t AND p.unapplied_minor > 0 AND i.allocated_minor < i.amount_minor""", t));
+        equal(found, "payments with a residual against an existing invoice and no open OVERPAYMENT item", 0, count("""
+                SELECT count(*) FROM payments p JOIN invoices i ON i.tenant_id = p.tenant_id
+                       AND i.source = p.invoice_source AND i.external_ref = p.invoice_ref
+                 WHERE p.tenant_id = :t AND p.unapplied_minor > 0
+                   AND (p.reconciliation_state <> 'NEEDS_REVIEW'
+                        OR NOT EXISTS (SELECT 1 FROM reconciliation_exceptions x WHERE x.tenant_id = p.tenant_id
+                                        AND x.payment_id = p.id AND x.reason_code = 'OVERPAYMENT' AND x.status = 'OPEN'))""", t));
         return found;
     }
 

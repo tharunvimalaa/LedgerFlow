@@ -13,7 +13,8 @@
     <name>LedgerFlow :: Worker</name>
     <description>Distributed-phase processes. Stage 2B: the outbox relay (lease-based publisher, ADR-0014), the jar's
         default entry point. Stage 2C.0: the Kafka reconciliation worker (ADR-0015), started with
-        -Dloader.main=dev.ledgerflow.worker.reconciliation.ReconciliationWorkerMain.</description>
+        -Dloader.main=dev.ledgerflow.worker.reconciliation.ReconciliationWorkerMain. Stage 2C.1: the Kafka-free periodic
+        recovery sweeper (ADR-0016), -Dloader.main=dev.ledgerflow.worker.sweeper.RecoverySweeperMain.</description>
 
     <properties>
         <spring-boot.run.main-class>dev.ledgerflow.worker.outbox.OutboxRelayMain</spring-boot.run.main-class>
@@ -65,6 +66,14 @@
         <dependency>
             <groupId>org.assertj</groupId>
             <artifactId>assertj-core</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- The shared database isolation guard (DisposableDatabases), from persistence's test classes. -->
+        <dependency>
+            <groupId>dev.ledgerflow</groupId>
+            <artifactId>ledgerflow-persistence</artifactId>
+            <version>${project.version}</version>
+            <type>test-jar</type>
             <scope>test</scope>
         </dependency>
         <dependency>

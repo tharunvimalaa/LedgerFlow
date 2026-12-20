@@ -163,6 +163,44 @@ class FinancialValidationIT extends ApiTestSupport {
         assertThat(ApiTestSupport.<List<String>>inSnapshot(jdbc -> new FinancialValidation(jdbc).validateFinal(t, full))).isEmpty();
     }
 
+    /** The scenario's per-invoice expectation: min(amount, payments naming it). */
+    private static final Map<String, BigInteger> PER_INVOICE = Map.of("billing/A1", BigInteger.valueOf(1000),
+            "billing/A2", BigInteger.valueOf(300));
+
+    /**
+     * Stage 2C.1: the order-independent final validation (asynchronous processing) passes the same correct ledger
+     * and reports every defect above, plus a wrong per-invoice expectation and a residual left on a payment whose
+     * invoice is still outstanding.
+     */
+    @Test
+    void theOrderIndependentValidationPassesACorrectLedgerAndReportsEveryDefect() {
+        TenantId t = tenant();
+        FinancialValidation.Expected expected = scenario(t);
+        assertThat(ApiTestSupport.<List<String>>inSnapshot(jdbc -> new FinancialValidation(jdbc)
+                .validateFinalOrderIndependent(t, expected, PER_INVOICE))).isEmpty();
+        defects().forEach(args -> {
+            Object[] a = args.get();
+            List<String> found = tamperedAndRolledBack(t.value(), (String) a[1], jdbc ->
+                    new FinancialValidation(jdbc).validateFinalOrderIndependent(t, expected, PER_INVOICE));
+            assertThat(found).as("order-independent validation: %s", a[0]).isNotEmpty();
+        });
+        List<String> wrongExpectation = ApiTestSupport.<List<String>>inSnapshot(jdbc -> new FinancialValidation(jdbc)
+                .validateFinalOrderIndependent(t, expected, Map.of("billing/A1", BigInteger.valueOf(999),
+                        "billing/A2", BigInteger.valueOf(300))));
+        assertThat(wrongExpectation).anyMatch(f -> f.startsWith("invoices whose allocated amount is not min("));
+        assertThat(wrongExpectation).anyMatch(f -> f.startsWith("per-invoice expectation adds up"));
+        // P1 keeps 100 of its 400 although A1 then still has 100 outstanding (counters kept consistent).
+        List<String> underApplied = tamperedAndRolledBack(t.value(), "ALTER TABLE invoices DROP CONSTRAINT "
+                + "invoices_status_consistent; ALTER TABLE payments DROP CONSTRAINT payments_reconciled_fully_applied; "
+                + "WITH p AS (UPDATE payments SET unapplied_minor = 100, status = 'PARTIALLY_APPLIED' "
+                + "WHERE tenant_id = :t AND payment_ref = 'P1' "
+                + "RETURNING id), a AS (UPDATE allocations SET amount_minor = 300 WHERE payment_id IN (SELECT id FROM p) "
+                + "RETURNING invoice_id) UPDATE invoices SET allocated_minor = 900 WHERE id IN (SELECT invoice_id FROM a)",
+                jdbc -> new FinancialValidation(jdbc).validateFinalOrderIndependent(t, expected, PER_INVOICE));
+        assertThat(underApplied).anyMatch(f -> f.startsWith("payments with a residual while the invoice they name is "
+                + "still outstanding"));
+    }
+
     /**
      * Applies {@code sql} as the superuser with all triggers off, runs {@code check} in the same transaction, rolls
      * back. Some defects also need a CHECK constraint dropped first: the database refuses them even to a superuser.

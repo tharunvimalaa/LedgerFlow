@@ -35,6 +35,52 @@ flowchart TD
 Correctness never depends on the broker: duplicate prevention lives in PostgreSQL unique keys and
 atomic writes (outbox + idempotent consumer). Kafka delivery is at-least-once.
 
+## Stage 2C.1: asynchronous acceptance and the recovery sweeper
+
+2C.1 adds an explicit asynchronous processing mode and the process that guarantees recovery without Kafka (ADR-0016).
+Synchronous processing stays the default; no migration was added (V1–V7 unchanged).
+
+```
+ledgerflow.processing.mode × ledgerflow.notifications.mode   (checked before the context refreshes: no DataSource, no Flyway)
+  synchronous  + none    Stage 1: the request reconciles                                   (default)
+  synchronous  + outbox  the request reconciles and notifies; the worker sees UNCHANGED   (diagnostic)
+  asynchronous + outbox  the request records + journals + notifies in ONE transaction; DEFERRED in the response
+  asynchronous + none    refused at startup (nobody would ever be told)
+
+            ┌────────────── API (never talks to Kafka) ──────────────┐
+  request ─>│ invoice/delivery + journal + outbox row: one tx, commit │─> 201/200/202/409 + DEFERRED + status URL
+            └─────────────────────────────┬───────────────────────────┘
+                                          ▼
+                                   PostgreSQL (authoritative)
+             ┌───────────────────────────┼─────────────────────────────────┐
+             ▼                           ▼                                 ▼
+     outbox relay ─> Kafka ─> reconciliation worker          recovery sweeper (PostgreSQL only)
+      (ADR-0014)               (ADR-0015, markers)            every interval: tenants with pending work,
+                                     │                        round-robin pages, persistent cursors,
+                                     │                        session advisory lock between sweepers
+                                     └──────────┬─────────────────────┘
+                                                ▼
+                          ReconciliationService (Stage 1D: locks, unique keys, UNCHANGED)
+```
+
+DEFERRED describes the request, not the payment: by the time the response is read, a worker or the sweeper may
+already have reconciled it. The sweeper finds work only in the authoritative tables (PENDING_EVALUATION, and
+AWAITING_INVOICE whose invoice exists), so a notification lost in Kafka after publication, a stopped worker or a relay
+that cannot reach Kafka all lead to the same recovery. Published outbox rows are never reset. Each pass is bounded and
+fair: a failing payment is reported and passed over, and cannot starve later ones. The four processes (API, relay,
+worker, sweeper) start and stop independently: [`runbooks/processing-modes.md`](runbooks/processing-modes.md),
+[`runbooks/recovery-sweeper.md`](runbooks/recovery-sweeper.md).
+
+Delivery and effect are separate guarantees. Kafka delivery stays at least once: a notification can be published and
+delivered more than once, and the sweeper adds another evaluator. What is exactly once is the **financial effect**
+(Stage 1 unique keys, locks and atomic writes) and the **processed-event marker**, one per (consumer group, event id).
+A second delivery or evaluation finds the marker or sees `UNCHANGED`.
+
+Verification separates what is exact from what depends on reconciliation order: ingestion outcomes and every
+order-independent figure are compared exactly, while the RECONCILED/NEEDS_REVIEW split and the allocation count are
+checked by exact sums and bounds (ADR-0016 section 6, `docs/testing.md`). Not yet: retry topics, parking, offset
+batching, partition scheduling (2D); no distributed benchmark.
+
 ## Stage 2C.0: Kafka reconciliation consumer (accepted)
 
 2C.0 consumes the 2B notifications and drives the **existing** reconciliation services from them (ADR-0015). The HTTP

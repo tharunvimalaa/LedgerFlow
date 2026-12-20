@@ -3,6 +3,7 @@ package dev.ledgerflow.persistence;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import dev.ledgerflow.testsupport.DisposableDatabases;
 import java.util.UUID;
 import java.util.function.Consumer;
 import javax.sql.DataSource;
@@ -56,7 +57,8 @@ class MigrationUpgradeIT {
         }
 
         DataSource as(String user, String password) {
-            return new DriverManagerDataSource(pg.getJdbcUrl(), user, password);
+            return new DriverManagerDataSource(DisposableDatabases.requireDisposable("upgrade test", pg.getJdbcUrl()),
+                    user, password);
         }
 
         /** Flyway as the migration role: how V5 and later are applied. */
@@ -75,7 +77,9 @@ class MigrationUpgradeIT {
         try (PostgreSQLContainer pg = new PostgreSQLContainer(IMAGE).withCopyFileToContainer(
                 MountableFile.forClasspathResource("db/bootstrap/bootstrap.sql"), "/ledgerflow/bootstrap.sql")) {
             pg.start();
-            DataSource ds = new DriverManagerDataSource(pg.getJdbcUrl(), pg.getUsername(), pg.getPassword());
+            DisposableDatabases.register(pg, 5432);
+            DataSource ds = new DriverManagerDataSource(DisposableDatabases.requireDisposable("upgrade test",
+                    pg.getJdbcUrl()), pg.getUsername(), pg.getPassword());
             Db db = new Db(pg, ds, JdbcClient.create(ds), new TransactionTemplate(new DataSourceTransactionManager(ds)));
             db.flyway(version).migrate();
             assertThat(db.currentVersion()).isEqualTo(version);
@@ -395,7 +399,9 @@ class MigrationUpgradeIT {
         try (PostgreSQLContainer pg = new PostgreSQLContainer(IMAGE).withCopyFileToContainer(
                 MountableFile.forClasspathResource("db/bootstrap/bootstrap.sql"), "/ledgerflow/bootstrap.sql")) {
             pg.start();
-            DataSource ds = new DriverManagerDataSource(pg.getJdbcUrl(), pg.getUsername(), pg.getPassword());
+            DisposableDatabases.register(pg, 5432);
+            DataSource ds = new DriverManagerDataSource(DisposableDatabases.requireDisposable("upgrade test",
+                    pg.getJdbcUrl()), pg.getUsername(), pg.getPassword());
             Db db = new Db(pg, ds, JdbcClient.create(ds), new TransactionTemplate(new DataSourceTransactionManager(ds)));
             db.bootstrap();
             Flyway.configure().dataSource(db.as("ledgerflow_migrator", MIGRATOR_PASSWORD)).target("5").load().migrate();
@@ -455,7 +461,9 @@ class MigrationUpgradeIT {
         try (PostgreSQLContainer pg = new PostgreSQLContainer(IMAGE).withCopyFileToContainer(
                 MountableFile.forClasspathResource("db/bootstrap/bootstrap.sql"), "/ledgerflow/bootstrap.sql")) {
             pg.start();
-            DataSource ds = new DriverManagerDataSource(pg.getJdbcUrl(), pg.getUsername(), pg.getPassword());
+            DisposableDatabases.register(pg, 5432);
+            DataSource ds = new DriverManagerDataSource(DisposableDatabases.requireDisposable("upgrade test",
+                    pg.getJdbcUrl()), pg.getUsername(), pg.getPassword());
             Db db = new Db(pg, ds, JdbcClient.create(ds), new TransactionTemplate(new DataSourceTransactionManager(ds)));
             db.bootstrap();
             Flyway.configure().dataSource(db.as("ledgerflow_migrator", MIGRATOR_PASSWORD)).target("6").load().migrate();

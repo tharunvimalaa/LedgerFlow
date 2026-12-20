@@ -7,6 +7,7 @@ import dev.ledgerflow.domain.common.TenantId;
 import dev.ledgerflow.persistence.BusinessPostingAudit;
 import dev.ledgerflow.persistence.LedgerAudit;
 import dev.ledgerflow.persistence.TenantRepository;
+import dev.ledgerflow.testsupport.DisposableDatabases;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -67,6 +68,8 @@ public abstract class ApiTestSupport {
 
     static {
         POSTGRES.start();
+        DisposableDatabases.register(POSTGRES, 5432);
+        DisposableDatabases.requireDisposable("api test", POSTGRES.getJdbcUrl());
         try {
             ExecResult result = POSTGRES.execInContainer("psql", "-X", "-q", "-v", "ON_ERROR_STOP=1",
                     "-v", "migrator_password=" + MIGRATOR_PASSWORD, "-v", "runtime_password=" + RUNTIME_PASSWORD,

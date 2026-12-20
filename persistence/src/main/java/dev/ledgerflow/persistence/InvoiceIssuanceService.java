@@ -38,6 +38,11 @@ import org.springframework.transaction.support.TransactionTemplate;
  * If that write fails, invoice and journal roll back with it. REPLAYED and CONFLICT write nothing, so a
  * retry or a concurrent duplicate never adds a second notification. {@link NotificationMode#NONE}, the
  * default, is the unchanged Stage 1 path.
+ *
+ * <p>With {@link ProcessingMode#ASYNCHRONOUS} (Stage 2C.1, ADR-0016) the wake-up is not run: invoice, issuance
+ * journal and notification commit together and the result reports the wake-up as deferred. The Kafka
+ * reconciliation worker wakes the waiting payments when it receives the notification, and the recovery sweeper
+ * finds any it missed (AWAITING_INVOICE whose invoice exists), directly from PostgreSQL.
  */
 public class InvoiceIssuanceService {
 
@@ -53,6 +58,7 @@ public class InvoiceIssuanceService {
     private final ReconciliationService reconciliation;
     /** Null unless notifications are enabled. */
     private final OutboxRepository outbox;
+    private final ProcessingMode processing;
 
     public InvoiceIssuanceService(PlatformTransactionManager transactions, JdbcClient jdbc, Clock clock) {
         this(transactions, jdbc, clock, NotificationMode.NONE);
@@ -65,6 +71,17 @@ public class InvoiceIssuanceService {
                         ? new OutboxRepository(jdbc) : null);
     }
 
+    /**
+     * Explicit processing mode (Stage 2C.1).
+     *
+     * @throws IllegalStateException for {@link ProcessingMode#ASYNCHRONOUS} without {@link NotificationMode#OUTBOX}
+     */
+    public InvoiceIssuanceService(PlatformTransactionManager transactions, JdbcClient jdbc, Clock clock,
+                                  NotificationMode notifications, ProcessingMode processing) {
+        this(transactions, jdbc, clock, ReconciliationFaults.NONE, outboxFor(jdbc, notifications, processing),
+                processing);
+    }
+
     InvoiceIssuanceService(PlatformTransactionManager transactions, JdbcClient jdbc, Clock clock,
                            ReconciliationFaults faults) {
         this(transactions, jdbc, clock, faults, null);
@@ -73,6 +90,14 @@ public class InvoiceIssuanceService {
     /** @param outbox null for {@link NotificationMode#NONE} */
     InvoiceIssuanceService(PlatformTransactionManager transactions, JdbcClient jdbc, Clock clock,
                            ReconciliationFaults faults, OutboxRepository outbox) {
+        this(transactions, jdbc, clock, faults, outbox, ProcessingMode.SYNCHRONOUS);
+    }
+
+    /** @param outbox null for {@link NotificationMode#NONE}; required for {@link ProcessingMode#ASYNCHRONOUS} */
+    InvoiceIssuanceService(PlatformTransactionManager transactions, JdbcClient jdbc, Clock clock,
+                           ReconciliationFaults faults, OutboxRepository outbox, ProcessingMode processing) {
+        ProcessingMode.requireCompatible(processing, outbox == null ? NotificationMode.NONE : NotificationMode.OUTBOX);
+        this.processing = processing;
         this.tx = new TransactionTemplate(Objects.requireNonNull(transactions));
         this.tx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         this.tx.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
@@ -83,6 +108,16 @@ public class InvoiceIssuanceService {
         this.posting = new PostingService(jdbc, clock);
         this.reconciliation = new ReconciliationService(transactions, jdbc, clock, faults);
         this.outbox = outbox;
+    }
+
+    private static OutboxRepository outboxFor(JdbcClient jdbc, NotificationMode notifications,
+                                              ProcessingMode processing) {
+        ProcessingMode.requireCompatible(processing, notifications);
+        return notifications == NotificationMode.OUTBOX ? new OutboxRepository(jdbc) : null;
+    }
+
+    public ProcessingMode processing() {
+        return processing;
     }
 
     public enum Outcome {
@@ -103,9 +138,11 @@ public class InvoiceIssuanceService {
      * @param wakeFailure   the wake-up could not even list the waiting payments; the invoice is
      *                      committed regardless, and the waiting payments stay AWAITING_INVOICE for
      *                      a retry of this issuance or the sweep. Null otherwise.
+     * @param wakeDeferred  asynchronous processing (Stage 2C.1): this call did not wake anything; whether any
+     *                      payment waits, and what happens to it, is not known from this call
      */
     public record Result(Outcome outcome, Invoice invoice, PayloadHash submittedHash, UUID journalId,
-                         ReconciliationService.BatchReport woken, WakeFailure wakeFailure) {
+                         ReconciliationService.BatchReport woken, WakeFailure wakeFailure, boolean wakeDeferred) {
         public Result {
             Objects.requireNonNull(outcome, "outcome");
             Objects.requireNonNull(invoice, "invoice");
@@ -116,9 +153,17 @@ public class InvoiceIssuanceService {
             if (woken != null && wakeFailure != null) {
                 throw new IllegalArgumentException("a wake-up either reports its batch or its failure");
             }
-            if (outcome == Outcome.CONFLICT && (woken != null || wakeFailure != null)) {
+            if (outcome == Outcome.CONFLICT && (woken != null || wakeFailure != null || wakeDeferred)) {
                 throw new IllegalArgumentException("a conflict wakes nothing");
             }
+            if (wakeDeferred && (woken != null || wakeFailure != null)) {
+                throw new IllegalArgumentException("a deferred wake-up has neither a batch nor a failure");
+            }
+        }
+
+        public Result(Outcome outcome, Invoice invoice, PayloadHash submittedHash, UUID journalId,
+                      ReconciliationService.BatchReport woken, WakeFailure wakeFailure) {
+            this(outcome, invoice, submittedHash, journalId, woken, wakeFailure, false);
         }
 
         public Result(Outcome outcome, Invoice invoice, PayloadHash submittedHash, UUID journalId,
@@ -163,6 +208,10 @@ public class InvoiceIssuanceService {
             return result;
         }
         faults.at(Point.INVOICE_COMMITTED);
+        if (processing == ProcessingMode.ASYNCHRONOUS) {
+            return new Result(result.outcome(), result.invoice(), result.submittedHash(), result.journalId(), null,
+                    null, true);
+        }
         // The invoice is committed. A failure from here on must not look like a failed issuance:
         // it is reported with the committed result. Each payment's own failure is already in the batch.
         try {

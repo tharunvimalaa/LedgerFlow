@@ -23,10 +23,17 @@ spring:
 
 # Stage 2B (ADR-0014): "outbox" also writes Kafka notifications to the transactional outbox, in the same
 # transaction as each new invoice or payment delivery. Default "none": the synchronous Stage 1 path, unchanged.
-# Reconciliation stays synchronous in both modes. Publishing is the separate outbox relay (worker module).
+# Publishing is the separate outbox relay (worker module); the API never talks to Kafka.
+#
+# Stage 2C.1 (ADR-0016): processing "synchronous" (default) reconciles inside the request, in either notification
+# mode ("outbox" with synchronous is the diagnostic mode). "asynchronous" only records and announces; the
+# reconciliation worker and the recovery sweeper reconcile, and responses report reconciliation as DEFERRED.
+# Asynchronous requires notifications "outbox": any other combination refuses to start.
 ledgerflow:
   notifications:
     mode: ${LEDGERFLOW_NOTIFICATIONS_MODE:none}
+  processing:
+    mode: ${LEDGERFLOW_PROCESSING_MODE:synchronous}
 
 # Demo tenants are created only when asked for, e.g. --ledgerflow.demo.seed-tenants=demo-a,demo-b
 # (or LEDGERFLOW_DEMO_SEED_TENANTS). Unset: startup writes nothing. Never creates financial data.

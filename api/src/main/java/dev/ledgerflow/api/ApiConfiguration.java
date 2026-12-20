@@ -11,6 +11,7 @@ import dev.ledgerflow.persistence.NotificationMode;
 import dev.ledgerflow.persistence.PaymentEventQuery;
 import dev.ledgerflow.persistence.PaymentIntake;
 import dev.ledgerflow.persistence.PaymentRepository;
+import dev.ledgerflow.persistence.ProcessingMode;
 import dev.ledgerflow.persistence.ReconciliationIssueRepository;
 import dev.ledgerflow.persistence.TenantRepository;
 import java.time.Clock;
@@ -41,11 +42,29 @@ import tools.jackson.databind.type.LogicalType;
 public class ApiConfiguration implements WebMvcConfigurer {
 
     private final TenantRepository tenants;
+    private final NotificationMode notifications;
+    private final ProcessingMode processing;
 
-    ApiConfiguration(JdbcClient jdbc, @Value("${server.address:}") String serverAddress) {
+    ApiConfiguration(JdbcClient jdbc, @Value("${server.address:}") String serverAddress,
+                     @Value("${ledgerflow.notifications.mode:none}") String notificationMode,
+                     @Value("${ledgerflow.processing.mode:synchronous}") String processingMode) {
         // Refuse to start, before any port is bound, unless the API listens on loopback only.
         LoopbackGuard.requireLoopback(serverAddress);
+        // Stage 2C.1 (ADR-0016): an unknown value, or asynchronous processing without the outbox, also refuses to
+        // start here, before any port is bound and before a request could be accepted with nobody to process it.
+        this.notifications = parseNotificationMode(notificationMode);
+        this.processing = ProcessingMode.parse(processingMode);
+        ProcessingMode.requireCompatible(processing, notifications);
         this.tenants = new TenantRepository(jdbc);
+    }
+
+    static NotificationMode parseNotificationMode(String mode) {
+        return switch (mode.strip().toLowerCase(java.util.Locale.ROOT)) {
+            case "none" -> NotificationMode.NONE;
+            case "outbox" -> NotificationMode.OUTBOX;
+            default -> throw new IllegalArgumentException(
+                    "ledgerflow.notifications.mode must be none or outbox, was " + mode);
+        };
     }
 
     @Bean
@@ -61,28 +80,31 @@ public class ApiConfiguration implements WebMvcConfigurer {
     /**
      * Stage 2B (ADR-0014): {@code ledgerflow.notifications.mode=outbox} also writes each new invoice's and
      * delivery's Kafka notification to the outbox, in the same transaction. Default {@code none}: the Stage 1
-     * path, unchanged. Either way reconciliation stays synchronous; the API does not depend on Kafka.
+     * path, unchanged. The API never talks to Kafka in any mode.
      */
     @Bean
-    NotificationMode notificationMode(@Value("${ledgerflow.notifications.mode:none}") String mode) {
-        return switch (mode.strip().toLowerCase(java.util.Locale.ROOT)) {
-            case "none" -> NotificationMode.NONE;
-            case "outbox" -> NotificationMode.OUTBOX;
-            default -> throw new IllegalArgumentException(
-                    "ledgerflow.notifications.mode must be none or outbox, was " + mode);
-        };
+    NotificationMode notificationMode() {
+        return notifications;
+    }
+
+    /**
+     * Stage 2C.1 (ADR-0016): {@code ledgerflow.processing.mode} is {@code synchronous} (default: the request
+     * reconciles, in either notification mode) or {@code asynchronous} (the request only records and announces;
+     * the reconciliation worker and the recovery sweeper reconcile). Asynchronous requires {@code outbox}.
+     */
+    @Bean
+    ProcessingMode processingMode() {
+        return processing;
     }
 
     @Bean
-    InvoiceIssuanceService invoiceIssuanceService(PlatformTransactionManager tx, JdbcClient jdbc, Clock clock,
-                                                  NotificationMode notifications) {
-        return new InvoiceIssuanceService(tx, jdbc, clock, notifications);
+    InvoiceIssuanceService invoiceIssuanceService(PlatformTransactionManager tx, JdbcClient jdbc, Clock clock) {
+        return new InvoiceIssuanceService(tx, jdbc, clock, notifications, processing);
     }
 
     @Bean
-    PaymentIntake paymentIntake(PlatformTransactionManager tx, JdbcClient jdbc, Clock clock,
-                                NotificationMode notifications) {
-        return new PaymentIntake(tx, jdbc, clock, notifications);
+    PaymentIntake paymentIntake(PlatformTransactionManager tx, JdbcClient jdbc, Clock clock) {
+        return new PaymentIntake(tx, jdbc, clock, notifications, processing);
     }
 
     @Bean

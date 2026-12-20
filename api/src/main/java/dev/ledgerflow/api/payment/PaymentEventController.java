@@ -53,6 +53,9 @@ import org.springframework.web.bind.annotation.RestController;
  * Payment-event endpoints. Ingestion and reconciliation are {@link PaymentIntake#accept}: the
  * unchanged 1C ingestion transaction, then the unchanged 1D reconciliation transaction. The two
  * are reported separately, so a reconciliation failure is never presented as a failed ingestion.
+ * In asynchronous processing (Stage 2C.1) only the ingestion transaction runs and the reconciliation
+ * is reported as DEFERRED; status codes, idempotency outcomes, the status URL and the post-commit
+ * read are unchanged.
  */
 @RestController
 @RequestMapping("/v1/payment-events")
@@ -62,6 +65,9 @@ public class PaymentEventController {
     private static final String RECOVERY = "the delivery is durably accepted, but this reconciliation attempt failed;"
             + " the payment's current state is not known from this attempt (see payment, or status_url);"
             + " resubmitting this identical event (a replay) or the recovery sweep evaluates it again";
+    static final String DEFERRED = "asynchronous processing: this request recorded the delivery and its notification"
+            + " and did not perform reconciliation; the reconciliation worker or the recovery sweeper evaluates the"
+            + " payment. DEFERRED says nothing about the payment's current state (see payment, or status_url)";
 
     private final PaymentIntake intake;
     private final PaymentRepository payments;
@@ -145,6 +151,9 @@ public class PaymentEventController {
     }
 
     private static ReconciliationView reconciliation(PaymentIntake.Acceptance acceptance) {
+        if (acceptance.deferred()) {
+            return new ReconciliationView("DEFERRED", null, null, null, null, null, null, null, DEFERRED);
+        }
         if (!acceptance.reconciliationAttempted()) {
             return new ReconciliationView("NOT_ATTEMPTED", null, null, null, null, null, null, null, null);
         }

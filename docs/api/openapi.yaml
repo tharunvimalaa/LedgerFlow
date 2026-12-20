@@ -43,6 +43,16 @@ info:
     state is unavailable or from an earlier snapshot. Absence of a state is never a statement
     about the state; read the status URL or the resource.
 
+    **Processing modes (Stage 2C.1, ADR-0016).** By default (`ledgerflow.processing.mode=synchronous`) each
+    request reconciles before it answers, as described here. With `asynchronous` (which requires
+    `ledgerflow.notifications.mode=outbox`; any other combination refuses to start) a request records the
+    invoice or delivery, its journal and its outbox notification in one transaction and answers without
+    reconciling: `reconciliation.status` and `wake_up.status` are `DEFERRED`. Status codes, idempotency
+    outcomes, status URLs, money representation, conflict evidence and enrichment reads are unchanged. DEFERRED
+    only says what this request did; it does not say that the payment is still pending. The reconciliation
+    worker (from the Kafka notification) and the recovery sweeper (from PostgreSQL) evaluate the payment
+    later; read `status_url` or the payment for its current state. Acceptance never depends on Kafka.
+
     **Rate limits:** none (loopback-only prototype).
 servers:
   - url: http://127.0.0.1:8080
@@ -469,10 +479,15 @@ components:
         wake_up:
           type: object
           properties:
-            status: {type: string, enum: [COMPLETED, COMPLETED_WITH_FAILURES, FAILED]}
+            status:
+              type: string
+              enum: [COMPLETED, COMPLETED_WITH_FAILURES, FAILED, DEFERRED]
+              description: |
+                DEFERRED (asynchronous processing only): this request woke nothing; `reconciled` and `failed`
+                are 0 and `more_pending` is null. It says nothing about whether any payment is waiting.
             reconciled: {type: integer}
             failed: {type: integer}
-            more_pending: {type: boolean}
+            more_pending: {type: [boolean, 'null'], description: Null when DEFERRED (nothing was looked at).}
             failures:
               type: array
               items:
@@ -543,7 +558,13 @@ components:
         reconciliation:
           type: object
           properties:
-            status: {type: string, enum: [COMPLETED, FAILED, NOT_ATTEMPTED]}
+            status:
+              type: string
+              enum: [COMPLETED, FAILED, NOT_ATTEMPTED, DEFERRED]
+              description: |
+                NOT_ATTEMPTED: a conflicting delivery (409) never reconciles. DEFERRED (asynchronous
+                processing only): this request did not perform reconciliation; every other field but
+                `recovery` is null. DEFERRED does not assert that the payment is still pending.
             outcome:
               type: [string, 'null']
               description: |

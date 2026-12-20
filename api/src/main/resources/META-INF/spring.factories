@@ -1,0 +1,2 @@
+# Stage 2C.1: processing-mode compatibility is checked before the context refreshes (before Flyway can migrate).
+org.springframework.context.ApplicationContextInitializer=dev.ledgerflow.api.ProcessingModeInitializer

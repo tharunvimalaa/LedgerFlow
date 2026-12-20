@@ -32,7 +32,7 @@ def api_shape(dashboard):
 
 
 class FakeApi:
-    def __init__(self, dataset, faults=None, dashboards=None, delay=None):
+    def __init__(self, dataset, faults=None, dashboards=None, delay=None, processing="synchronous"):
         self.expect = defaultdict(deque)
         self.seq_of_body = {}
         for ev, exp in zip(lines(Path(dataset) / "events.jsonl"), lines(Path(dataset) / "expected.jsonl")):
@@ -44,6 +44,7 @@ class FakeApi:
         self.replays = 0
         self.delay = delay                  # optional: seq -> seconds the server takes before answering
         self.lock = threading.Lock()
+        self.processing = processing        # "asynchronous": answer as an API with ledgerflow.processing.mode=asynchronous
         api = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -53,7 +54,7 @@ class FakeApi:
                 pass
 
             def _send(self, status, doc):
-                data = json.dumps(doc).encode()
+                data = json.dumps(api.as_processed(doc)).encode()
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(data)))
@@ -113,6 +114,18 @@ class FakeApi:
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.port = self.server.server_address[1]
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+
+    def as_processed(self, doc):
+        """Asynchronous processing: the same answer, but nothing was reconciled or woken by the request."""
+        if self.processing != "asynchronous" or not isinstance(doc, dict):
+            return doc
+        doc = dict(doc)
+        if "reconciliation" in doc:
+            doc["reconciliation"] = {"status": "DEFERRED", "outcome": None, "applied_minor": None,
+                                     "residual_minor": None, "failure_kind": None, "recovery": "deferred"}
+        if "wake_up" in doc:
+            doc["wake_up"] = {"status": "DEFERRED", "reconciled": 0, "failed": 0, "more_pending": None}
+        return doc
 
     @staticmethod
     def replay_of(exp):

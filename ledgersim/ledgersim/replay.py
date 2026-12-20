@@ -251,8 +251,17 @@ def _settled_state(reconciliation):
     return "NEEDS_REVIEW"       # MATCHED_WITH_RESIDUAL and NEEDS_REVIEW_<reason>
 
 
-def classify(expected, status, doc, recovered=False):
+PROCESSING_MODES = ("synchronous", "asynchronous")
+
+
+def classify(expected, status, doc, recovered=False, processing="synchronous"):
     """Compare one response with its expectation: (class, reason, via_replay).
+
+    processing="asynchronous" (Stage 2C.1, ADR-0016): the API records and announces but does not reconcile, so the
+    status code, the invoice outcome and every ingestion field are still exact, while the reconciliation part must be
+    DEFERRED (and the invoice wake-up too). Which allocation a payment eventually gets is decided later, in an order
+    this client cannot see, so no reconciliation outcome or amount is compared here; `verify --check async` checks
+    the final financial state.
 
     recovered=True means an earlier attempt of this same request failed ambiguously (lost response, uncertain
     commit, 503), so it may have been committed. The resubmission is then allowed to see the *replay* of its own
@@ -287,10 +296,16 @@ def classify(expected, status, doc, recovered=False):
         if doc.get("outcome") != expected["outcome"]:
             return MISMATCH, "expected %s, got %s" % (expected["outcome"], doc.get("outcome")), False
         wake = doc.get("wake_up") or {}
+        if processing == "asynchronous":
+            if wake.get("status") != "DEFERRED":
+                return MISMATCH, "asynchronous: expected wake_up DEFERRED, got %s" % wake.get("status"), False
+            return OK, None, via_replay
         if wake.get("status") not in (None, "COMPLETED"):
             return FAILURE, "wake_up %s" % wake.get("status"), False
         return OK, None, via_replay
     ing, rec = doc.get("ingestion") or {}, doc.get("reconciliation") or {}
+    if processing == "asynchronous":
+        return _classify_deferred(expected, ing, rec, recovered)
     if rec.get("status") == "FAILED":
         return FAILURE, "reconciliation FAILED (%s) after durable acceptance" % rec.get("failure_kind"), False
     if recovered and not expected["replayed"] and ing.get("replayed") is True:
@@ -315,8 +330,29 @@ def classify(expected, status, doc, recovered=False):
     return OK, None, False
 
 
+def _classify_deferred(expected, ing, rec, recovered):
+    """An accepted payment event under asynchronous processing: exact ingestion, reconciliation DEFERRED."""
+    if rec.get("status") != "DEFERRED":
+        return MISMATCH, "asynchronous: expected reconciliation DEFERRED, got %s" % rec.get("status"), False
+    for key in ("outcome", "applied_minor", "residual_minor", "failure_kind"):
+        if rec.get(key) is not None:
+            return MISMATCH, "asynchronous: DEFERRED reconciliation carries %s=%s" % (key, rec.get(key)), False
+    if recovered and not expected["replayed"] and ing.get("replayed") is True:
+        for key, got, ok in (("outcome", ing.get("outcome"), expected["outcome"]),
+                             ("effect", ing.get("financial_effect"), "NONE")):
+            if got != ok:
+                return MISMATCH, "replay after retry, %s: expected %s, got %s" % (key, ok, got), False
+        return OK, None, True
+    for key, got in (("outcome", ing.get("outcome")), ("replayed", ing.get("replayed")),
+                     ("effect", ing.get("financial_effect"))):
+        if got != expected[key]:
+            return MISMATCH, "%s: expected %s, got %s" % (key, expected[key], got), False
+    return OK, None, False
+
+
 class Stats:
-    def __init__(self):
+    def __init__(self, processing="synchronous"):
+        self.processing = processing
         self.sent = 0
         self.classes = Counter()
         self.accounting = Counter()
@@ -332,7 +368,8 @@ class Stats:
         self.recoveries_total = 0
 
     def record(self, ev, exp, reply):
-        cls, reason, via_replay = classify(exp, reply.status, reply.doc, recovered=reply.retried)
+        cls, reason, via_replay = classify(exp, reply.status, reply.doc, recovered=reply.retried,
+                                           processing=self.processing)
         self.sent += 1
         self.classes[cls] += 1
         if cls == FAILURE:
@@ -473,14 +510,16 @@ def ensure_clean_tenants(client, tenants):
 
 
 def run_replay(dataset, host, port, mode="sequential", workers=1, max_problems=50, progress=0, timeout=60.0,
-               retries=3, backoff=0.2):
+               retries=3, backoff=0.2, processing="synchronous"):
     # The CLI has already run check_dataset (full re-hash). Here the manifest is validated structurally and
     # _pairs enforces line-by-line alignment and the exact event count, so a short or misaligned stream raises.
+    if processing not in PROCESSING_MODES:
+        raise Refused("unknown processing mode " + str(processing))
     manifest = validate_manifest(load_manifest(dataset))
     total = manifest["counts"]["events"]
     abort = threading.Event()
     started = time.monotonic()
-    stats = Stats()
+    stats = Stats(processing)
     if mode == "sequential":
         client = Client(host, port, timeout, retries, backoff)
         try:
@@ -497,7 +536,7 @@ def run_replay(dataset, host, port, mode="sequential", workers=1, max_problems=5
             client.close()
     elif mode == "keyed":
         queues = [queue.Queue(maxsize=512) for _ in range(workers)]
-        per_worker = [Stats() for _ in range(workers)]
+        per_worker = [Stats(processing) for _ in range(workers)]
         problems = [0]
         lock = threading.Lock()
         errors = []
@@ -554,6 +593,7 @@ def run_replay(dataset, host, port, mode="sequential", workers=1, max_problems=5
     report = stats.report()
     report.update({
         "mode": mode,
+        "processing": processing,
         "workers": workers if mode == "keyed" else 1,
         "events_in_dataset": total,
         "aborted_after_too_many_problems": abort.is_set(),
@@ -607,9 +647,56 @@ def invariant_view(doc):
                              v["allocations"]["amount_minor"]]}
 
 
+VERIFY_CHECKS = ("full", "async", "invariants")
+SETTLED = ("RECONCILED", "NEEDS_REVIEW")
+
+
+def async_differences(want, got):
+    """'async' check (Stage 2C.1, ADR-0016): every dashboard figure that does not depend on the order in which
+    payments are reconciled, compared exactly; the order-dependent ones by their exact sums or sound bounds.
+
+    Under asynchronous processing the worker and the sweeper evaluate payments in an order the dataset does not fix.
+    Each evaluation applies min(payment, outstanding), so each invoice ends with allocated = min(amount, sum of the
+    payments that can match it) in every order: invoice counts, statuses and totals, payment and allocation totals,
+    AWAITING_INVOICE, ingestion and every review reason but OVERPAYMENT are exact. Which payments carry a residual
+    (RECONCILED vs NEEDS_REVIEW, OVERPAYMENT items) and how many allocations exist are not: those are checked as the
+    exact RECONCILED + NEEDS_REVIEW sum, PENDING_EVALUATION = 0, and
+    invoices with an allocation <= allocations <= settled payments."""
+    w, g = dict(want), dict(got)
+    out = []
+    ws, gs = dict(w["payments"]["by_reconciliation_state"]), dict(g["payments"]["by_reconciliation_state"])
+    settled_w = sum(ws.pop(k, 0) for k in SETTLED)
+    settled_g = sum(gs.pop(k, 0) for k in SETTLED)
+    if settled_w != settled_g:
+        out.append({"field": "payments.by_reconciliation_state.RECONCILED+NEEDS_REVIEW", "expected": settled_w,
+                    "actual": settled_g})
+    if gs.get("PENDING_EVALUATION", 0) != 0:
+        out.append({"field": "payments.by_reconciliation_state.PENDING_EVALUATION", "expected": 0,
+                    "actual": gs.get("PENDING_EVALUATION")})
+    w["payments"] = dict(w["payments"], by_reconciliation_state=ws)
+    g["payments"] = dict(g["payments"], by_reconciliation_state=gs)
+    wr = dict(w["review_items"]["open_by_reason"])
+    gr = dict(g["review_items"]["open_by_reason"])
+    wr.pop("OVERPAYMENT", None)
+    gr.pop("OVERPAYMENT", None)
+    w["review_items"], g["review_items"] = {"open_by_reason": wr}, {"open_by_reason": gr}
+    allocations = g["allocations"]["count"]
+    with_allocation = sum(v for k, v in w["invoices"]["by_status"].items() if k != "OPEN")
+    if not with_allocation <= allocations <= settled_w:
+        out.append({"field": "allocations.count", "expected": "between %d and %d" % (with_allocation, settled_w),
+                    "actual": allocations})
+    w["allocations"] = {"amount_minor": w["allocations"]["amount_minor"]}
+    g["allocations"] = {"amount_minor": g["allocations"]["amount_minor"]}
+    out.extend(diff(w, g))
+    return out
+
+
 def verify(dataset, host, port, check="full", timeout=60.0):
     """Compare every tenant's dashboard with truth.json. 'full' = sequential expectation (every figure);
-    'invariants' = only the order-independent quantities and conservation."""
+    'async' = everything order-independent exactly, the rest by exact sums and bounds (asynchronous processing,
+    after draining); 'invariants' = only the order-independent quantities and conservation."""
+    if check not in VERIFY_CHECKS:
+        raise Refused("unknown check " + str(check))
     manifest = check_dataset(dataset)
     truth = json.loads((Path(dataset) / TRUTH_FILE).read_text(encoding="utf-8"))
     client = Client(host, port, timeout)
@@ -623,6 +710,11 @@ def verify(dataset, host, port, check="full", timeout=60.0):
                 continue
             if check == "full":
                 found = diff(block["dashboard"], view(doc))
+            elif check == "async":
+                found = async_differences(block["dashboard"], view(doc))
+                conservation = invariant_view(doc)["conservation"]
+                if len(set(conservation)) != 1:
+                    found.append({"field": "conservation", "expected": "equal", "actual": conservation})
             else:
                 inv = truth["invariants"]["tenants"][tenant]
                 got = invariant_view(doc)

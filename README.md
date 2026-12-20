@@ -63,7 +63,7 @@ The API connects as the restricted `ledgerflow_runtime` role and migrates as
 Resetting local data is destructive: `docker compose -f infra/compose.yaml down -v` deletes the
 `ledgerflow-pgdata` volume. Only disposable synthetic data should ever be in it.
 
-### Kafka (optional, Stage 2A to 2C.0)
+### Kafka (optional, Stage 2A to 2C.1)
 
 Kafka is in the `distributed` Compose profile and is **not** needed by the API. The `events/` and `worker/` tests use
 their own disposable brokers. With `LEDGERFLOW_NOTIFICATIONS_MODE=outbox` the API also writes Kafka notifications to
@@ -72,6 +72,16 @@ publishes them ([runbook](docs/runbooks/outbox-relay.md), [ADR-0014](docs/decisi
 The default (`none`) is the unchanged synchronous path. The optional reconciliation worker (Stage 2C.0) consumes the
 notifications and reconciles from them, idempotently next to the synchronous API
 ([runbook](docs/runbooks/reconciliation-worker.md), [ADR-0015](docs/decisions/0015-reconciliation-consumer-and-processing-state.md)).
+
+**Asynchronous processing (Stage 2C.1).** With `LEDGERFLOW_PROCESSING_MODE=asynchronous` (which requires
+`LEDGERFLOW_NOTIFICATIONS_MODE=outbox`; other combinations refuse to start) the API records, journals and notifies in
+one transaction and answers without reconciling: responses say `DEFERRED` (this request did not reconcile; not a claim
+that the payment is pending). The worker reconciles from notifications. The **recovery sweeper** reconciles from
+PostgreSQL whatever the notifications missed (lost messages, a stopped worker or relay) and needs no Kafka. Kafka
+delivery stays at least once; what is exactly once is the financial effect and the one processed-event marker per
+(consumer group, event), not the delivery. API, relay,
+worker and sweeper start and stop independently: [processing modes](docs/runbooks/processing-modes.md),
+[sweeper runbook](docs/runbooks/recovery-sweeper.md), [ADR-0016](docs/decisions/0016-asynchronous-acceptance-and-recovery-sweeper.md).
 
 ```bash
 infra/kafka-up.sh        # starts Kafka, then exits non-zero unless the kafka-init step exited 0 (topics created)
@@ -94,7 +104,7 @@ To discard only Kafka's data, stop Kafka and run `docker volume rm ledgerflow-ka
 | `domain/` | Pure Java domain model and invariants (`Money` in exact minor units). No Spring, no JDBC. |
 | `persistence/` | Flyway migrations and explicit JDBC code. No ORM. |
 | `events/` | Stage 2A: versioned Kafka event contracts, partition keys, topic specification and client reliability settings. Independent of PostgreSQL. |
-| `worker/` | Stage 2B: the outbox relay (`OutboxPublisher`, `OutboxRelay`): leases outbox rows, publishes them to Kafka at least once ([runbook](docs/runbooks/outbox-relay.md)). Stage 2C.0: the reconciliation worker (`ReconciliationWorker`): consumes both topics with manual acknowledgment, verifies each notification against PostgreSQL, reconciles through the existing services, quarantines invalid records ([runbook](docs/runbooks/reconciliation-worker.md)). |
+| `worker/` | Stage 2B: the outbox relay (`OutboxPublisher`, `OutboxRelay`): leases outbox rows, publishes them to Kafka at least once ([runbook](docs/runbooks/outbox-relay.md)). Stage 2C.0: the reconciliation worker (`ReconciliationWorker`): consumes both topics with manual acknowledgment, verifies each notification against PostgreSQL, reconciles through the existing services, quarantines invalid records ([runbook](docs/runbooks/reconciliation-worker.md)). Stage 2C.1: the recovery sweeper (`RecoverySweeper`): scheduled, bounded, fair passes that reconcile pending work straight from PostgreSQL, without Kafka ([runbook](docs/runbooks/recovery-sweeper.md)). |
 | `api/` | Spring Boot 4 HTTP service: `/v1` REST API ([OpenAPI](docs/api/openapi.yaml)), `/actuator/health`, `/actuator/prometheus`. |
 | `ledgersim/` | Python standard-library dataset generator and replay CLI: deterministic synthetic workloads with independent ground truth ([README](ledgersim/README.md)). |
 | `benchmarks/` | LedgerBench: open-loop benchmark harness and the 1H.1 trial runner ([README](benchmarks/README.md), [method](docs/benchmarking.md)). |

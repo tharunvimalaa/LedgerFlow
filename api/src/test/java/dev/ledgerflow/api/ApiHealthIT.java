@@ -3,6 +3,7 @@ package dev.ledgerflow.api;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import dev.ledgerflow.testsupport.DisposableDatabases;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -45,6 +46,7 @@ class ApiHealthIT {
     /** Runs the bootstrap (before the context, so before Flyway) and wires the two connections. */
     @DynamicPropertySource
     static void databaseRoles(DynamicPropertyRegistry registry) throws Exception {
+        DisposableDatabases.register(POSTGRES, 5432);
         ExecResult result = POSTGRES.execInContainer("psql", "-X", "-q", "-v", "ON_ERROR_STOP=1",
                 "-v", "migrator_password=" + MIGRATOR_PASSWORD, "-v", "runtime_password=" + RUNTIME_PASSWORD,
                 "-U", POSTGRES.getUsername(), "-d", POSTGRES.getDatabaseName(), "-f", "/ledgerflow/bootstrap.sql");

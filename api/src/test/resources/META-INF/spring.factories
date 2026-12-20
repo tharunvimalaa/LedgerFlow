@@ -1,0 +1,2 @@
+# Test classpath only: the database isolation guard for every application context a test starts.
+org.springframework.context.ApplicationContextInitializer=dev.ledgerflow.api.DatabaseIsolationInitializer

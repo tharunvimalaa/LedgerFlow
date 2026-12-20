@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
 import dev.ledgerflow.domain.common.TenantId;
+import dev.ledgerflow.testsupport.DisposableDatabases;
 import java.io.IOException;
 import java.sql.SQLException;
 import java.util.HexFormat;
@@ -60,6 +61,7 @@ public abstract class PostgresTestSupport {
 
     static {
         POSTGRES.start();
+        DisposableDatabases.register(POSTGRES, 5432);
         String db = POSTGRES.getDatabaseName();
         ADMIN = JdbcClient.create(adminDataSource(db));
         bootstrap(db);
@@ -73,7 +75,8 @@ public abstract class PostgresTestSupport {
     }
 
     static String jdbcUrl(String database) {
-        return "jdbc:postgresql://" + POSTGRES.getHost() + ":" + POSTGRES.getMappedPort(5432) + "/" + database;
+        return DisposableDatabases.requireDisposable("persistence test",
+                "jdbc:postgresql://" + POSTGRES.getHost() + ":" + POSTGRES.getMappedPort(5432) + "/" + database);
     }
 
     static DataSource adminDataSource(String database) {

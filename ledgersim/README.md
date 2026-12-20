@@ -36,6 +36,11 @@ python3 -m ledgersim replay out/demo --base-url http://127.0.0.1:8080 \
 python3 -m ledgersim replay out/demo --base-url http://127.0.0.1:8080 \
         --execute --target-is-disposable-database --mode keyed --workers 8 --verify
 python3 -m ledgersim verify out/demo --base-url http://127.0.0.1:8080 [--check invariants]   # read-only
+
+# Asynchronous API (LEDGERFLOW_PROCESSING_MODE=asynchronous): replay, wait until drained, then verify
+python3 -m ledgersim replay out/demo --base-url http://127.0.0.1:8080 \
+        --execute --target-is-disposable-database --processing asynchronous
+python3 -m ledgersim verify out/demo --base-url http://127.0.0.1:8080 --check async
 ```
 
 Exit codes: `0` success, `1` a mismatch, unexpected failure or verification difference, `2` refused
@@ -157,6 +162,19 @@ Allocation counts, which payment carries a residual, and the review items for ov
 invariants. Both computations (the oracle and the template invariants) are derived separately and
 compared in the unit tests.
 
+**Asynchronous processing (Stage 2C.1, ADR-0016).** Against an API with
+`LEDGERFLOW_PROCESSING_MODE=asynchronous`, run `replay --processing asynchronous`. Status codes and every ingestion
+field (outcome, replayed, financial effect, conflict codes) are compared exactly. The reconciliation and the invoice
+wake-up must be `DEFERRED` and carry no outcome: the request did not reconcile, and which allocation a payment later
+gets is not decided by the delivery order. `--verify` is refused in this mode because nothing has settled yet. Wait
+until the outbox is published and no payment is PENDING_EVALUATION (`docs/runbooks/processing-modes.md`), then run
+`verify --check async`. It compares every dashboard figure that is the same in every reconciliation order exactly:
+invoice counts, statuses and totals, payment and allocation totals, AWAITING_INVOICE, stored deliveries, and review
+reasons other than OVERPAYMENT. The order-dependent ones are checked as the exact RECONCILED + NEEDS_REVIEW sum,
+PENDING_EVALUATION = 0, and `paid invoices ≤ allocations ≤ settled payments`, plus conservation. The unit tests run
+the oracle over every permutation of a delivery set to show that these figures agree across orders while the
+sequential ones differ.
+
 ## Scalability and bounded memory
 
 Nothing holds the dataset in memory: scenarios are generated lazily, the reorder buffer is a heap of
@@ -232,7 +250,7 @@ exists exactly once.
 ## Tests
 
 ```sh
-python3 -m unittest discover -s ledgersim/tests                 # 76 tests, about 40 s (also from ledgersim/)
+python3 -m unittest discover -s ledgersim/tests                 # 85 tests, about 60 s (also from ledgersim/)
 ./mvnw -pl api -am verify -Dit.test=LedgerSimFixtureIT          # replay into a disposable PostgreSQL
 ```
 
