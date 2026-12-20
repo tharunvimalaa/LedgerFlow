@@ -231,6 +231,11 @@ public class ConsumerFailureRepository {
                 .list();
     }
 
+    /** One parked notification, with its stored record bytes (read-only). */
+    public Optional<Parked> findParked(UUID failedRecordId) {
+        return findParkedById(failedRecordId);
+    }
+
     private Optional<Parked> findParkedById(UUID failedRecordId) {
         return jdbc.sql("SELECT " + RECORD_COLUMNS + """
                         , p.category, p.attempts, p.verified_event_id, p.detail, p.parked_at

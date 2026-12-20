@@ -140,9 +140,15 @@ class GuardTest(unittest.TestCase):
 
     def test_the_expected_triggers_come_from_the_migrations(self):
         exp = environment.expected_triggers()
-        self.assertEqual(len(exp), 47)   # V2-V5: 28, V6 (outbox): 4, V7 (consumer state): 6, V8: 0, V9 (retry): 9
+        self.assertEqual(len(exp), 54)   # V2-V5: 28, V6: 4, V7: 6, V8: 0, V9 (retry): 9, V10 (recovery): 7
         self.assertEqual(exp[("outbox", "outbox_lifecycle")], ("ledger_outbox_transition", False))
-        self.assertEqual(environment.expected_migrations(), 9)   # V8: quarantine topic identity; V9: retry and parking
+        self.assertEqual(environment.expected_migrations(), 10)  # V9: retry and parking; V10: parked recovery
+        self.assertEqual(exp[("consumer_recovery_state", "consumer_recovery_state_transition")],
+                         ("ledger_recovery_state_guard", False))
+        self.assertEqual(exp[("consumer_recovery_state", "consumer_recovery_state_history")],
+                         ("ledger_recovery_state_history", False))
+        self.assertEqual(exp[("consumer_recovery_events", "consumer_recovery_events_matches_state")],
+                         ("ledger_recovery_event_before_insert", False))
         self.assertEqual(exp[("consumer_parked_notifications", "consumer_parked_notifications_matches_attempts")],
                          ("ledger_parked_notification_before_insert", False))
         self.assertEqual(exp[("consumer_retry_attempts", "consumer_retry_attempts_contiguous")],
@@ -218,11 +224,33 @@ class GuardTest(unittest.TestCase):
         immutable = {t for (t, _), (fn, _) in environment.expected_triggers().items()
                      if fn == "ledger_reject_mutation" and t.startswith("consumer_")}
         self.assertEqual(immutable, {"consumer_processed_events", "consumer_quarantine", "consumer_failed_records",
-                                     "consumer_retry_attempts", "consumer_parked_notifications"})
+                                     "consumer_retry_attempts", "consumer_parked_notifications",
+                                     "consumer_recovery_state", "consumer_recovery_events"})
         for table in sorted(immutable):
             for privilege in ("UPDATE", "DELETE", "TRUNCATE"):
                 with self.subTest(table=table, privilege=privilege):
                     self.assertIn((table, privilege), environment.FORBIDDEN_PRIVILEGES)
+
+    def test_v10_recovery_privileges_are_forbidden_to_the_runtime_role(self):
+        # Recovery state: column-level UPDATE of its lifecycle only, so the table-level UPDATE (which would cover the
+        # identity columns), DELETE, TRUNCATE, TRIGGER and REFERENCES are forbidden; its history is append-only.
+        for table in ("consumer_recovery_state", "consumer_recovery_events"):
+            for privilege in ("UPDATE", "DELETE", "TRUNCATE", "TRIGGER", "REFERENCES"):
+                with self.subTest(table=table, privilege=privilege):
+                    self.assertIn((table, privilege), environment.FORBIDDEN_PRIVILEGES)
+                    self.refused(lambda s, t=table, p=privilege: s.update(
+                        runtime_forbidden_privileges=["%s:%s" % (t, p)]), "forbidden privileges")
+
+    def test_v10_recovery_triggers_are_guarded(self):
+        exp = environment.expected_triggers()
+        for name in ("consumer_recovery_state_transition", "consumer_recovery_state_history",
+                     "consumer_recovery_state_no_delete", "consumer_recovery_state_no_truncate"):
+            with self.subTest(name=name):
+                self.assertIn(("consumer_recovery_state", name), exp)
+                self.refused(lambda s, n=name: s.update(triggers=[t for t in s["triggers"] if t["name"] != n]),
+                             "trigger %s on consumer_recovery_state is missing" % name)
+        self.refused(lambda s: [t.update(enabled="D") for t in s["triggers"]
+                                if t["name"] == "consumer_recovery_state_transition"], "is not enabled")
 
     def test_the_privilege_probe_is_generated_from_the_fixed_list_only(self):
         sql = environment.forbidden_privileges_sql()

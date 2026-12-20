@@ -2,6 +2,95 @@
 
 ## Stage 2: distributed workers (started 2026-12-19)
 
+### 2E.1: durable, bounded recovery of parked notifications (2026-12-20), accepted with review corrections
+
+Built from approved commit 55f59ba. Provisionally approved at review subject to four corrections and a documentation
+fix (below). They were made, and the stage is **committed locally, not pushed**. Decision record:
+[ADR-0020](decisions/0020-parked-notification-recovery.md) (accepted). Runbook:
+[`recovery-worker.md`](runbooks/recovery-worker.md).
+
+The stage adds the append-only migration V10 and leaves V1 to V9 byte-identical (checksums pinned in `MigrationIT`).
+V10 needed no change for the corrections, so its pin is the one submitted for review. The synchronous API is
+unchanged. No benchmark was run, the live `ledgerflow-postgres` was not touched, and Stage 2F has not begun.
+
+**Done**
+- **V10** adds `consumer_recovery_state` (one row per parked notification) and `consumer_recovery_events` (an
+  append-only history, one row per state version, written by trigger). The database enforces:
+  - the state machine;
+  - a completion backed by a processed-event marker;
+  - redrive only from `MANUAL_REVIEW`, by an operator;
+  - immutability of identity and history;
+  - no `DELETE` or `TRUNCATE`.
+
+  The runtime role may update only the lifecycle columns. V9 evidence is never changed.
+- **Leased claims, one at a time.** Each pass claims up to `CLAIM_BATCH` items, one at a time and just before
+  processing each, with `FOR UPDATE SKIP LOCKED`, unique tokens and expiry on the database clock. The lease is
+  re-checked before processing starts. Every result write is fenced by the token. An expired lease is reclaimed, and
+  a stale worker changes nothing (`LEASE_LOST`). A lease that expires *during* processing can overlap two attempts:
+  wasted work, but one financial effect.
+- **Redrive from stored bytes.** `NotificationProcessor.redrive` runs the same verification and services as a Kafka
+  delivery, with no transaction held while processing. It skips only the "already parked" short circuit. A record that
+  no longer verifies is rejected, never quarantined. Nothing is republished, no offset is moved, and no operation is
+  created.
+- **Completion** happens only on `Completed` or `AlreadyComplete`. A failed or uncertain completion write leaves the
+  lease to expire, and the next claim records `ALREADY_COMPLETE`.
+- **Budgets.** Business failures use a per-round budget with capped exponential backoff, then go to `MANUAL_REVIEW`.
+  Rejections go to `MANUAL_REVIEW` at once and count one business attempt. Infrastructure failures never use the
+  budget and have no limit: during an outage an item stays `SCHEDULED`, with no terminal state.
+- **`RecoveryWorkerMain`**: no Kafka, one thread, a pool of at most 2, timeouts, and a bounded shutdown that stops
+  claiming and releases an unstarted claim. It refuses a database without V10. A thread ending without a stop request
+  (an `Error`, a bug, an unsolicited interrupt) makes the process exit 2.
+- **`RecoveryAdmin`** (`list`, `show`, `redrive --round N`):
+  - a strict loopback-only URL check; this guards against misconfiguration and is not authorization;
+  - redrive at most once per round: a repeated, raced or delayed request is `STALE` and writes nothing;
+  - prior history kept.
+- **Guards.** Exact runtime grants (`RuntimeRoleIT`). LedgerBench forbids the V10 privileges and expects 54 triggers
+  and 10 migrations.
+
+**Review corrections** (ADR-0020, "Review corrections"; each regression test fails with its fix reverted, where noted)
+1. Queued leases: batch claims replaced by just-in-time single claims plus a pre-processing lease check.
+   `ParkedRecoveryIT.aSlowFirstNotificationNeverLetsAQueuedLeaseExpireUnderAnotherWorker` fails without the check
+   (the slow worker processed work it no longer held).
+2. Redrive idempotency across rounds: the redrive requires the expected `MANUAL_REVIEW` round, with a conditional
+   update. A stale request returns `STALE` with no history row.
+   `ParkedRecoveryIT.aRedriveAppliesAtMostOncePerRoundEvenWhenRepeatedRacedOrDelayed` covers a duplicate arriving after
+   the next round was exhausted, then an intentional redrive raced by six operators.
+3. Unexpected termination: an unsolicited interrupt is recorded as a failure.
+   `RecoveryWorkerIT.anUnsolicitedInterruptIsAnUnexpectedTerminationAndTheSupervisorExitsNonZero` fails without it (the
+   supervisor returned 0, not 2). A requested stop still returns 0.
+4. Local operator safety: a strict URL shape and a parameter allowlist (`sslmode`, `gssEncMode`). Encoded and
+   alternative host spellings, malformed authorities and routing options are refused.
+5. ADR-0020's retry table now shows the `REJECTED` counters and states that infrastructure retries have no limit.
+
+**Changed outside the new code**
+- The owner `TRUNCATE` probe on `consumer_parked_notifications` in `ConsumerRetryParkingIT` uses `CASCADE`. The V10
+  foreign key now stops a plain `TRUNCATE` before the immutability trigger can; with `CASCADE` the trigger still
+  refuses it.
+- `MigrationUpgradeIT`'s V9 test migrates to `target("9")`, and a V9→V10 test was added.
+
+**Limitations** (ADR-0020): the operator command uses the runtime role (no operator role); fencing is by token, not
+authorization; one group per worker; no metrics endpoint; no terminal state during an infrastructure outage.
+
+**Follow-up (tooling, not part of this stage):** during 2E.1, `./mvnw ... install -DskipTests` was seen running the
+failsafe integration tests anyway, and a module-only build then picked up a stale persistence jar from the local
+repository. Nothing in `.mvn/` or the POMs explains it. It was not investigated. Reactor builds (`-am`) and full
+`clean verify` runs are unaffected; every result below comes from them.
+
+**Verification** (results below are from the runs in this session)
+- `./mvnw -B clean verify` (Docker 29.8.0, PostgreSQL 18.7 Testcontainers), after the corrections: **BUILD
+  SUCCESS**, 16:29 min, 873 tests, 0 failures, 0 errors, 0 skipped. By module (surefire / failsafe): domain 118;
+  events 27 / 12; persistence 20 / 416; worker 59 / 62; api 31 / 128. Both ledger audits (`LedgerAudit`,
+  `BusinessPostingAudit`) run inside the ITs and report no non-zero rows.
+- `python3 -W error::ResourceWarning -m unittest discover -s ledgersim/tests`: 85 tests, OK.
+- `python3 -W error::ResourceWarning -m unittest discover -s benchmarks/tests`: 52 tests, OK.
+- Regression checks: with the pre-processing lease check removed,
+  `aSlowFirstNotificationNeverLetsAQueuedLeaseExpireUnderAnotherWorker` fails. With the interrupt failure recording
+  removed, `anUnsolicitedInterruptIsAnUnexpectedTerminationAndTheSupervisorExitsNonZero` fails (0 instead of 2).
+  Both fixes were restored before the run above.
+- Before review, one flaky test was found and fixed. `RecoveryWorkerIT.aWorkerStoppedMidFlight...` sometimes stopped
+  the worker between its claim and its redrive, so the claim was released (the designed behaviour) and the test
+  failed. The test now waits until the worker's backend is waiting on the held row lock (`pg_stat_activity`).
+
 ### 2E.0: durable failure tracking, bounded retries and parking (2026-12-20), accepted with review corrections
 
 Built from approved commit 6b71cf5. Provisionally approved at review subject to six corrections (below); they were

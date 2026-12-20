@@ -53,6 +53,11 @@ class MigrationIT extends PostgresTestSupport {
     private static final String V8_SHA256 = "0a867c3862fe28da53d6bdc58fd71d61baeca0bef28872b7d56bd3f6652c7538";
     /** SHA-256 of V9 as committed in Stage 2E.0 (after the review corrections). */
     private static final String V9_SHA256 = "c96ae6c31b2fa1448af55f470dea9728798e2802e8e8926dfcd68e54355bad3b";
+    /**
+     * SHA-256 of V10 as submitted for the Stage 2E.1 review. Not committed yet: if the review changes it, update this
+     * pin in the same change; once committed it must never change again.
+     */
+    private static final String V10_SHA256 = "4c552fd81f8aae8d0384300f9e14d2fc4d360ecaf7032dd154fe2c6d225e238f";
 
     @Test
     void everyDiscoveredMigrationIsAppliedAndNoneIsPendingOrFailed() {
@@ -108,6 +113,8 @@ class MigrationIT extends PostgresTestSupport {
                 .as("V8 must never be edited once committed").isEqualTo(V8_SHA256);
         assertThat(sha256("/db/migration/V9__consumer_retry_and_parking.sql"))
                 .as("V9 must never be edited once committed").isEqualTo(V9_SHA256);
+        assertThat(sha256("/db/migration/V10__parked_notification_recovery.sql"))
+                .as("V10 must never be edited once committed").isEqualTo(V10_SHA256);
     }
 
     private String sha256(String resource) throws IOException, NoSuchAlgorithmException {

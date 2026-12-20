@@ -81,6 +81,36 @@ order-independent figure are compared exactly, while the RECONCILED/NEEDS_REVIEW
 checked by exact sums and bounds (ADR-0016 section 6, `docs/testing.md`). Not yet: retry topics, parking (2E);
 no distributed benchmark.
 
+## Stage 2E.1: recovery of parked notifications (accepted)
+
+ADR-0020. A separate process, `RecoveryWorkerMain`, with no Kafka, retries parked notifications from the bytes V9
+stored:
+
+```
+pass ─► enrol: INSERT new parked rows of the group into consumer_recovery_state (bounded, ON CONFLICT DO NOTHING)
+     ─► up to CLAIM_BATCH times, one item at a time:
+        claim one due SCHEDULED or expired LEASED row, FOR UPDATE SKIP LOCKED, new token, lease = now() + LEASE
+        lease still current and unexpired (database clock)? no ─► LEASE_LOST, not attempted
+        no transaction open: NotificationProcessor.redrive(parked bytes)
+            same topic/contract/hash/verified-id/tenant/reference/eligibility checks, same services as Kafka
+            skips only the "already parked" short circuit; a verification failure is REJECTED, never quarantined
+     ─► record, fenced by WHERE status='LEASED' AND lease_token=:token
+            Completed / AlreadyComplete  ─► RECOVERED (the database requires the processed-event marker)
+            INFRASTRUCTURE               ─► SCHEDULED, infrastructure counter, capped backoff (never the budget)
+            business, under budget       ─► SCHEDULED, business counter, min(base·2^(n-1), max)
+            business, at budget          ─► MANUAL_REVIEW (EXHAUSTED)
+            (INFRASTRUCTURE has no limit: during an outage an item stays SCHEDULED)
+            rejected                     ─► MANUAL_REVIEW (REJECTED)
+            write failed or uncertain    ─► nothing; the lease expires and the next claim finds the marker
+
+V10 (append-only; V1-V9 unchanged):
+  consumer_recovery_state   one per parked row; status, round, counters, schedule, lease, completion, last event;
+                            transitions enforced by trigger; runtime UPDATE only of lifecycle columns; no DELETE
+  consumer_recovery_events  immutable history, one row per state version, written by the state trigger
+operator: RecoveryAdmin list | show | redrive --round N (MANUAL_REVIEW in round N only, at most once per round;
+          strict loopback-only URL); a lease expiring during a redrive can overlap two attempts: one financial effect
+```
+
 ## Stage 2E.0: durable retry evidence and parking (accepted)
 
 ADR-0019. Every failure of a parsed notification is classified (`FailureCategory`) and recorded in PostgreSQL before

@@ -620,7 +620,7 @@ class MigrationUpgradeIT {
             String evidenceBefore = db.jdbc().sql(evidence).query(String.class).single();
             String financialBefore = snapshot(db.jdbc());
 
-            db.migratorFlyway().migrate();
+            Flyway.configure().dataSource(db.as("ledgerflow_migrator", MIGRATOR_PASSWORD)).target("9").load().migrate();
             assertThat(db.currentVersion()).isEqualTo("9");
             assertThat(snapshot(db.jdbc())).as("financial rows untouched").isEqualTo(financialBefore);
             assertThat(db.jdbc().sql(evidence).query(String.class).single()).as("V7/V8 evidence untouched")
@@ -647,6 +647,112 @@ class MigrationUpgradeIT {
                     UUID.randomUUID(), 0, 0, note.partitionKey().getBytes(java.nio.charset.StandardCharsets.UTF_8),
                     note.payload(), 1));
             assertThat(r).isInstanceOf(NotificationProcessor.Completed.class);
+            assertThat(new BusinessPostingAudit(db.jdbc()).run().nonZero()).isEmpty();
+        }
+    }
+
+    @Test
+    void v10UpgradesAV9DatabaseKeepingParkingEvidenceAndInventingNoRecoveryState() {
+        try (PostgreSQLContainer pg = new PostgreSQLContainer(IMAGE).withCopyFileToContainer(
+                MountableFile.forClasspathResource("db/bootstrap/bootstrap.sql"), "/ledgerflow/bootstrap.sql")) {
+            pg.start();
+            DisposableDatabases.register(pg, 5432);
+            DataSource ds = new DriverManagerDataSource(DisposableDatabases.requireDisposable("upgrade test",
+                    pg.getJdbcUrl()), pg.getUsername(), pg.getPassword());
+            Db db = new Db(pg, ds, JdbcClient.create(ds), new TransactionTemplate(new DataSourceTransactionManager(ds)));
+            db.bootstrap();
+            Flyway.configure().dataSource(db.as("ledgerflow_migrator", MIGRATOR_PASSWORD)).target("9").load().migrate();
+            assertThat(db.currentVersion()).isEqualTo("9");
+
+            // At V9: a notification parked by the runtime role, with its failed record and attempt.
+            DataSource runtimeDs = db.as("ledgerflow_runtime", RUNTIME_PASSWORD);
+            JdbcClient runtime = JdbcClient.create(runtimeDs);
+            DataSourceTransactionManager txm = new DataSourceTransactionManager(runtimeDs);
+            java.time.Clock clock = java.time.Clock.systemUTC();
+            dev.ledgerflow.domain.common.TenantId t = dev.ledgerflow.domain.common.TenantId.of("upgrade-v10");
+            runtime.sql("INSERT INTO tenants (id) VALUES (:t)").param("t", t.value()).update();
+            new InvoiceIssuanceService(txm, runtime, clock, NotificationMode.OUTBOX).issue(
+                    new dev.ledgerflow.domain.invoice.InvoiceSubmission(t, "billing", "inv-1", usd(1000), T0, null));
+            IngestionResult pending = new PaymentIngestionService(txm, runtime, clock, NotificationMode.OUTBOX).ingest(
+                    dev.ledgerflow.domain.payment.PaymentSubmission.v1(t, "ledgersim", "evt-1", "pay-1",
+                            dev.ledgerflow.domain.invoice.InvoiceReference.qualified("billing", "inv-1"), usd(400), T0));
+            OutboxRepository.Entry note = new OutboxRepository(runtime).findByTenant(t).stream()
+                    .filter(e -> e.recordId().equals(pending.ingestId())).findFirst().orElseThrow();
+            String group = "ledgerflow.reconciliation.v1";
+            ReconciliationFaults broken = new ReconciliationFaults() {
+                @Override
+                public void at(Point point) {
+                }
+
+                @Override
+                public void at(Point point, UUID payment) {
+                    if (point == Point.LOCKS_HELD) {
+                        throw new IllegalStateException("injected");
+                    }
+                }
+            };
+            NotificationProcessor.Result parked = new NotificationProcessor(group, txm, runtime,
+                    new NotificationProcessor.Limits(3, 2, 10, 10, 1),
+                    new ReconciliationService(txm, runtime, clock, broken)).process(new NotificationProcessor.Delivery(
+                    note.topic(), UUID.randomUUID(), 0, 0, note.partitionKey().getBytes(
+                    java.nio.charset.StandardCharsets.UTF_8), note.payload(), 1));
+            assertThat(parked).isInstanceOf(NotificationProcessor.Parked.class);
+            String evidence = """
+                    SELECT (SELECT coalesce(string_agg(f::text, '|' ORDER BY f.id), '') FROM consumer_failed_records f)
+                        || '#' || (SELECT coalesce(string_agg(a::text, '|' ORDER BY a.failed_record_id, a.attempt_no), '')
+                                     FROM consumer_retry_attempts a)
+                        || '#' || (SELECT coalesce(string_agg(p::text, '|' ORDER BY p.failed_record_id), '')
+                                     FROM consumer_parked_notifications p)
+                        || '#' || (SELECT coalesce(string_agg(m::text, '|' ORDER BY m.event_id), '')
+                                     FROM consumer_processed_events m)
+                        || '#' || (SELECT string_agg(o::text, '|' ORDER BY event_id) FROM outbox o)""";
+            String evidenceBefore = db.jdbc().sql(evidence).query(String.class).single();
+            String v9Only = """
+                    SELECT (SELECT coalesce(string_agg(f::text, '|' ORDER BY f.id), '') FROM consumer_failed_records f)
+                        || '#' || (SELECT coalesce(string_agg(a::text, '|' ORDER BY a.failed_record_id, a.attempt_no), '')
+                                     FROM consumer_retry_attempts a)
+                        || '#' || (SELECT coalesce(string_agg(p::text, '|' ORDER BY p.failed_record_id), '')
+                                     FROM consumer_parked_notifications p)""";
+            String v9Before = db.jdbc().sql(v9Only).query(String.class).single();
+            String financialBefore = snapshot(db.jdbc());
+
+            db.migratorFlyway().migrate();
+            assertThat(db.currentVersion()).isEqualTo("10");
+            assertThat(snapshot(db.jdbc())).as("financial rows untouched").isEqualTo(financialBefore);
+            assertThat(db.jdbc().sql(evidence).query(String.class).single()).as("V7-V9 evidence untouched")
+                    .isEqualTo(evidenceBefore);
+            assertThat(db.jdbc().sql("""
+                    SELECT (SELECT count(*) FROM consumer_recovery_state) + (SELECT count(*) FROM consumer_recovery_events)""")
+                    .query(Long.class).single()).as("no recovery state or history is invented").isZero();
+            assertThat(runtime.sql("""
+                    SELECT has_table_privilege('consumer_recovery_state', 'SELECT')
+                       AND has_table_privilege('consumer_recovery_state', 'INSERT')
+                       AND NOT has_table_privilege('consumer_recovery_state', 'UPDATE')
+                       AND has_column_privilege('consumer_recovery_state', 'status', 'UPDATE')
+                       AND NOT has_column_privilege('consumer_recovery_state', 'failed_record_id', 'UPDATE')
+                       AND NOT has_table_privilege('consumer_recovery_state', 'DELETE')
+                       AND NOT has_table_privilege('consumer_recovery_state', 'TRUNCATE')
+                       AND has_table_privilege('consumer_recovery_events', 'SELECT')
+                       AND NOT has_table_privilege('consumer_recovery_events', 'UPDATE')
+                       AND NOT has_table_privilege('consumer_recovery_events', 'DELETE')
+                       AND NOT has_table_privilege('consumer_recovery_events', 'TRUNCATE')""")
+                    .query(Boolean.class).single()).as("runtime grants on the V10 tables").isTrue();
+            for (String v9 : java.util.List.of("consumer_failed_records", "consumer_retry_attempts",
+                    "consumer_parked_notifications")) {
+                assertThat(runtime.sql("SELECT has_table_privilege(:t, 'UPDATE') OR has_table_privilege(:t, 'DELETE')"
+                        + " OR has_table_privilege(:t, 'TRUNCATE')").param("t", v9).query(Boolean.class).single())
+                        .as("V9 %s stays append-only for the runtime role", v9).isFalse();
+            }
+
+            // A notification parked before V10 is enrolled and recovered after it, once the cause is gone.
+            ParkedRecovery recovery = new ParkedRecovery(new NotificationProcessor(group, txm, runtime, clock,
+                    NotificationProcessor.Limits.defaults()), runtime, ParkedRecovery.Limits.defaults());
+            ParkedRecovery.PassReport report = recovery.runPass("recovery:upgrade-it", () -> true);
+            assertThat(report.enrolled()).isEqualTo(1);
+            assertThat(report.count(ParkedRecovery.ItemOutcome.RECOVERED)).isEqualTo(1);
+            assertThat(db.jdbc().sql(v9Only).query(String.class).single()).as("V9 evidence untouched by recovery")
+                    .isEqualTo(v9Before);
+            assertThat(new LedgerAudit(db.jdbc()).run().nonZero()).isEmpty();
             assertThat(new BusinessPostingAudit(db.jdbc()).run().nonZero()).isEmpty();
         }
     }

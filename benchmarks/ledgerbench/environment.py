@@ -92,6 +92,14 @@ FORBIDDEN_PRIVILEGES = (
     ("consumer_retry_attempts", "TRUNCATE"), ("consumer_retry_attempts", "TRIGGER"),
     ("consumer_parked_notifications", "UPDATE"), ("consumer_parked_notifications", "DELETE"),
     ("consumer_parked_notifications", "TRUNCATE"), ("consumer_parked_notifications", "TRIGGER"),
+    # V10 (Stage 2E.1): recovery state is updatable by column only (never the table-level UPDATE, which would include
+    # its identity), never deletable; its history is append-only.
+    ("consumer_recovery_state", "UPDATE"), ("consumer_recovery_state", "DELETE"),
+    ("consumer_recovery_state", "TRUNCATE"), ("consumer_recovery_state", "TRIGGER"),
+    ("consumer_recovery_state", "REFERENCES"),
+    ("consumer_recovery_events", "UPDATE"), ("consumer_recovery_events", "DELETE"),
+    ("consumer_recovery_events", "TRUNCATE"), ("consumer_recovery_events", "TRIGGER"),
+    ("consumer_recovery_events", "REFERENCES"),
 )
 _IDENTIFIER = re.compile(r"^[a-z_]+$")
 _PRIVILEGES = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER")

@@ -256,15 +256,128 @@ public class NotificationProcessor {
         }
         Verification verification = new Verification();
         try {
-            return switch (event) {
-                case InvoiceCreated invoice -> onInvoice(d, invoice, verification);
-                case PaymentReceived payment -> onPayment(d, payment, verification);
-            };
+            return handle(d, event, verification, Mode.DELIVERY);
         } catch (QuarantineRepository.CollisionException e) {
             throw e;                                      // fail closed (ADR-0015 6.1): never counted, never parked
         } catch (RuntimeException e) {
             return failed(d, event, verification, e);
         }
+    }
+
+    private Result handle(Delivery d, LedgerEvent event, Verification verification, Mode mode) {
+        return switch (event) {
+            case InvoiceCreated invoice -> onInvoice(d, invoice, verification, mode);
+            case PaymentReceived payment -> onPayment(d, payment, verification, mode);
+        };
+    }
+
+    /**
+     * How a notification reached the processor. {@link #DELIVERY}: from Kafka, through {@link #process}. {@link
+     * #REDRIVE}: from the stored bytes of a parked notification, through {@link #redrive}; there a notification that
+     * does not verify is a {@link RedriveRejected rejection} (nothing written), never a quarantine.
+     */
+    private enum Mode { DELIVERY, REDRIVE }
+
+    // ---- redrive of parked notifications (2E.1) -----------------------------------------------------------------
+
+    /** What one redrive of a parked notification ended in. None of them is a parking; none writes V9 evidence. */
+    public sealed interface RedriveOutcome permits Redriven, RedriveRejected, RedriveFailed {
+    }
+
+    /**
+     * The notification is complete: {@link Completed} (processed now, its marker committed with the work) or {@link
+     * AlreadyComplete} (a marker for its verified event id already existed). Never anything else.
+     */
+    public record Redriven(Result result) implements RedriveOutcome {
+        public Redriven {
+            if (!(result instanceof Completed) && !(result instanceof AlreadyComplete)) {
+                throw new IllegalArgumentException("only a completed notification is redriven: " + result);
+            }
+        }
+    }
+
+    /**
+     * The stored notification no longer verifies (contract, tenant, hash, reference, eligibility or the parked
+     * verified identity). Nothing was processed and nothing was written; {@code detail} names fields, never values.
+     */
+    public record RedriveRejected(Reason reason, String detail) implements RedriveOutcome {
+    }
+
+    /** The attempt failed: classified as in 2E.0, and not recorded here (recovery keeps its own history). */
+    public record RedriveFailed(FailureCategory category, String sqlState, String detail, RuntimeException failure)
+            implements RedriveOutcome {
+    }
+
+    /** Thrown inside a redrive where a delivery would quarantine. */
+    private static final class Rejection extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+        private final transient Reason reason;
+
+        Rejection(Reason reason, String detail) {
+            super(detail, null, false, false);
+            this.reason = reason;
+        }
+    }
+
+    /**
+     * Processes a <b>parked</b> notification again from the bytes PostgreSQL stored for it (V9), for this processor's
+     * group (Stage 2E.1, ADR-0020). Exactly the delivery path minus one step: the "already parked" short circuit of
+     * {@link #process}. Parsing, the topic check, the tenant-scoped lookup, the field-by-field comparison (hash,
+     * references, transport id, time), eligibility, the marker check and the financial processing (with its marker in
+     * the same transaction) are the same code. In addition the parsed event id must be the parked notification's
+     * verified event id.
+     *
+     * <p>Kafka is not involved: nothing is published, no offset moves. Nothing is quarantined or parked, and no V9
+     * row is written: a notification that does not verify is {@link RedriveRejected}; a failure is returned as
+     * {@link RedriveFailed} with its 2E.0 category. A financial effect is created only by the existing services under
+     * their unique keys, so a redrive racing a Kafka copy, the sweeper or another redrive adds no second effect.
+     */
+    public RedriveOutcome redrive(ConsumerFailureRepository.Parked parked) {
+        Objects.requireNonNull(parked, "parked");
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw new IllegalStateException("NotificationProcessor owns its transactions; do not call it inside another");
+        }
+        ConsumerFailureRepository.FailedRecord r = parked.record();
+        if (!group.equals(r.consumerGroup())) {
+            throw new IllegalArgumentException("parked notification " + r.id() + " belongs to another consumer group");
+        }
+        Delivery d = new Delivery(r.topic(), r.topicId(), r.partition(), r.offset(), r.key(), r.value(), 1);
+        Optional<EventType> expected = Arrays.stream(EventType.values()).filter(t -> t.topic().equals(d.topic())).findFirst();
+        if (expected.isEmpty()) {
+            return new RedriveRejected(Reason.UNEXPECTED_TOPIC, "the record's topic is not read by this consumer");
+        }
+        LedgerEvent event;
+        try {
+            event = EventCodec.parse(expected.get(), d.key(), d.value());
+        } catch (EventContractException e) {
+            return new RedriveRejected(Reason.of(e.reason()), "event contract violation " + e.reason());
+        }
+        if (!event.eventId().equals(parked.verifiedEventId())) {
+            return new RedriveRejected(Reason.RECORD_MISMATCH,
+                    "event_id is not the parked notification's verified event id");
+        }
+        Verification verification = new Verification();
+        try {
+            return new Redriven(handle(d, event, verification, Mode.REDRIVE));
+        } catch (Rejection rejected) {
+            return new RedriveRejected(rejected.reason, rejected.getMessage());
+        } catch (RuntimeException e) {
+            FailureCategory category = FailureCategory.of(e, verification.verified);
+            if (category == FailureCategory.RECORD_NOT_FOUND) {
+                // The record was verified when the notification was parked, and records are never deleted.
+                return new RedriveRejected(Reason.RECORD_NOT_FOUND, "the parked notification's record is not in its "
+                        + "tenant any more");
+            }
+            return new RedriveFailed(category, TransientFailures.sqlState(e), attemptDetail(category, e), e);
+        }
+    }
+
+    /** Quarantines a delivery; a redrive is rejected instead (nothing written). */
+    private Quarantined refuse(Delivery d, Mode mode, Reason reason, String detail, LedgerEvent claimed) {
+        if (mode == Mode.REDRIVE) {
+            throw new Rejection(reason, detail);
+        }
+        return quarantine(d, reason, detail, claimed);
     }
 
     /**
@@ -350,14 +463,14 @@ public class NotificationProcessor {
 
     // ---- invoice.created --------------------------------------------------------------------------------------
 
-    private Result onInvoice(Delivery d, InvoiceCreated message, Verification verification) {
+    private Result onInvoice(Delivery d, InvoiceCreated message, Verification verification, Mode mode) {
         Optional<InvoiceCreated> stored = storedInvoice(message.tenantId(), message.recordId());
         if (stored.isEmpty()) {
             throw notVisible(d, message, "invoice");
         }
         List<String> differences = differences(message, stored.get());
         if (!differences.isEmpty()) {
-            return quarantine(d, Reason.RECORD_MISMATCH, "invoice " + message.recordId() + " differs from the message: "
+            return refuse(d, mode, Reason.RECORD_MISMATCH, "invoice " + message.recordId() + " differs from the message: "
                     + String.join(", ", differences), message);
         }
         verification.verified = true;
@@ -389,19 +502,19 @@ public class NotificationProcessor {
 
     // ---- payment.received -------------------------------------------------------------------------------------
 
-    private Result onPayment(Delivery d, PaymentReceived message, Verification verification) {
+    private Result onPayment(Delivery d, PaymentReceived message, Verification verification, Mode mode) {
         Optional<StoredDelivery> stored = storedDelivery(message.tenantId(), message.recordId());
         if (stored.isEmpty()) {
             throw notVisible(d, message, "payment delivery");
         }
         List<String> differences = differences(message, stored.get().notification());
         if (!differences.isEmpty()) {
-            return quarantine(d, Reason.RECORD_MISMATCH, "payment delivery " + message.recordId()
+            return refuse(d, mode, Reason.RECORD_MISMATCH, "payment delivery " + message.recordId()
                     + " differs from the message: " + String.join(", ", differences), message);
         }
         String status = stored.get().status();
         if (!status.equals("PROCESSED") && !status.equals("DUPLICATE_PAYMENT")) {
-            return quarantine(d, Reason.RECORD_NOT_ELIGIBLE, "payment delivery " + message.recordId() + " is " + status
+            return refuse(d, mode, Reason.RECORD_NOT_ELIGIBLE, "payment delivery " + message.recordId() + " is " + status
                     + "; only accepted or duplicate deliveries may trigger reconciliation", message);
         }
         verification.verified = true;

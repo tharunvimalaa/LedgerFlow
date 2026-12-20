@@ -27,7 +27,7 @@ import org.testcontainers.containers.Container.ExecResult;
 
 /**
  * ADR-0008: the application runs as {@code ledgerflow_runtime}, which is not a superuser, owns
- * nothing, and holds exactly the privileges V5, V6, V7 and V9 grant. Everything else is refused by PostgreSQL
+ * nothing, and holds exactly the privileges V5, V6, V7, V9 and V10 grant. Everything else is refused by PostgreSQL
  * itself: DDL, disabling triggers, TRUNCATE, DELETE, edits of immutable columns, migration
  * history and migrations. The bootstrap script restores that state from any overprivileged one.
  */
@@ -35,11 +35,12 @@ class RuntimeRoleIT extends PostgresTestSupport {
 
     private static final Instant T0 = Instant.parse("2026-01-01T10:00:00Z");
 
-    /** Every ledger table V1-V9 creates. */
+    /** Every ledger table V1-V10 creates. */
     private static final List<String> LEDGER_TABLES = List.of("tenants", "invoices", "payments", "payment_ingest",
             "payment_ingest_conflicts", "allocations", "journal_transactions", "journal_lines", "reconciliation_exceptions",
             "outbox", "consumer_processed_events", "consumer_quarantine", "consumer_failed_records",
-            "consumer_retry_attempts", "consumer_parked_notifications");
+            "consumer_retry_attempts", "consumer_parked_notifications", "consumer_recovery_state",
+            "consumer_recovery_events");
 
     /** The only columns the runtime role may update, per table (V5). */
     private static final Map<String, Set<String>> UPDATABLE = Map.of(
@@ -49,7 +50,12 @@ class RuntimeRoleIT extends PostgresTestSupport {
             "journal_transactions", Set.of("sealed_at"),
             // V6 (ADR-0014): publication state only; identity, record reference and payload are not updatable.
             "outbox", Set.of("status", "attempts", "next_attempt_at", "lease_token", "lease_expires_at", "last_error",
-                    "published_at", "published_partition", "published_offset"));
+                    "published_at", "published_partition", "published_offset"),
+            // V10 (ADR-0020): the recovery lifecycle only; never its identity, group or creation time.
+            "consumer_recovery_state", Set.of("status", "budget_round", "business_attempts", "infrastructure_attempts",
+                    "total_attempts", "next_attempt_at", "lease_token", "lease_owner", "lease_expires_at", "completion",
+                    "completed_at", "last_event", "last_category", "last_sql_state", "last_detail", "last_actor",
+                    "version", "updated_at"));
 
     /** Runs {@code sql} as the runtime role in a transaction that is rolled back whatever happens. */
     private static Throwable attempt(String sql) {

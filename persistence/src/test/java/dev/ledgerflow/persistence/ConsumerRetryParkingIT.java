@@ -735,7 +735,9 @@ class ConsumerRetryParkingIT extends PostgresTestSupport {
         assertDeniedToRuntimeAndRefusedForOwner("UPDATE consumer_parked_notifications SET attempts = attempts",
                 "immutable");
         assertDeniedToRuntimeAndRefusedForOwner("DELETE FROM consumer_parked_notifications", "immutable");
-        assertDeniedToRuntimeAndRefusedForOwner("TRUNCATE consumer_parked_notifications", "immutable");
+        // CASCADE since V10: consumer_recovery_state references the parked rows, and a plain TRUNCATE would stop at
+        // that foreign key before any trigger; with CASCADE the immutability triggers refuse it (ADR-0020).
+        assertDeniedToRuntimeAndRefusedForOwner("TRUNCATE consumer_parked_notifications CASCADE", "immutable");
         auditsClean(t);
     }
 }
