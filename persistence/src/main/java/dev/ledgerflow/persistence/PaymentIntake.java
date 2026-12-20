@@ -22,11 +22,22 @@ public class PaymentIntake {
     private final ReconciliationFaults faults;
 
     public PaymentIntake(PlatformTransactionManager transactions, JdbcClient jdbc, Clock clock) {
-        this(transactions, jdbc, clock, ReconciliationFaults.NONE);
+        this(transactions, jdbc, clock, NotificationMode.NONE);
+    }
+
+    /** With {@link NotificationMode#OUTBOX}, ingestion also writes its notification (reconciliation is unchanged). */
+    public PaymentIntake(PlatformTransactionManager transactions, JdbcClient jdbc, Clock clock,
+                         NotificationMode notifications) {
+        this(transactions, jdbc, clock, ReconciliationFaults.NONE, notifications);
     }
 
     PaymentIntake(PlatformTransactionManager transactions, JdbcClient jdbc, Clock clock, ReconciliationFaults faults) {
-        this.ingestion = new PaymentIngestionService(transactions, jdbc, clock);
+        this(transactions, jdbc, clock, faults, NotificationMode.NONE);
+    }
+
+    PaymentIntake(PlatformTransactionManager transactions, JdbcClient jdbc, Clock clock, ReconciliationFaults faults,
+                  NotificationMode notifications) {
+        this.ingestion = new PaymentIngestionService(transactions, jdbc, clock, notifications);
         this.reconciliation = new ReconciliationService(transactions, jdbc, clock, faults);
         this.faults = Objects.requireNonNull(faults);
     }

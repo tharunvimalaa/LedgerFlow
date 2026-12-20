@@ -88,6 +88,11 @@ def expected_triggers(migrations=MIGRATIONS):
     return found
 
 
+def expected_migrations(migrations=MIGRATIONS):
+    """How many versioned migrations the committed V*.sql files define (no hard-coded count to drift)."""
+    return len(list(Path(migrations).glob("V*__*.sql")))
+
+
 def database_settings(db):
     """Durability and integrity facts read from the running benchmark database. A benchmark must refuse to run
     if any durability or integrity guard is off. Read three ways: the server, the catalogue, and a real login as the
@@ -120,7 +125,8 @@ def database_settings(db):
               FROM (VALUES ('journal_transactions','DELETE'), ('journal_transactions','TRUNCATE'), ('journal_lines','UPDATE'),
                            ('journal_lines','DELETE'), ('journal_lines','TRUNCATE'), ('allocations','UPDATE'), ('allocations','DELETE'),
                            ('invoices','DELETE'), ('payments','DELETE'), ('payments','TRUNCATE'), ('flyway_schema_history','INSERT'),
-                           ('flyway_schema_history','UPDATE'), ('flyway_schema_history','DELETE'), ('invoices','TRIGGER'), ('payments','TRIGGER'))
+                           ('flyway_schema_history','UPDATE'), ('flyway_schema_history','DELETE'), ('invoices','TRIGGER'), ('payments','TRIGGER'),
+                           ('outbox','DELETE'), ('outbox','TRUNCATE'), ('outbox','TRIGGER'))
                    AS x(t, p) WHERE has_table_privilege('ledgerflow_runtime', 'public.' || t, p))
     )""")
     d["application_session"] = json.loads(db.psql_as("ledgerflow_runtime", db.runtime_password, """SELECT json_build_object(
@@ -142,9 +148,11 @@ def require_guards(settings, expected=None):
             problems.append("server %s is %r" % (k, settings.get(k)))
     if settings.get("data_checksums") != "on":
         problems.append("data_checksums is %r" % settings.get("data_checksums"))
-    if settings.get("failed_migrations") != 0 or settings.get("applied_migrations") != 5:
-        problems.append("migrations: %s applied, %s failed (expected 5 and 0)" % (settings.get("applied_migrations"),
-                                                                                    settings.get("failed_migrations")))
+    migrations = expected_migrations()
+    if settings.get("failed_migrations") != 0 or settings.get("applied_migrations") != migrations:
+        problems.append("migrations: %s applied, %s failed (expected %d and 0)" % (settings.get("applied_migrations"),
+                                                                                     settings.get("failed_migrations"),
+                                                                                     migrations))
     for o in settings.get("overrides") or []:
         for c in o.get("config") or []:
             if c.split("=", 1)[0].strip().lower() in DURABILITY + ("session_replication_role", "default_transaction_read_only"):

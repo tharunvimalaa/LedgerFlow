@@ -1,6 +1,6 @@
 # LedgerFlow architecture
 
-Status: Stage 2A (accepted). This describes the target shape and what exists today. The blueprint
+Status: Stage 2B (accepted); 2A accepted. This describes the target shape and what exists today. The blueprint
 (`LedgerFlow-Blueprint.md`, sections 3 to 5) is the detailed source.
 
 ## Shape: modular monolith first
@@ -10,9 +10,9 @@ One repository, Maven modules that share domain and application code. The synchr
 comparisons between them are fair.
 
 ```
-domain  <-  persistence  <-  api
-   ^             ^
-   +-------------+------  worker (Stage 2)
+domain  <-  events  <-  persistence  <-  api
+                ^             ^
+                +-------------+------  worker (Stage 2B: outbox relay)
 ```
 
 - **domain**: immutable value types and invariants. No framework dependencies, fast unit tests.
@@ -35,7 +35,41 @@ flowchart TD
 Correctness never depends on the broker: duplicate prevention lives in PostgreSQL unique keys and
 atomic writes (outbox + idempotent consumer). Kafka delivery is at-least-once.
 
-## Stage 2A: Kafka and event contracts (at review)
+## Stage 2B: transactional outbox and publisher leases (accepted)
+
+2B makes PostgreSQL produce the 2A notifications reliably (ADR-0014). Opt-in (`NotificationMode.OUTBOX`,
+`ledgerflow.notifications.mode=outbox`); the default `NONE` is the unchanged Stage 1 path. Reconciliation remains
+synchronous in both modes; nothing consumes the topics yet.
+
+```
+POST /v1/invoices ─> InvoiceIssuanceService tx:  invoice + INVOICE_ISSUED journal + outbox(invoice.created)      ─ one commit
+POST /v1/payment-events ─> PaymentIngestionService tx: delivery + payment + receipt journal + outbox(payment.received)
+                                                   (PROCESSED or DUPLICATE_PAYMENT only; replays and conflicts: none)
+        └─ then, unchanged: ReconciliationService tx (synchronous)
+
+V6 outbox: PK event_id (= ledger_event_id(type, tenant, record), recomputed in SQL); FK (tenant, record); one row per record;
+           insert trigger: row = record (hash, recorded_at, key, topic) and payload = ledger_event_payload(record), the
+           exact canonical bytes and digest rebuilt in SQL; PUBLISHED needs partition 0-7, offset >= 0; lifecycle trigger:
+           PENDING ─claim(token, now()+lease, attempts+1)─> leased ─publish─> PUBLISHED (terminal)
+                                                             └─release(backoff, reason)─> PENDING
+           no DELETE/TRUNCATE; runtime role updates publication columns only
+
+worker/ OutboxRelay (≤ 2 connections, runtime role; statement/lock/socket/connect timeouts) ─ OutboxPublisher (1 thread):
+   claim ≤ batch  (one statement: FOR UPDATE SKIP LOCKED, gen_random_uuid() per row, database time)
+   send to Kafka  (no DB transaction open; acks=all, idempotent; bounded by max.block + delivery.timeout < lease - margin)
+   per row: ack ─> UPDATE ... WHERE lease_token = mine ─> PUBLISHED   | failure/timeout ─> release with backoff
+   lease lost (token differs) ─> nothing changes                     | crash ─> lease expires ─> any publisher retries
+   close: wait, interrupt, wait, abort DB connections, wait; throws if the thread still runs
+```
+
+Lease tokens are fencing between well-behaved publishers (repository conditional updates), not an authorization
+boundary against SQL issued with the shared runtime role.
+
+At least once: a crash between the acknowledgment and the mark, or a stale publisher, produces a second copy with the
+same `event_id` and bytes. On this single broker an acknowledgment is not permanent; published-but-lost messages are
+not re-sent by the outbox (a later sweeper's job). Operations: [`runbooks/outbox-relay.md`](runbooks/outbox-relay.md).
+
+## Stage 2A: Kafka and event contracts (accepted)
 
 2A adds the transport foundation only. No financial service publishes or consumes yet: ingestion and reconciliation
 behave exactly as in Stage 1, migrations V1 to V5 and the live database are untouched (ADR-0013).
@@ -54,8 +88,8 @@ events/ (new module: domain + kafka-clients + Jackson 3; no persistence, no api)
 
 ```mermaid
 flowchart LR
-  P[(PostgreSQL: authoritative record)] -. 2B outbox, not built .-> K1[ledger.invoice.v1]
-  P -. 2B outbox, not built .-> K2[ledger.payment.v1]
+  P[(PostgreSQL: authoritative record)] -- 2B outbox + relay --> K1[ledger.invoice.v1]
+  P -- 2B outbox + relay --> K2[ledger.payment.v1]
   K1 --> W[2C workers: group ledgerflow.reconciliation.v1]
   K2 --> W
   W -->|re-read record, idempotent transaction, then commit offset| P

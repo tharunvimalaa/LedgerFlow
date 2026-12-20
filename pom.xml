@@ -22,8 +22,9 @@
 
     <modules>
         <module>domain</module>
-        <module>persistence</module>
         <module>events</module>
+        <module>persistence</module>
+        <module>worker</module>
         <module>api</module>
     </modules>
 
@@ -52,6 +53,11 @@
             <dependency>
                 <groupId>dev.ledgerflow</groupId>
                 <artifactId>ledgerflow-events</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>dev.ledgerflow</groupId>
+                <artifactId>ledgerflow-worker</artifactId>
                 <version>${project.version}</version>
             </dependency>
         </dependencies>

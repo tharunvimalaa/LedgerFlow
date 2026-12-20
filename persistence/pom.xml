@@ -18,6 +18,11 @@
             <groupId>dev.ledgerflow</groupId>
             <artifactId>ledgerflow-domain</artifactId>
         </dependency>
+        <!-- Stage 2B (ADR-0014): the outbox stores notifications in the v1 contract's exact wire form. -->
+        <dependency>
+            <groupId>dev.ledgerflow</groupId>
+            <artifactId>ledgerflow-events</artifactId>
+        </dependency>
         <dependency>
             <groupId>org.springframework</groupId>
             <artifactId>spring-jdbc</artifactId>

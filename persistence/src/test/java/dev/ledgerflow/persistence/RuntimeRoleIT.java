@@ -27,7 +27,7 @@ import org.testcontainers.containers.Container.ExecResult;
 
 /**
  * ADR-0008: the application runs as {@code ledgerflow_runtime}, which is not a superuser, owns
- * nothing, and holds exactly the privileges V5 grants. Everything else is refused by PostgreSQL
+ * nothing, and holds exactly the privileges V5 and V6 grant. Everything else is refused by PostgreSQL
  * itself: DDL, disabling triggers, TRUNCATE, DELETE, edits of immutable columns, migration
  * history and migrations. The bootstrap script restores that state from any overprivileged one.
  */
@@ -37,14 +37,18 @@ class RuntimeRoleIT extends PostgresTestSupport {
 
     /** Every ledger table V1-V5 creates. */
     private static final List<String> LEDGER_TABLES = List.of("tenants", "invoices", "payments", "payment_ingest",
-            "payment_ingest_conflicts", "allocations", "journal_transactions", "journal_lines", "reconciliation_exceptions");
+            "payment_ingest_conflicts", "allocations", "journal_transactions", "journal_lines", "reconciliation_exceptions",
+            "outbox");
 
     /** The only columns the runtime role may update, per table (V5). */
     private static final Map<String, Set<String>> UPDATABLE = Map.of(
             "invoices", Set.of("allocated_minor", "status", "version"),
             "payments", Set.of("unapplied_minor", "status", "reconciliation_state", "version"),
             "payment_ingest", Set.of("status", "payment_id", "journal_id", "result_code"),
-            "journal_transactions", Set.of("sealed_at"));
+            "journal_transactions", Set.of("sealed_at"),
+            // V6 (ADR-0014): publication state only; identity, record reference and payload are not updatable.
+            "outbox", Set.of("status", "attempts", "next_attempt_at", "lease_token", "lease_expires_at", "last_error",
+                    "published_at", "published_partition", "published_offset"));
 
     /** Runs {@code sql} as the runtime role in a transaction that is rolled back whatever happens. */
     private static Throwable attempt(String sql) {
@@ -99,7 +103,7 @@ class RuntimeRoleIT extends PostgresTestSupport {
         }
 
         @Test
-        void privilegesAreExactlyTheV5GrantList() {
+        void privilegesAreExactlyTheMigrationGrantList() {
             for (String table : LEDGER_TABLES) {
                 for (String privilege : List.of("SELECT", "INSERT")) {
                     assertThat(query(JDBC, "SELECT has_table_privilege('" + table + "', '" + privilege + "')"))
@@ -190,6 +194,9 @@ class RuntimeRoleIT extends PostgresTestSupport {
             assertDenied("UPDATE payment_ingest_conflicts SET amount_minor = 1");
             assertDenied("UPDATE reconciliation_exceptions SET reason_code = 'MISSING_REFERENCE'");
             assertDenied("UPDATE tenants SET id = 'x'");
+            assertDenied("UPDATE outbox SET payload = '\\x00'");
+            assertDenied("UPDATE outbox SET event_id = gen_random_uuid()");
+            assertDenied("UPDATE outbox SET partition_key = 'x'");
         }
 
         @Test

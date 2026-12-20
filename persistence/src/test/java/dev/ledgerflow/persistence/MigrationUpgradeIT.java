@@ -388,6 +388,86 @@ class MigrationUpgradeIT {
         });
     }
 
+    // ---- V5 -> V6 (Stage 2B) -------------------------------------------------------------------
+
+    @Test
+    void v6UpgradesSynchronousRecordsWithoutFabricatingNotifications() {
+        try (PostgreSQLContainer pg = new PostgreSQLContainer(IMAGE).withCopyFileToContainer(
+                MountableFile.forClasspathResource("db/bootstrap/bootstrap.sql"), "/ledgerflow/bootstrap.sql")) {
+            pg.start();
+            DataSource ds = new DriverManagerDataSource(pg.getJdbcUrl(), pg.getUsername(), pg.getPassword());
+            Db db = new Db(pg, ds, JdbcClient.create(ds), new TransactionTemplate(new DataSourceTransactionManager(ds)));
+            db.bootstrap();
+            Flyway.configure().dataSource(db.as("ledgerflow_migrator", MIGRATOR_PASSWORD)).target("5").load().migrate();
+            assertThat(db.currentVersion()).isEqualTo("5");
+
+            // Records written by the Stage 1 synchronous path, as the runtime role, at V5.
+            DataSource runtimeDs = db.as("ledgerflow_runtime", RUNTIME_PASSWORD);
+            JdbcClient runtime = JdbcClient.create(runtimeDs);
+            DataSourceTransactionManager txm = new DataSourceTransactionManager(runtimeDs);
+            java.time.Clock clock = java.time.Clock.systemUTC();
+            dev.ledgerflow.domain.common.TenantId t = dev.ledgerflow.domain.common.TenantId.of("t1");
+            new TenantRepository(runtime).ensureExists(t);
+            var inv1 = new dev.ledgerflow.domain.invoice.InvoiceSubmission(t, "billing", "inv-1", usd(1000), T0, null);
+            var pay1 = dev.ledgerflow.domain.payment.PaymentSubmission.v1(t, "ledgersim", "evt-1", "pay-1",
+                    dev.ledgerflow.domain.invoice.InvoiceReference.qualified("billing", "inv-1"), usd(400), T0);
+            var pay2 = dev.ledgerflow.domain.payment.PaymentSubmission.v1(t, "ledgersim", "evt-2", "pay-2", null,
+                    usd(5), T0);
+            new InvoiceIssuanceService(txm, runtime, clock).issue(inv1);
+            new PaymentIntake(txm, runtime, clock).receive(pay1);
+            new PaymentIntake(txm, runtime, clock).receive(pay2);
+            // Opting in before V6 exists fails and commits nothing (the notification is part of the transaction).
+            var inv2 = new dev.ledgerflow.domain.invoice.InvoiceSubmission(t, "billing", "inv-2", usd(7), T0, null);
+            assertThatThrownBy(() -> new InvoiceIssuanceService(txm, runtime, clock, NotificationMode.OUTBOX).issue(inv2))
+                    .hasStackTraceContaining("outbox");
+            String before = snapshot(db.jdbc());
+
+            db.migratorFlyway().migrate();
+            assertThat(db.currentVersion()).isEqualTo("6");
+            assertThat(db.flyway(null).info().pending()).isEmpty();
+            assertThat(snapshot(db.jdbc())).as("existing records untouched").isEqualTo(before);
+            assertThat(db.jdbc().sql("SELECT count(*) FROM outbox").query(Long.class).single())
+                    .as("no notification is invented for history").isZero();
+            assertThat(new LedgerAudit(db.jdbc()).run().nonZero()).isEmpty();
+            assertThat(new BusinessPostingAudit(db.jdbc()).run().nonZero()).isEmpty();
+            assertThat(runtime.sql("SELECT has_table_privilege('outbox', 'INSERT')").query(Boolean.class).single())
+                    .isTrue();
+
+            // Replays of pre-V6 records stay replays and still announce nothing.
+            var issuing = new InvoiceIssuanceService(txm, runtime, clock, NotificationMode.OUTBOX);
+            var paying = new PaymentIntake(txm, runtime, clock, NotificationMode.OUTBOX);
+            assertThat(issuing.issue(inv1).outcome()).isEqualTo(InvoiceIssuanceService.Outcome.REPLAYED);
+            assertThat(paying.receive(pay1).ingestion().replayed()).isTrue();
+            assertThat(db.jdbc().sql("SELECT count(*) FROM outbox").query(Long.class).single()).isZero();
+            // New records are announced: a new invoice and a new (duplicate) delivery of an old payment.
+            issuing.issue(inv2);
+            assertThat(paying.receive(dev.ledgerflow.domain.payment.PaymentSubmission.v1(t, "ledgersim", "evt-1b",
+                    "pay-1", dev.ledgerflow.domain.invoice.InvoiceReference.qualified("billing", "inv-1"), usd(400), T0))
+                    .ingestion().outcome()).isEqualTo(IngestionResult.Outcome.DUPLICATE_PAYMENT);
+            assertThat(db.jdbc().sql("SELECT event_type FROM outbox ORDER BY created_at").query(String.class).list())
+                    .containsExactly("invoice.created", "payment.received");
+            assertThat(new BusinessPostingAudit(db.jdbc()).run().nonZero()).isEmpty();
+        }
+    }
+
+    private static final java.time.Instant T0 = java.time.Instant.parse("2026-01-01T10:00:00.123456Z");
+
+    private static dev.ledgerflow.domain.money.Money usd(long minor) {
+        return dev.ledgerflow.domain.money.Money.ofMinor(minor, dev.ledgerflow.domain.money.CurrencyCode.USD);
+    }
+
+    /** Every row of every financial table, as text, in a fixed order. */
+    private static String snapshot(JdbcClient jdbc) {
+        StringBuilder out = new StringBuilder();
+        for (String table : java.util.List.of("tenants", "invoices", "payments", "payment_ingest",
+                "payment_ingest_conflicts", "allocations", "journal_transactions", "journal_lines",
+                "reconciliation_exceptions")) {
+            out.append(table).append(':').append(jdbc.sql("SELECT coalesce(string_agg(t::text, '|' ORDER BY t::text), '') FROM "
+                    + table + " t").query(String.class).single()).append('\n');
+        }
+        return out.toString();
+    }
+
     /** A sealed two-line journal written with raw SQL through the V3 lifecycle. */
     private static void sealedJournal(Db db, String key, String kind, String debitAccount, String creditAccount) {
         db.tx().executeWithoutResult(s -> {

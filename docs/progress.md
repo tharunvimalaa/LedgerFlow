@@ -2,6 +2,131 @@
 
 ## Stage 2: distributed workers (started 2026-12-19)
 
+### 2B: transactional outbox and publisher leases (2026-12-19), accepted with review corrections
+
+Built from approved commit 704c3e1. The review approved the architecture and the four proposed decisions (duplicate
+deliveries announced; `worker/` module and `persistence` → `events`; relay as the runtime role; published rows kept),
+subject to corrections, which are listed below and done. ADR-0014 is accepted. **Committed locally; not pushed.** No
+consumer, no asynchronous API, no analytics, no performance tuning, no benchmark run. No live-database access except
+read-only queries (the live `ledgerflow-postgres` still reports Flyway version 5; nothing migrated it). Kafka in
+Compose was not started (it has been stopped since 2A). Every test used disposable Testcontainers PostgreSQL and Kafka,
+plus a throwaway `ledgerflow-scratch-v6check` container (`--rm`, removed after each use) used to apply the migrations
+with `psql` and check the SQL encoder against the golden vectors.
+Decision record: [ADR-0014](decisions/0014-transactional-outbox-and-publisher-leases.md). Runbook:
+[`runbooks/outbox-relay.md`](runbooks/outbox-relay.md).
+
+**Done**
+- **V6 `outbox`** (append-only; V1 to V5 byte-identical, pinned in `MigrationIT`, V6 pinned as submitted). It stores the
+  deterministic event id (PK), tenant, the record (`invoice_id` or `payment_ingest_id`), record hash, `recorded_at`,
+  topic, partition key, the exact payload bytes, status, attempts, next attempt time, lease token and expiry, last error,
+  and the published partition and offset. Insert trigger: the row must describe its record exactly (identity recomputed
+  in SQL by `ledger_event_id`, which reproduces the documented golden id `174eb5dd-...`; hash, time, key, topic, payload
+  envelope and references; payment rows only for PROCESSED or DUPLICATE_PAYMENT; fresh state). Tenant-scoped FKs, one row
+  per record. Lifecycle trigger: only claim, release and publish; PUBLISHED is terminal; content is immutable even for the
+  owner; no DELETE or TRUNCATE. Runtime role: SELECT, INSERT and UPDATE of the 9 publication-state columns only.
+  No backfill: existing records get no notification.
+- **Atomic creation, opt-in.** `NotificationMode` (`NONE` default, `OUTBOX`) on `InvoiceIssuanceService`,
+  `PaymentIngestionService`, `PaymentIntake`; API property `ledgerflow.notifications.mode` (`LEDGERFLOW_NOTIFICATIONS_MODE`,
+  default `none`). The row is built from the stored record inside the existing transaction; a failure rolls everything
+  back. New invoice: one `invoice.created`. New accepted or duplicate delivery: one `payment.received`. Replays and
+  conflicts: none. Reconciliation is unchanged and still synchronous.
+- **Relay (new module `worker/`).** `OutboxRepository.claim/markPublished/release` (one short statement each;
+  `FOR UPDATE SKIP LOCKED`, `gen_random_uuid()` per row, database time; token-checked updates). `OutboxPublisher`
+  (claim, send outside any transaction, mark only after an acknowledgment with an offset and a matching token, release
+  with doubling backoff otherwise; never drops a row; bounded batch, producer memory, send time, shutdown; one thread),
+  `PublisherSettings` (validated bounds), `OutboxRelay`/`OutboxRelayMain` (environment configuration, at most 2
+  connections, refuses a database without V6 or missing topics; executable jar, `Start-Class` checked).
+- **Dependencies.** `persistence` now depends on `events`; `worker` uses HikariCP 7.1.0 (managed by Spring Boot 4.2.1,
+  already in the local repository). No version override.
+- **Docs.** ADR-0014; runbook; `architecture.md`, `data-contracts.md`, `testing.md`, README updated. ADR-0014 states that a
+  Kafka acknowledgment on the single broker is not permanent delivery and that recovering published-but-lost
+  notifications is a later sweeper requirement.
+
+**Review corrections (done)**
+1. **Publication metadata.** The old CHECK used `published_partition >= 0 AND published_offset >= 0`, which a NULL
+   passes. Now: PUBLISHED requires explicit non-null `published_at`, partition and offset and no lease; the partition is
+   0 to 7 (the v1 topics' 8 partitions), the offset `>= 0`, `published_at >= created_at`; PENDING carries none. The
+   repository and the publisher refuse out-of-range coordinates too. Raw-SQL negative tests for the runtime role and the
+   owner, with triggers disabled as well (`OutboxLeaseIT`).
+2. **Payload validation.** The trigger no longer compares selected JSON fields: V6 rebuilds the exact wire bytes in SQL
+   (`ledger_event_payload`: canonical text, SHA-256 digest, fixed-order JSON) from the record and requires byte
+   equality. This rejects duplicate keys, unknown and missing fields, wrong JSON types, other order, whitespace or
+   escaping, trailing content, invalid UTF-8, and missing, wrong or self-consistently forged digests. The SQL encoder
+   reproduces all four golden vectors byte for byte (unchanged), in any session time zone (`OutboxPayloadIT`, 6 tests).
+3. **Bounded database operations.** `DatabaseSettings`: server `statement_timeout`, `lock_timeout`,
+   `idle_in_transaction_session_timeout`, `client_connection_check_interval`; driver connect, login, socket and cancel
+   timeouts and TCP keepalive; pool acquisition timeout; all configurable and validated. Shutdown: the publisher waits,
+   interrupts and waits; the relay then aborts its in-use connections and waits again; `close` **throws** if the thread
+   still runs (publisher and relay), and `OutboxRelayMain` logs that as an error. `OutboxRelayResilienceIT` (8 tests)
+   proves it with a held row lock and a loopback TCP proxy that freezes or cuts connections.
+4. **Logging.** Logback 1.6.8 as SLF4J provider plus `jul-to-slf4j` (managed by Spring Boot; no override). Relay logs and
+   `last_error` use `LogSafety`: the root cause's first line (PgJDBC's `Detail:` line holds the failing row, payload
+   included), credentials redacted, at most 240 characters. A failed start is one redacted line and exit code 1.
+5. **Docs.** ADR-0014 accepted; it states that lease-token fencing is enforced by the repository's conditional updates,
+   not by a database authorization boundary against SQL issued with the shared runtime role, and records narrower
+   publisher permissions and published-row retention as later improvements. V6 was corrected in place (only ever applied
+   to disposable databases) and re-pinned (`6da5457b...`); V1 to V5 unchanged.
+
+**Verification** (JDK 25, Docker Desktop 29.8.0, Apple M3)
+
+| Check | Result |
+|---|---|
+| `./mvnw -B clean verify` (all modules, after the corrections) | BUILD SUCCESS: domain 118; events 27 unit + 12 IT; **persistence 5 unit + 350 IT** (311 before 2B); **worker 11 unit + 18 IT** (new); **api 31 unit + 114 IT** (112 before 2B); 0 failures, 0 skipped |
+| LedgerSim unit tests | 76 OK |
+| LedgerBench unit tests | 47 OK (after the guard fix below) |
+| `OutboxIT` (23) | one correct row per new invoice and per accepted/duplicate delivery (parsed with its stored key; rebuilt bytes identical; `recorded_at` = stored column); none for replays, conflicts or the default mode; three claim forms and keys; SQL identity = Java identity (20 random records x 2 types); crashes before and after the insert, a DB-refused hash, a DB-refused `recorded_at` and a revoked INSERT privilege all leave zero rows in every table; 8-thread races (same invoice, same delivery, 8 duplicate deliveries, conflicting deliveries); forged id, conflicting delivery, other tenant's record and mismatched payload refused; content/lifecycle/DELETE refused for the owner; mixed workload on a scratch database: both audits clean, rows = invoices + announced deliveries |
+| `OutboxPayloadIT` (6) | SQL encoder = the 4 golden vectors byte for byte, also in `Pacific/Chatham`; 22 raw-SQL invoice forgeries refused for the runtime role and the owner, each with the expected reason; self-consistent forgeries (valid digest for other content, time or hash) refused; payment forgeries (swapped claim forms, missing `"source":null`, other transport id) refused; correct bytes accepted; the encoder refuses non-notification arguments |
+| `OutboxLeaseIT` (9) | per-row tokens, database-time expiry, oldest first; a claimer skips rows another holds in an open transaction, and cannot take a committed live lease (direct UPDATE refused too); 8 concurrent claimers over 120 rows: disjoint, complete, all `attempts = 1`; expired lease reclaimed with a new token; stale token cannot publish or release; published is terminal; 25 failures keep the row; runtime DELETE/TRUNCATE/content updates denied; PUBLISHED without partition, offset or both, with a lease, partition 8 or -1, offset -1, without or with a chosen `published_at` refused (runtime role and owner), PENDING with coordinates refused, CHECK holds with triggers off, 7/0 accepted |
+| `OutboxPublisherIT` (10, PostgreSQL + Kafka) | coordinates match Kafka (partition = `murmur2`); two concurrent publishers, 60 rows, each exactly once; unreachable broker: all pending with reason and backoff, then published (`attempts = 2`); crash after claim: nothing sent, published after expiry; crash after acknowledgment: 2 copies, identical key, bytes, partition and `event_id`; stale publisher paused after its ack cannot overwrite the new holder (row identical, report `lost = 1`); background loop drains and closes in < 5 s; shutdown with unreachable broker bounded (< 8 s) with every row still pending; relay from environment publishes; relay refuses a database without the outbox |
+| `OutboxRelayResilienceIT` (8, PostgreSQL + Kafka) | sessions carry the configured server and driver timeouts (`pg_settings`, `getNetworkTimeout`) and the server cancels a longer statement; a lock wait ends at `lock_timeout` (< 5 s) and the row is published after its lease; shutdown during a lock wait with 60 s timeouts takes the abort path, returns in seconds, thread terminated, and the server cancels the abandoned wait; a frozen database: the socket timeout ends the call, the loop continues, shutdown terminates the thread; a cut connection is replaced and every row goes out; publisher and relay `close` throw while a thread ignores interrupts and succeed after it ends; captured logs and `last_error` contain no password, payload (text or hex), `payload_sha256` or `Detail:` |
+| `LogSafetyTest` (5) | first line only (a `Detail:` line with the row is dropped), root cause used, 240-character cap, passwords/tokens/URL user info/SASL config redacted, `Config.toString` hides the password also inside the URL, database settings from the environment and their validation |
+| Relay jar | packaged with Logback; against a closed port it exits 1 within a second with one redacted line, no password, no SLF4J fallback notice |
+| `MigrationUpgradeIT` V5 → V6 | V5 database with records from the synchronous services: every row unchanged, 0 notifications, both audits clean; `OUTBOX` against V5 fails with nothing committed; old replays announce nothing; a new invoice and a new duplicate delivery are announced |
+| `RuntimeRoleIT`, `MigrationIT` | grant list exact including the outbox columns; V1 to V6 checksums |
+| `NotificationsDisabledApiIT`, `NotificationsEnabledApiIT` | default: no rows; opt-in: 3 rows for 1 invoice + 1 accepted + 1 duplicate (replays and conflicts none); responses and synchronous reconciliation unchanged |
+| Repeatability | before the corrections, `OutboxIT`, `OutboxLeaseIT`, `OutboxPublisherIT` re-run twice more: all pass; the corrected worker ITs ran three times (two targeted runs and the full build): all pass |
+
+**Problems found and fixed during 2B**
+- V6 first failed with `syntax error at end of input`: PL/pgSQL ends an `IF` condition at the first `THEN`, so an
+  unparenthesised `CASE WHEN ... THEN` inside `ELSIF` broke it. Found by applying the migrations with `psql` in a
+  throwaway container; fixed with parentheses. (V6 was never applied anywhere persistent.)
+- A test bug: the background-publisher test added "late" work with references already used, which correctly replayed
+  and wrote no row. The test now adds a genuinely new invoice and waits for that row.
+- LedgerBench's database guard hard-coded "exactly 5 applied migrations" and its test pinned 28 triggers; with V6 it would
+  refuse any current database. The expected migration count is now derived from the migration files, like the triggers
+  (32 now: V6 adds 4), and the guard's forbidden-privilege list includes outbox DELETE/TRUNCATE/TRIGGER. No benchmark was
+  run; the 1H.1 baseline was measured at V5 and stays the reference.
+- During the corrections: the relay first passed its driver timeouts to HikariCP as numbers. `java.util.Properties`
+  ignores non-String values, so PgJDBC silently ran with **no** connect, login or socket timeout (`getNetworkTimeout()`
+  was 0). The new `OutboxRelayResilienceIT` caught it (a frozen database was never cut off); they are now Strings.
+- Also found while testing shutdown: an aborted client call can stay queued on the server behind its lock and run after
+  the client has gone. Harmless here (only the holder's own acknowledged send can be marked), but the relay sessions
+  now set `client_connection_check_interval`, and the test asserts the server cancels the wait.
+
+**Known limitations**
+- Lease tokens are fencing between well-behaved publishers, not an authorization boundary: any session of the shared
+  runtime role can claim, release or publish rows with its own SQL. Later improvement: a narrower publisher role.
+- PUBLISHED rows are kept forever. Later improvement: retention (its own ADR).
+- At least once only: duplicates with identical bytes are expected. Publication order is not guaranteed, even per key.
+- Single broker: an acknowledgment can still be lost (RF 1, no per-message fsync, retention). The outbox never re-sends a
+  PUBLISHED row; the later sweeper must recover from PostgreSQL. Not built.
+- No maximum attempts and no automatic quarantine of a permanently failing row; it is retried (at most every 60 s) and
+  visible through `attempts`/`last_error`.
+- Overhead of the extra insert and trigger is not measured (no performance claim). Stage 2H measures it.
+- `OutboxRelayMain` ran as a separate process only for the failed-start smoke test; a full run is covered through
+  `OutboxRelay.start` in tests. It was never run against the live database.
+- CI has still never run remotely; the `maven` job will pick up `worker/` automatically (unverified).
+
+**Commands**
+```bash
+export JAVA_HOME=$(/usr/libexec/java_home -v 25)
+./mvnw -B clean verify
+python3 -W error::ResourceWarning -m unittest discover -s ledgersim/tests
+python3 -W error::ResourceWarning -m unittest discover -s benchmarks/tests
+```
+
+Next: 2C (reconciliation consumers), **not started**.
+
 ### 2A: Kafka foundation and event contracts (2026-12-19), approved with four corrections (applied)
 
 Committed locally after the corrections; not pushed. No outbox, no change to ingestion or reconciliation, no migration (V1 to V5 untouched;

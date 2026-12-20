@@ -116,7 +116,7 @@ class DisposableDatabaseTest(unittest.TestCase):
 def good_settings():
     exp = environment.expected_triggers()
     return {"fsync": "on", "synchronous_commit": "on", "full_page_writes": "on", "data_checksums": "on",
-            "applied_migrations": 5, "failed_migrations": 0, "overrides": [], "auto_conf_overrides": [],
+            "applied_migrations": environment.expected_migrations(), "failed_migrations": 0, "overrides": [], "auto_conf_overrides": [],
             "triggers": [{"table": t, "name": n, "function": fn, "enabled": "O", "constraint": c}
                          for (t, n), (fn, c) in exp.items()],
             "roles": {"ledgerflow_runtime": {"rolsuper": False, "rolcreaterole": False, "rolcreatedb": False,
@@ -140,7 +140,9 @@ class GuardTest(unittest.TestCase):
 
     def test_the_expected_triggers_come_from_the_migrations(self):
         exp = environment.expected_triggers()
-        self.assertEqual(len(exp), 28)
+        self.assertEqual(len(exp), 32)                                              # V2-V5: 28, V6 (outbox): 4
+        self.assertEqual(exp[("outbox", "outbox_lifecycle")], ("ledger_outbox_transition", False))
+        self.assertEqual(environment.expected_migrations(), 6)
         self.assertEqual(exp[("journal_lines", "journal_lines_immutable_row")][0].startswith("ledger"), True)
         self.assertTrue(exp[("allocations", "allocations_verify_totals")][1])        # a deferred constraint trigger
         environment.require_guards(good_settings())

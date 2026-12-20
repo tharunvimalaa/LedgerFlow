@@ -1,8 +1,17 @@
 # Event data contracts (version 1)
 
-Status: Stage 2A. Decision record: [ADR-0013](decisions/0013-kafka-and-event-contracts.md). Code: the `events/`
-module (`EventCodec`, `LedgerEvent`, `LedgerTopics`). Nothing publishes these events yet: the transactional outbox
-is Stage 2B.
+Status: Stage 2A contract; Stage 2B producer. Decision records: [ADR-0013](decisions/0013-kafka-and-event-contracts.md)
+(contract), [ADR-0014](decisions/0014-transactional-outbox-and-publisher-leases.md) (outbox and relay). Code: the
+`events/` module (`EventCodec`, `LedgerEvent`, `LedgerTopics`). Since 2B these messages are produced, when the opt-in
+`NotificationMode.OUTBOX` is selected, by the transactional outbox (V6, `OutboxRepository`) and published by the relay
+(`worker/`, `OutboxPublisher`). Nothing consumes them yet (2C).
+
+**Which records are announced (2B).** Exactly one `invoice.created` per newly created invoice, and exactly one
+`payment.received` per new `payment_ingest` row resolved `PROCESSED` or `DUPLICATE_PAYMENT`, written in the same
+PostgreSQL transaction as the record. Replays, `PAYMENT_CONFLICT` and `EVENT_CONFLICT` deliveries, records written
+before V6 and records written with `NotificationMode.NONE` are never announced. The stored payload is the exact Kafka
+value, so every (re)publication of a notification carries identical bytes. Publication order is not guaranteed, even
+for one key (retries, crashes, several relays).
 
 A Kafka message is a **notification that an authoritative PostgreSQL record exists**. It carries references and
 the record's own hash, never amounts, balances or statuses. A consumer reads the financial facts from PostgreSQL,
@@ -88,13 +97,15 @@ No invoice reference:
 Kafka key: `demo-tenant/ledgersim/pay-000003`
 
 All four examples above are parsed by `EventsInfrastructureTest`, so this document cannot drift from the code. Their
-digests were computed with an independent Python implementation, not the Java code.
+digests were computed with an independent Python implementation, not the Java code. Since 2B a third, SQL
+implementation (V6 `ledger_event_payload`) reproduces each of them byte for byte (`OutboxPayloadIT`), and the outbox
+stores a payload only if it is exactly what that SQL builds from the record.
 
 ## Identity
 
 - **Message identity** `event_id` is a name-based UUID (version nibble 8): the first 128 bits of SHA-256 over the canonical
   text of `(type, tenant_id, record.id)`, with the RFC 4122 variant bits. The same record always yields the same id,
-  so a retry by the future outbox relay, a replay or a rebuild produces *the same message identity*. A consumer
+  so a retry by the outbox relay, a replay or a rebuild produces *the same message identity*. A consumer
   verifies the derivation (`IDENTITY_MISMATCH`), so an id cannot be chosen freely.
 - **Aggregate references are source-qualified**: always `(source, ref)` inside a tenant, never a bare reference.
   `invoice.created` identifies the invoice by `invoices (tenant_id, source, external_ref)`. `payment.received`

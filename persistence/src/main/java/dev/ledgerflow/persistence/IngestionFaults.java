@@ -15,6 +15,8 @@ interface IngestionFaults {
         PAYMENT_INSERTED,
         /** The receipt journal is posted and sealed; the event is not resolved yet. */
         JOURNAL_POSTED,
+        /** NotificationMode.OUTBOX only: the event is resolved and its outbox notification written; not committed. */
+        NOTIFICATION_RECORDED,
         /** The event is resolved (accepted or duplicate); the transaction has not committed yet. */
         OUTCOME_RECORDED,
         /** Conflict evidence and the review item are written; the transaction has not committed yet. */

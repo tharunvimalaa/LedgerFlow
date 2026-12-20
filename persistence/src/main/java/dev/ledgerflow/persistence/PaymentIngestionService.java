@@ -45,6 +45,12 @@ import org.springframework.transaction.support.TransactionTemplate;
  * call rolls back: event, payment, journal, outcome and evidence. A retry then starts from scratch.
  *
  * <p>Accepted payments stay UNAPPLIED and PENDING_EVALUATION. Matching and allocation are 1D.
+ *
+ * <p>With {@link NotificationMode#OUTBOX} (Stage 2B, ADR-0014), a new PROCESSED or DUPLICATE_PAYMENT delivery
+ * also writes one {@code payment.received} notification in the same transaction, built from the stored
+ * {@code payment_ingest} row; a failure of that write rolls the delivery back like any other. Conflicting
+ * deliveries (PAYMENT_CONFLICT, EVENT_CONFLICT) and identical replays write none.
+ * {@link NotificationMode#NONE}, the default, is the unchanged Stage 1 path.
  */
 public class PaymentIngestionService {
 
@@ -56,13 +62,28 @@ public class PaymentIngestionService {
     private final PaymentIngestConflictRepository conflicts;
     private final ReconciliationIssueRepository issues;
     private final PostingService posting;
+    /** Null unless notifications are enabled. */
+    private final OutboxRepository outbox;
 
     public PaymentIngestionService(PlatformTransactionManager transactions, JdbcClient jdbc, Clock clock) {
-        this(transactions, jdbc, clock, IngestionFaults.NONE);
+        this(transactions, jdbc, clock, NotificationMode.NONE);
+    }
+
+    public PaymentIngestionService(PlatformTransactionManager transactions, JdbcClient jdbc, Clock clock,
+                                   NotificationMode notifications) {
+        this(transactions, jdbc, clock, IngestionFaults.NONE,
+                Objects.requireNonNull(notifications, "notifications") == NotificationMode.OUTBOX
+                        ? new OutboxRepository(jdbc) : null);
     }
 
     PaymentIngestionService(PlatformTransactionManager transactions, JdbcClient jdbc, Clock clock,
                             IngestionFaults faults) {
+        this(transactions, jdbc, clock, faults, null);
+    }
+
+    /** @param outbox null for {@link NotificationMode#NONE} */
+    PaymentIngestionService(PlatformTransactionManager transactions, JdbcClient jdbc, Clock clock,
+                            IngestionFaults faults, OutboxRepository outbox) {
         this.tx = new TransactionTemplate(Objects.requireNonNull(transactions));
         this.tx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         this.tx.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
@@ -73,6 +94,7 @@ public class PaymentIngestionService {
         this.conflicts = new PaymentIngestConflictRepository(jdbc);
         this.issues = new ReconciliationIssueRepository(jdbc);
         this.posting = new PostingService(jdbc, clock);
+        this.outbox = outbox;
     }
 
     public IngestionResult ingest(PaymentSubmission submission) {
@@ -104,6 +126,7 @@ public class PaymentIngestionService {
             }
             faults.at(Point.JOURNAL_POSTED);
             resolve(candidate.resolved(PaymentEventStatus.PROCESSED, fresh.id(), posted.journal().id()));
+            announce(candidate);
             faults.at(Point.OUTCOME_RECORDED);
             return new IngestionResult(Outcome.ACCEPTED, false, candidate.id(), fresh.id(), posted.journal().id(), null);
         }
@@ -117,6 +140,7 @@ public class PaymentIngestionService {
         }
         if (existingBusiness.equals(candidate.businessHash())) {
             resolve(candidate.resolved(PaymentEventStatus.DUPLICATE_PAYMENT, existing.id(), null));
+            announce(candidate);
             faults.at(Point.OUTCOME_RECORDED);
             return new IngestionResult(Outcome.DUPLICATE_PAYMENT, false, candidate.id(), existing.id(), null, null);
         }
@@ -174,6 +198,14 @@ public class PaymentIngestionService {
     private void openReview(PaymentIngestConflict conflict, Instant now) {
         issues.openForIngestConflict(conflict.attempted().tenantId(), Ids.newId(clock), conflict.id(),
                 conflict.kind().reviewReason(), OperationKeys.ingestConflict(conflict.id()), now);
+    }
+
+    /** The delivery is resolved PROCESSED or DUPLICATE_PAYMENT: write its notification, if enabled. */
+    private void announce(PaymentEvent delivery) {
+        if (outbox != null) {
+            outbox.recordPaymentReceived(delivery.tenantId(), delivery.id());
+            faults.at(Point.NOTIFICATION_RECORDED);
+        }
     }
 
     private void resolve(PaymentEvent resolved) {

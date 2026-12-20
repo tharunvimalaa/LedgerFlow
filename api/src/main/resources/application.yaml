@@ -21,6 +21,13 @@ spring:
     locations: classpath:db/migration
     validate-on-migrate: true
 
+# Stage 2B (ADR-0014): "outbox" also writes Kafka notifications to the transactional outbox, in the same
+# transaction as each new invoice or payment delivery. Default "none": the synchronous Stage 1 path, unchanged.
+# Reconciliation stays synchronous in both modes. Publishing is the separate outbox relay (worker module).
+ledgerflow:
+  notifications:
+    mode: ${LEDGERFLOW_NOTIFICATIONS_MODE:none}
+
 # Demo tenants are created only when asked for, e.g. --ledgerflow.demo.seed-tenants=demo-a,demo-b
 # (or LEDGERFLOW_DEMO_SEED_TENANTS). Unset: startup writes nothing. Never creates financial data.
 # ledgerflow.demo.seed-tenants:

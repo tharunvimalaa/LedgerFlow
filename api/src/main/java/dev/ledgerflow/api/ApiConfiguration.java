@@ -7,6 +7,7 @@ import dev.ledgerflow.persistence.DashboardQuery;
 import dev.ledgerflow.persistence.InvoiceIssuanceService;
 import dev.ledgerflow.persistence.InvoiceRepository;
 import dev.ledgerflow.persistence.InvoiceTimelineQuery;
+import dev.ledgerflow.persistence.NotificationMode;
 import dev.ledgerflow.persistence.PaymentEventQuery;
 import dev.ledgerflow.persistence.PaymentIntake;
 import dev.ledgerflow.persistence.PaymentRepository;
@@ -57,14 +58,31 @@ public class ApiConfiguration implements WebMvcConfigurer {
         return tenants;
     }
 
+    /**
+     * Stage 2B (ADR-0014): {@code ledgerflow.notifications.mode=outbox} also writes each new invoice's and
+     * delivery's Kafka notification to the outbox, in the same transaction. Default {@code none}: the Stage 1
+     * path, unchanged. Either way reconciliation stays synchronous; the API does not depend on Kafka.
+     */
     @Bean
-    InvoiceIssuanceService invoiceIssuanceService(PlatformTransactionManager tx, JdbcClient jdbc, Clock clock) {
-        return new InvoiceIssuanceService(tx, jdbc, clock);
+    NotificationMode notificationMode(@Value("${ledgerflow.notifications.mode:none}") String mode) {
+        return switch (mode.strip().toLowerCase(java.util.Locale.ROOT)) {
+            case "none" -> NotificationMode.NONE;
+            case "outbox" -> NotificationMode.OUTBOX;
+            default -> throw new IllegalArgumentException(
+                    "ledgerflow.notifications.mode must be none or outbox, was " + mode);
+        };
     }
 
     @Bean
-    PaymentIntake paymentIntake(PlatformTransactionManager tx, JdbcClient jdbc, Clock clock) {
-        return new PaymentIntake(tx, jdbc, clock);
+    InvoiceIssuanceService invoiceIssuanceService(PlatformTransactionManager tx, JdbcClient jdbc, Clock clock,
+                                                  NotificationMode notifications) {
+        return new InvoiceIssuanceService(tx, jdbc, clock, notifications);
+    }
+
+    @Bean
+    PaymentIntake paymentIntake(PlatformTransactionManager tx, JdbcClient jdbc, Clock clock,
+                                NotificationMode notifications) {
+        return new PaymentIntake(tx, jdbc, clock, notifications);
     }
 
     @Bean

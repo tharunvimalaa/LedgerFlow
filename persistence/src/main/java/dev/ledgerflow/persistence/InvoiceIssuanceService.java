@@ -32,6 +32,12 @@ import org.springframework.transaction.support.TransactionTemplate;
  * for this reference are woken, up to {@code wakeLimit}, each in its own reconciliation transaction.
  * A crash between the two leaves them AWAITING_INVOICE with an existing invoice, which
  * {@link ReconciliationService#sweep} finds. A retry of the same issuance wakes them again.
+ *
+ * <p>With {@link NotificationMode#OUTBOX} (Stage 2B, ADR-0014), a CREATED issuance also writes one
+ * {@code invoice.created} notification to the outbox inside the same transaction, built from the stored row.
+ * If that write fails, invoice and journal roll back with it. REPLAYED and CONFLICT write nothing, so a
+ * retry or a concurrent duplicate never adds a second notification. {@link NotificationMode#NONE}, the
+ * default, is the unchanged Stage 1 path.
  */
 public class InvoiceIssuanceService {
 
@@ -45,13 +51,28 @@ public class InvoiceIssuanceService {
     private final InvoiceRepository invoices;
     private final PostingService posting;
     private final ReconciliationService reconciliation;
+    /** Null unless notifications are enabled. */
+    private final OutboxRepository outbox;
 
     public InvoiceIssuanceService(PlatformTransactionManager transactions, JdbcClient jdbc, Clock clock) {
-        this(transactions, jdbc, clock, ReconciliationFaults.NONE);
+        this(transactions, jdbc, clock, NotificationMode.NONE);
+    }
+
+    public InvoiceIssuanceService(PlatformTransactionManager transactions, JdbcClient jdbc, Clock clock,
+                                  NotificationMode notifications) {
+        this(transactions, jdbc, clock, ReconciliationFaults.NONE,
+                Objects.requireNonNull(notifications, "notifications") == NotificationMode.OUTBOX
+                        ? new OutboxRepository(jdbc) : null);
     }
 
     InvoiceIssuanceService(PlatformTransactionManager transactions, JdbcClient jdbc, Clock clock,
                            ReconciliationFaults faults) {
+        this(transactions, jdbc, clock, faults, null);
+    }
+
+    /** @param outbox null for {@link NotificationMode#NONE} */
+    InvoiceIssuanceService(PlatformTransactionManager transactions, JdbcClient jdbc, Clock clock,
+                           ReconciliationFaults faults, OutboxRepository outbox) {
         this.tx = new TransactionTemplate(Objects.requireNonNull(transactions));
         this.tx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         this.tx.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
@@ -61,6 +82,7 @@ public class InvoiceIssuanceService {
         this.invoices = new InvoiceRepository(jdbc);
         this.posting = new PostingService(jdbc, clock);
         this.reconciliation = new ReconciliationService(transactions, jdbc, clock, faults);
+        this.outbox = outbox;
     }
 
     public enum Outcome {
@@ -178,6 +200,10 @@ public class InvoiceIssuanceService {
             if (!(posted instanceof PostingResult.Posted)) {
                 throw new IllegalStateException("issuance journal " + posted.journal().operationKey()
                         + " already exists for a new invoice: orphaned journal, refusing to link it");
+            }
+            if (outbox != null) {
+                outbox.recordInvoiceCreated(fresh.tenantId(), fresh.id());
+                faults.at(Point.INVOICE_NOTIFICATION_RECORDED);
             }
             return new Result(Outcome.CREATED, fresh, hash, posted.journal().id(), null);
         }

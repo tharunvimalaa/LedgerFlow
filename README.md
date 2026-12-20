@@ -4,7 +4,7 @@ An open-source, self-hosted financial reconciliation engine prototype. It import
 and payment events, matches transactions, explains discrepancies and keeps an auditable,
 balanced ledger despite duplicates, delays and worker failures.
 
-> **Status: Stage 1 complete (correct synchronous MVP and its baseline benchmark, 1A to 1H.1). Stage 2A (Kafka foundation and event contracts) is complete; no financial service uses Kafka yet.** Invoices, idempotent payment
+> **Status: Stage 1 complete (correct synchronous MVP and its baseline benchmark, 1A to 1H.1). Stage 2A (Kafka foundation and event contracts) is complete. Stage 2B (transactional outbox and lease-based relay) is complete: opt-in, off by default, nothing consumes the notifications yet and reconciliation is still synchronous.** Invoices, idempotent payment
 > ingestion, exact reconciliation and a double-entry ledger are reachable over a local REST API
 > ([`docs/api/`](docs/api/README.md)). This is a synthetic-data engineering prototype, not a real-money processor, accounting product or compliance guarantee.
 > The API has no authentication and binds to `127.0.0.1` only.
@@ -63,9 +63,13 @@ The API connects as the restricted `ledgerflow_runtime` role and migrates as
 Resetting local data is destructive: `docker compose -f infra/compose.yaml down -v` deletes the
 `ledgerflow-pgdata` volume. Only disposable synthetic data should ever be in it.
 
-### Kafka (optional, Stage 2A)
+### Kafka (optional, Stage 2A/2B)
 
-Kafka is in the `distributed` Compose profile and is **not** needed by the API or by any current test except `events/`.
+Kafka is in the `distributed` Compose profile and is **not** needed by the API. The `events/` and `worker/` tests use
+their own disposable brokers. With `LEDGERFLOW_NOTIFICATIONS_MODE=outbox` the API also writes Kafka notifications to
+the PostgreSQL outbox (V6) in the same transaction as each new invoice or payment delivery; the separate relay
+publishes them ([runbook](docs/runbooks/outbox-relay.md), [ADR-0014](docs/decisions/0014-transactional-outbox-and-publisher-leases.md)).
+The default (`none`) is the unchanged synchronous path.
 
 ```bash
 infra/kafka-up.sh        # starts Kafka, then exits non-zero unless the kafka-init step exited 0 (topics created)
@@ -87,14 +91,15 @@ To discard only Kafka's data, stop Kafka and run `docker volume rm ledgerflow-ka
 |---|---|
 | `domain/` | Pure Java domain model and invariants (`Money` in exact minor units). No Spring, no JDBC. |
 | `persistence/` | Flyway migrations and explicit JDBC code. No ORM. |
-| `events/` | Stage 2A: versioned Kafka event contracts, partition keys, topic specification and client reliability settings. Independent of PostgreSQL; nothing publishes yet. |
+| `events/` | Stage 2A: versioned Kafka event contracts, partition keys, topic specification and client reliability settings. Independent of PostgreSQL. |
+| `worker/` | Stage 2B: the outbox relay (`OutboxPublisher`, `OutboxRelay`): leases outbox rows, publishes them to Kafka at least once. Runbook: [`docs/runbooks/outbox-relay.md`](docs/runbooks/outbox-relay.md). No consumer yet. |
 | `api/` | Spring Boot 4 HTTP service: `/v1` REST API ([OpenAPI](docs/api/openapi.yaml)), `/actuator/health`, `/actuator/prometheus`. |
 | `ledgersim/` | Python standard-library dataset generator and replay CLI: deterministic synthetic workloads with independent ground truth ([README](ledgersim/README.md)). |
 | `benchmarks/` | LedgerBench: open-loop benchmark harness and the 1H.1 trial runner ([README](benchmarks/README.md), [method](docs/benchmarking.md)). |
 | `infra/` | Docker Compose for local infrastructure. |
 | `docs/` | Architecture, ADRs, progress log. |
 
-`worker/` and `frontend/` are added in the stages that need them.
+`frontend/` is added in the stage that needs it.
 
 ## Pinned versions
 

@@ -13,6 +13,9 @@ Synthetic data only. Everything here runs locally or in CI; none of it touches t
 | `LedgerSimFixtureIT` and `FinancialValidationIT` | failsafe | Docker, **python3** | dataset replay through the real API, retry recovery, independent validation |
 | `events` unit tests (`*Test`) | surefire | JDK 25 | event codec and rejection reasons, golden vectors, partition keys, client settings, Compose/ADR drift, documented examples |
 | `events` Kafka integration tests (`*IT`) | failsafe | Docker | disposable Kafka (Testcontainers `apache/kafka`): readiness, topic spec, publish/receive, routing, consumer groups, redelivery, invalid contracts, broker restart. No PostgreSQL |
+| `persistence` outbox ITs (`OutboxIT`, `OutboxLeaseIT`, `OutboxPayloadIT`) | failsafe | Docker | Stage 2B: atomic notification creation and rollback, replays/races/conflicts, database guards, leases, stale tokens, publication-metadata constraints, the SQL wire encoder against the golden vectors, raw-SQL payload forgeries, V5→V6 upgrade (in `MigrationUpgradeIT`). No Kafka |
+| `worker` unit tests (`PublisherSettingsTest`, `LogSafetyTest`) | surefire | JDK 25 | publisher and database bounds, backoff, producer settings, relay configuration, log redaction |
+| `worker` relay ITs (`OutboxPublisherIT`, `OutboxRelayResilienceIT`) | failsafe | Docker | Stage 2B: disposable PostgreSQL **and** Kafka; publication, two publishers, broker unavailable, crash after claim, crash after acknowledgment, stale publisher, bounded shutdown, relay start; database timeouts, lock waits, a database that stops answering, cut connections, shutdown that must terminate or fail loudly, log safety |
 | LedgerSim unit tests | `unittest` | Python 3.14 | generator, oracle, replay client and retry accounting |
 | LedgerBench unit tests (`benchmarks/tests`) | `unittest` | Python 3.14 | open-loop scheduling, latency accounting, coordinated omission, shedding, deadlines, worker failure, backlog, guard negatives, verdicts, cleanup safety; no Docker |
 
@@ -60,6 +63,15 @@ remote.** The expected first-run risks are runner details (for example the exact
     negative, so on a slow machine it can only let a defect pass, never fail a correct implementation. The
     interleavings themselves are made deterministic by fault hooks, not by sleeping.
   - Racing tests use a barrier so threads start together; their assertions are on final state, not on who won.
+  - Stage 2B: publisher crashes are `PublisherFaults` hooks (throw = crash at that point, block = pause until the other
+    publisher has acted); lease expiry is awaited as a database condition (`now() > lease_expires_at`, polled, bounded),
+    never a fixed sleep. Kafka assertions read each partition up to its end offset, so "exactly N copies" needs no quiet
+    period. One `OutboxLeaseIT` test stages `next_attempt_at = now()` as the superuser (triggers off) to avoid a
+    10-minute wait; everything else goes through the lifecycle trigger.
+  - Database faults for the relay come from a row lock held by the test's own session, or from `TcpProxy`, a loopback
+    proxy in front of the test PostgreSQL that can *freeze* (stop forwarding, connections stay open) or *cut* (close
+    every connection). Waits are conditions (the proxy holds bytes; `pg_stat_activity` shows a lock wait), not sleeps.
+    No container is paused or stopped.
 
 ## Replay retry accounting
 

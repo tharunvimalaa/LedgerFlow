@@ -25,6 +25,8 @@ interface ReconciliationFaults {
         // ---- inside an invoice creation transaction ----
         /** The invoice row is inserted; its issuance journal is not posted yet. */
         INVOICE_INSERTED,
+        /** NotificationMode.OUTBOX only: invoice, journal and its outbox notification are written; not committed. */
+        INVOICE_NOTIFICATION_RECORDED,
         // ---- between transactions ----
         /** The invoice transaction committed; awaiting payments have not been woken up yet. */
         INVOICE_COMMITTED,
