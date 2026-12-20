@@ -2,6 +2,117 @@
 
 ## Stage 2: distributed workers (started 2026-12-19)
 
+### 2C.0: Kafka reconciliation consumer and durable processing state (2026-12-19), accepted with review corrections
+
+Built from approved commit 156c034. Architectural decisions approved at review; three scoped corrections were made
+before the local commit (below). **Committed locally, not pushed.** 2C.1 not started.
+The HTTP API is unchanged and still reconciles synchronously by default; no endpoint was switched to asynchronous
+acceptance. No background sweeper, no advanced retry handling, no offset batching or partition scheduling, no
+performance work, no benchmark run. V1 to V6 byte-identical (pinned). The live `ledgerflow-postgres` still reports
+Flyway version 5 (one read-only query); Compose Kafka stayed stopped. Every test used disposable Testcontainers
+PostgreSQL 18.7 and Kafka 4.4.0. Decision record: [ADR-0015](decisions/0015-reconciliation-consumer-and-processing-state.md)
+(accepted). Runbook: [`runbooks/reconciliation-worker.md`](runbooks/reconciliation-worker.md).
+
+**Done**
+- **V7** (append-only): `consumer_processed_events` (PK consumer group + event id; tenant-scoped FKs; insert trigger:
+  derived identity, stored record hash, `message_sha256` = SHA-256 of the V6 SQL-rebuilt wire bytes, payment delivery
+  `PROCESSED`/`DUPLICATE_PAYMENT` with an evaluated payment, invoice with no payment still `AWAITING_INVOICE`, database
+  time) and `consumer_quarantine` (unique coordinates per group, raw key/value bytes, 15 reasons, bounded detail,
+  claimed unverified identity, database time). Both: no UPDATE/DELETE/TRUNCATE (triggers, not granted). Runtime role:
+  SELECT, INSERT. Grant function replaced and re-applied.
+- **`NotificationProcessor`** (persistence, Kafka-free): topic → type, strict parse, tenant-scoped record lookup with
+  bounded not-visible retries, field-for-field comparison with the notification rebuilt from the stored row,
+  eligibility, marker check, then the existing services. Never reads a financial value from the message.
+- **`ReconciliationService.BeforeCommit`**: the only change to financial code. Runs inside the reconciliation
+  transaction on every path, after all locks and writes (lock order reference → invoice → payment unchanged; the
+  marker key is the last lock), retried with it. A payment's marker and its allocation/journals/review commit together.
+- **Invoice wake-up**: bounded rounds of `reconcileAwaiting`; any failure or leftover → exception (no marker, no
+  acknowledgment); marker only once nothing waits, enforced again by V7.
+- **Worker** (`worker/…/reconciliation`): `ReconciliationWorker` (1 to 8 consumer threads, group
+  `ledgerflow.reconciliation.v1`, both topics, `enable.auto.commit=false`, one bounded pool), `ReconciliationConsumer`
+  (per partition in offset order; `commitSync` of the contiguous processed prefix; on failure seek back, stop the
+  partition, doubling backoff; quarantine before acknowledgment; harmless commit failures), bounded shutdown that
+  aborts DB connections and throws if a thread survives; `ConsumerSettings` (validated bounds), `WorkerStats`,
+  `ReconciliationWorkerMain` (environment config; started with `PropertiesLauncher`, the jar's default entry point stays
+  the relay). `LogSafety` and `DatabaseSettings.serverOptions` made public for reuse; behaviour unchanged.
+- **Docs**: ADR-0015, runbook, `architecture.md`, `data-contracts.md` (consumer requirements now implemented, and how),
+  `testing.md`, README, worker POM description. LedgerBench guard: expected triggers now derived as 38 (V7 adds 6),
+  migrations 7, and the consumer tables' UPDATE/DELETE/TRUNCATE added to the forbidden runtime privileges.
+
+**Verification** (JDK 25, Docker Desktop 29.8.0, Apple M3)
+
+| Check | Result |
+|---|---|
+| `./mvnw -B clean verify` (all modules) | BUILD SUCCESS: domain 118; events 27 unit + 12 IT; **persistence 5 unit + 367 IT** (350 before); **worker 15 unit + 25 IT** (11 + 18 before); api 31 unit + 114 IT; 0 failures, 0 skipped |
+| LedgerSim unit tests | 76 OK |
+| LedgerBench unit tests | 47 OK (trigger count 38, migrations 7) |
+| `ConsumerProcessingIT` (16, PostgreSQL) | marker commits with the reconciliation, redeliveries `AlreadyComplete`; crash at `HOOK_RAN` rolls back marker and allocation, then exactly one effect; duplicate business payment first: one allocation; two groups: own markers, one effect; invoice not marked after one incomplete round, V7 refuses the premature marker, redelivery completes; a waiting payment failing on every attempt keeps the invoice unmarked, then completes; 9 forgeries → `RECORD_MISMATCH`, raw bytes and coordinates stored, details name no values, financial snapshot unchanged; cross-tenant and nonexistent → retried, then `RECORD_NOT_FOUND`, same-offset redelivery not stored twice; `PAYMENT_CONFLICT` → `RECORD_NOT_ELIGIBLE` with the payment still pending; `EVENT_CONFLICT` id → `RECORD_NOT_FOUND`; 8 contract-violation cases; 8 concurrent copies → 1 allocation, 1 marker; 7 × 300 against 1000 plus the invoice notification, all concurrent → allocated exactly 1000, applied total 1000, 8 markers; V7 guards and immutability (runtime role and owner) |
+| `ReconciliationWorkerIT` (7, PostgreSQL + Kafka) | relay + worker in the default group: 6 notifications, exact states and outcomes; invoice notification while payments cannot be updated: committed offset unchanged, no marker, then caught up with all three payments reconciled; revoked marker INSERT: offset unchanged and payment still `PENDING_EVALUATION`, no allocation (atomic), then `MATCHED`; revoked quarantine INSERT: offset unchanged, nothing stored, then one row with exact bytes and coordinates; keyless, non-object, 2 forged, cross-tenant and conflicting records: 6 quarantined and acknowledged, no allocation, genuine one then reconciled; seeds 20261219 and 42, shuffled creation and publication with duplicates over two tenants with identical references: exact allocations (1000, 700, 1000, 0), states, `{600, 400, 0}` for the over-subscribed invoice, 5 allocations per tenant, no cross-tenant link, duplicates observed, none quarantined; V6 database refused; close of a 3-thread worker < 8 s |
+| Failure paths really ran | the worker log shows each injected failure as `not processed (attempt N); not acknowledged` (permission denied on both V7 tables, wake-up SQLState 42501, not-visible retries) followed by recovery |
+| Audits | every test ends with `LedgerAudit` and `BusinessPostingAudit` clean |
+| `MigrationUpgradeIT` V6 → V7 (new) | V6 database with records and notifications: every row and outbox row unchanged, no markers or quarantine invented, audits clean, grants correct; an old notification is processed afterwards. The V5 → V6 test now stops at target 6 |
+| `MigrationIT`, `RuntimeRoleIT` | V7 pinned (`2fdf2ed3...`, as submitted); exact grant list includes both tables (SELECT, INSERT only) |
+| Repeatability | `ConsumerProcessingIT` and `ReconciliationWorkerIT` passed in the full build and in two further runs |
+| Worker jar | `PropertiesLauncher` with `-Dloader.main=…ReconciliationWorkerMain` against a closed port: exit 1 within ~1 s, one redacted line, the password not in the output |
+
+**Review corrections** (ADR-0015 sections 6 and 7)
+1. *Quarantine coordinate collisions fail closed.* On a `(group, topic, partition, offset)` conflict the stored key
+   and value are compared byte for byte, nullness included; a different record throws
+   `QuarantineRepository.CollisionException` (logged at ERROR with the coordinates and which side differs), is not
+   acknowledged, and the stored row stays unchanged. Previously it would have been acknowledged as "already recorded".
+2. *Safe quarantine details.* The detail is no longer parser text: the codec's messages quoted input (Jackson
+   snippets, unknown field names), and an escaped NUL in a field name would have made the quarantine write itself fail
+   (PostgreSQL `text` cannot hold NUL) and stalled the partition. Contract violations store a fixed template; other
+   details use verified tokens only; `safeDetail` reduces to printable ASCII and bounds; V7 adds
+   `consumer_quarantine_detail_printable` and a `TenantId`-format check on `claimed_tenant_id`. Raw bytes unchanged
+   in `record_key`/`record_value`.
+3. *Unexpected consumer-thread termination.* Consumers catch `Throwable`, close their client and report to the worker
+   unless stopped; `failure()`, `isHealthy()`, `awaitFailureOrClose()`; `ReconciliationWorkerMain.supervise` closes the
+   worker and the process exits with status 2 (1: could not start; 0: requested stop). `close()` is idempotent.
+- V7 was corrected before approval: SHA-256 re-pinned to `11e9bcce743800435f824e85486a47053674e7074ecdb682f612d94044cd2d19`
+  (was `2fdf2ed3...`, never committed or applied outside disposable test databases). V1 to V6 unchanged.
+- Recorded as 2D requirements: topic-incarnation-aware quarantine identity; retrying failed offset commits when no
+  new records arrive; bounding long invoice wake-ups against `max.poll.interval.ms`; safe rebalance handling,
+  per-partition backoff and incarnation identity.
+
+| Check after the corrections | Result |
+|---|---|
+| `./mvnw -B clean verify` | BUILD SUCCESS: domain 118; events 27 unit + 12 IT; **persistence 7 unit + 369 IT**; **worker 15 unit + 27 IT**; api 31 unit + 114 IT; 0 failures, 0 skipped |
+| LedgerSim / LedgerBench | 76 OK / 47 OK |
+| `ConsumerProcessingIT` (now 18) | six collision cases (value differs, key differs, null vs non-null both ways, empty vs null) throw, nothing stored or changed; identical bytes return the existing entry; twelve malformed records (raw and escaped NUL, ANSI escape, CR/LF, BEL/BS/DEL, invalid UTF-8, `password=`/`Bearer` strings; each with and without a key) get exactly the fixed detail, no secret text, raw bytes identical; the database refuses non-printable details and a malformed claimed tenant |
+| `QuarantineDetailTest` (new, 2) | NUL/control/non-ASCII/surrogate pairs become `?`, bounded to 500, never empty |
+| `ReconciliationWorkerIT` (now 9) | collision at pre-quarantined coordinates: retried, offset not committed, not counted as quarantined, row unchanged, worker healthy; injected `Error` on the first record: failure names that consumer, the other thread still alive, `supervise` returns 2 in < 8 s, all threads stopped, no session left in `pg_stat_activity`, record not acknowledged, a restarted worker reconciles it, audits clean; a requested close: no failure, status 0 |
+
+**Problems found and fixed during 2C.0**
+- One of my test expectations was wrong: a marker naming another tenant's invoice is refused by the V7 BEFORE INSERT
+  trigger ("no such invoice in this tenant", 23514) before the foreign key is checked, not by the FK (23503). The guard
+  was right; the test now expects the trigger.
+- A compiler warning (`-Werror`): a try-with-resources worker unused in one test body; the test now asserts its stats.
+
+**Known limitations** (see ADR-0015 "Consequences and limits")
+- A record whose processing never succeeds blocks its partition, and the backoff delays its thread's other partitions.
+  Never skipped silently. Parking, per-partition pausing and pipelining are 2D.
+- The not-visible retry counter is in memory (resets on restart).
+- A notification lost in Kafka (single broker) leaves its payment pending; the PostgreSQL sweep exists but is not
+  scheduled. The background sweeper is later work.
+- Not tested yet: killing the worker process between the database commit and the offset commit, broker restarts under
+  the worker, several worker processes (2D/2E). The exit-status path is tested through `supervise` in-process; `main`
+  only passes its result to `System.exit`.
+- A quarantine collision stalls its partition until an operator acts (by design, fail closed).
+- Quarantine has no replay or review workflow; markers and quarantine rows are kept forever.
+- Marker overhead (one row + trigger rebuilding the payload) not measured; no performance claim.
+- CI still never run remotely.
+
+**Commands**
+```bash
+export JAVA_HOME=$(/usr/libexec/java_home -v 25)
+./mvnw -B clean verify
+python3 -W error::ResourceWarning -m unittest discover -s ledgersim/tests
+python3 -W error::ResourceWarning -m unittest discover -s benchmarks/tests
+```
+
+Next: 2C.1 **not started**.
+
 ### 2B: transactional outbox and publisher leases (2026-12-19), accepted with review corrections
 
 Built from approved commit 704c3e1. The review approved the architecture and the four proposed decisions (duplicate
@@ -125,7 +236,7 @@ python3 -W error::ResourceWarning -m unittest discover -s ledgersim/tests
 python3 -W error::ResourceWarning -m unittest discover -s benchmarks/tests
 ```
 
-Next: 2C (reconciliation consumers), **not started**.
+Next: 2C (reconciliation consumers); 2C.0 is above.
 
 ### 2A: Kafka foundation and event contracts (2026-12-19), approved with four corrections (applied)
 

@@ -126,7 +126,10 @@ def database_settings(db):
                            ('journal_lines','DELETE'), ('journal_lines','TRUNCATE'), ('allocations','UPDATE'), ('allocations','DELETE'),
                            ('invoices','DELETE'), ('payments','DELETE'), ('payments','TRUNCATE'), ('flyway_schema_history','INSERT'),
                            ('flyway_schema_history','UPDATE'), ('flyway_schema_history','DELETE'), ('invoices','TRIGGER'), ('payments','TRIGGER'),
-                           ('outbox','DELETE'), ('outbox','TRUNCATE'), ('outbox','TRIGGER'))
+                           ('outbox','DELETE'), ('outbox','TRUNCATE'), ('outbox','TRIGGER'),
+                           ('consumer_processed_events','UPDATE'), ('consumer_processed_events','DELETE'),
+                           ('consumer_processed_events','TRUNCATE'), ('consumer_quarantine','UPDATE'),
+                           ('consumer_quarantine','DELETE'), ('consumer_quarantine','TRUNCATE'))
                    AS x(t, p) WHERE has_table_privilege('ledgerflow_runtime', 'public.' || t, p))
     )""")
     d["application_session"] = json.loads(db.psql_as("ledgerflow_runtime", db.runtime_password, """SELECT json_build_object(

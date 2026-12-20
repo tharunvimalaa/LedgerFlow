@@ -3,14 +3,14 @@ package dev.ledgerflow.worker.outbox;
 import java.util.regex.Pattern;
 
 /**
- * What the relay may write to its logs and to {@code outbox.last_error}: a short, single-line description of a
+ * What the relay and the reconciliation worker may write to its logs and to {@code outbox.last_error}: a short, single-line description of a
  * failure, never credentials and never a payload.
  *
  * <p>Why the first line only: PostgreSQL error reports carry a {@code Detail:} line, and for a constraint
  * violation on {@code outbox} that line is the whole failing row, payload included. PgJDBC appends it to the
  * exception message. Credentials are redacted in case a connection string or a driver message carries one.
  */
-final class LogSafety {
+public final class LogSafety {
 
     /** Short enough that no v1 payload (at least ~400 bytes) fits, long enough for any driver or client reason. */
     static final int MAX_LENGTH = 240;
@@ -27,7 +27,7 @@ final class LogSafety {
      * root cause is used because wrappers (Spring's {@code DataAccessException}) put the SQL text first and the
      * driver's reason last.
      */
-    static String describe(Throwable t) {
+    public static String describe(Throwable t) {
         if (t == null) {
             return "unknown failure";
         }
@@ -41,7 +41,7 @@ final class LogSafety {
     }
 
     /** First line, credentials redacted, at most {@link #MAX_LENGTH} characters. */
-    static String safe(String text) {
+    public static String safe(String text) {
         if (text == null) {
             return "";
         }

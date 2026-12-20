@@ -1,6 +1,6 @@
 # LedgerFlow architecture
 
-Status: Stage 2B (accepted); 2A accepted. This describes the target shape and what exists today. The blueprint
+Status: Stage 2C.0 (accepted with review corrections); 2B and 2A accepted. This describes the target shape and what exists today. The blueprint
 (`LedgerFlow-Blueprint.md`, sections 3 to 5) is the detailed source.
 
 ## Shape: modular monolith first
@@ -12,7 +12,7 @@ comparisons between them are fair.
 ```
 domain  <-  events  <-  persistence  <-  api
                 ^             ^
-                +-------------+------  worker (Stage 2B: outbox relay)
+                +-------------+------  worker (2B: outbox relay; 2C.0: reconciliation consumer)
 ```
 
 - **domain**: immutable value types and invariants. No framework dependencies, fast unit tests.
@@ -34,6 +34,46 @@ flowchart TD
 
 Correctness never depends on the broker: duplicate prevention lives in PostgreSQL unique keys and
 atomic writes (outbox + idempotent consumer). Kafka delivery is at-least-once.
+
+## Stage 2C.0: Kafka reconciliation consumer (accepted)
+
+2C.0 consumes the 2B notifications and drives the **existing** reconciliation services from them (ADR-0015). The HTTP
+API is unchanged and still reconciles synchronously by default; the worker is a separate, optional process, and the
+two can run side by side because every step is idempotent in PostgreSQL.
+
+```
+worker/ ReconciliationWorker: N consumer threads (1-8), group ledgerflow.reconciliation.v1, both topics,
+        enable.auto.commit=false; one pool (N+1 connections, runtime role, DatabaseSettings bounds)
+  per partition, in offset order:
+    record ─> NotificationProcessor.process ─ returns ─> next record ─ end of partition ─> commitSync(last + 1)
+                                            └ throws  ─> seek back, stop this partition, backoff, re-poll (no ack)
+
+persistence/ NotificationProcessor (Kafka-free):
+  topic → type; EventCodec.parse ─ contract violation ─────────────────────────────> quarantine (own tx), ack
+  read record by (tenant, id) ─ absent: retry ≤ N deliveries, then ─────────────────> quarantine RECORD_NOT_FOUND
+  rebuilt notification = message? (hash, refs, claim form, transport id, recorded_at) ─ no ─> RECORD_MISMATCH
+  payment delivery PROCESSED / DUPLICATE_PAYMENT? ─ no (CONFLICT) ──────────────────> RECORD_NOT_ELIGIBLE
+  marker (group, event_id) exists? ─ yes ─> AlreadyComplete
+  payment.received ─> ReconciliationService.reconcile(tenant, payment, beforeCommit = insert marker)
+                      one tx: locks reference → invoice → payment, allocation/journal/review, then marker
+  invoice.created  ─> reconcileAwaiting in bounded rounds (each payment its own tx) until none waits
+                      ─> marker in its own tx (V7 refuses it while any payment still waits)
+
+V7 consumer_processed_events: PK (group, event_id); FK (tenant, record); trigger: event_id derived, record hash,
+                              message_sha256 = sha256(ledger_event_payload(record)), payment evaluated, invoice has
+                              no waiting payment, database time; append-only
+   consumer_quarantine:        unique (group, topic, partition, offset); raw key/value, reason, bounded detail,
+                              claimed (unverified) event id and tenant; database time; append-only
+```
+
+Quarantine fails closed when different bytes arrive at already-quarantined coordinates (a recreated topic), and its
+`detail` is a fixed printable-ASCII template; the bytes are only in the bytea columns. A consumer thread that dies
+makes the worker unhealthy; the standalone process stops the rest and exits with status 2 (ADR-0015 section 6).
+
+Out of order is normal: a payment processed before its invoice waits (`AWAITING_INVOICE`) and is woken by the
+issuance or by the invoice notification; the totals never depend on arrival order. Not yet: background sweeper,
+parking of records that keep failing, per-partition scheduling, an asynchronous API (2C.1 / 2D onward). Operations:
+[`runbooks/reconciliation-worker.md`](runbooks/reconciliation-worker.md).
 
 ## Stage 2B: transactional outbox and publisher leases (accepted)
 
@@ -90,7 +130,7 @@ events/ (new module: domain + kafka-clients + Jackson 3; no persistence, no api)
 flowchart LR
   P[(PostgreSQL: authoritative record)] -- 2B outbox + relay --> K1[ledger.invoice.v1]
   P -- 2B outbox + relay --> K2[ledger.payment.v1]
-  K1 --> W[2C workers: group ledgerflow.reconciliation.v1]
+  K1 --> W[2C.0 workers: group ledgerflow.reconciliation.v1]
   K2 --> W
   W -->|re-read record, idempotent transaction, then commit offset| P
 ```

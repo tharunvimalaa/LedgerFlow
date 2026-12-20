@@ -97,12 +97,42 @@ public class ReconciliationService {
 
     /** Reconciles one payment of {@code tenant}. Throws if it does not exist in that tenant. */
     public ReconciliationOutcome reconcile(TenantId tenant, UUID paymentId) {
+        return reconcile(tenant, paymentId, BeforeCommit.NONE);
+    }
+
+    /**
+     * Work that must commit atomically with a reconciliation attempt (Stage 2C.0, ADR-0015): the Kafka
+     * consumer's processed-event marker. It runs inside the reconciliation transaction, on every path
+     * (also when the payment was already evaluated), after the decision and every financial write and
+     * after every lock the attempt takes (reference, invoice, payment), so the lock order is unchanged.
+     * It must use a {@link JdbcClient} on the same {@code DataSource} as this service to join the
+     * transaction. If it throws, the whole attempt rolls back; a retryable failure is retried with it.
+     */
+    @FunctionalInterface
+    public interface BeforeCommit {
+        BeforeCommit NONE = outcome -> {
+        };
+
+        void run(ReconciliationOutcome outcome);
+    }
+
+    /**
+     * Like {@link #reconcile(TenantId, UUID)}, plus {@code beforeCommit} in the same transaction. Each bounded
+     * retry runs it again, in the new attempt's transaction.
+     */
+    public ReconciliationOutcome reconcile(TenantId tenant, UUID paymentId, BeforeCommit beforeCommit) {
         Objects.requireNonNull(tenant, "tenant");
         Objects.requireNonNull(paymentId, "paymentId");
+        Objects.requireNonNull(beforeCommit, "beforeCommit");
         requireNoTransaction();
         for (int attempt = 1; ; attempt++) {
             try {
-                return tx.execute(status -> reconcileInTransaction(tenant, paymentId));
+                return tx.execute(status -> {
+                    ReconciliationOutcome outcome = reconcileInTransaction(tenant, paymentId);
+                    beforeCommit.run(outcome);
+                    faults.at(Point.HOOK_RAN, paymentId);
+                    return outcome;
+                });
             } catch (RuntimeException e) {
                 if (attempt >= MAX_ATTEMPTS || !TransientFailures.isRetryable(e)) {
                     throw e;

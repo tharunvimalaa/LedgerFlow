@@ -54,18 +54,18 @@ import org.testcontainers.utility.MountableFile;
  * claim sees every tenant's rows, and talks to it as the restricted runtime role. Kafka is configured like
  * infra/compose.yaml (no auto-creation) and carries the production topics.
  */
-abstract class WorkerTestSupport {
+public abstract class WorkerTestSupport {
 
-    static final String MIGRATOR_PASSWORD = "worker-it-migrator-" + hex(6);
-    static final String RUNTIME_PASSWORD = "worker-it-runtime-" + hex(6);
-    static final Instant T0 = Instant.parse("2026-01-01T10:00:00.123456Z");
+    public static final String MIGRATOR_PASSWORD = "worker-it-migrator-" + hex(6);
+    public static final String RUNTIME_PASSWORD = "worker-it-runtime-" + hex(6);
+    public static final Instant T0 = Instant.parse("2026-01-01T10:00:00.123456Z");
 
-    static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer(DockerImageName.parse(
+    public static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer(DockerImageName.parse(
             System.getProperty("ledgerflow.postgres.image", "postgres:18.7-trixie")).asCompatibleSubstituteFor("postgres"))
             .withCopyFileToContainer(MountableFile.forClasspathResource("db/bootstrap/bootstrap.sql"),
                     "/ledgerflow/bootstrap.sql");
 
-    static final KafkaContainer KAFKA = new KafkaContainer(DockerImageName.parse(kafkaImage()))
+    public static final KafkaContainer KAFKA = new KafkaContainer(DockerImageName.parse(kafkaImage()))
             .withEnv("KAFKA_AUTO_CREATE_TOPICS_ENABLE", "false")
             .withEnv("KAFKA_OFFSETS_TOPIC_NUM_PARTITIONS", "8")
             .withEnv("KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS", "0")
@@ -74,7 +74,7 @@ abstract class WorkerTestSupport {
             .waitingFor(Wait.forLogMessage(".*Kafka Server started.*", 1))
             .withStartupTimeout(Duration.ofMinutes(3));
 
-    static final JdbcClient ADMIN;
+    public static final JdbcClient ADMIN;
     private static final AtomicInteger SEQ = new AtomicInteger();
 
     static {
@@ -97,21 +97,26 @@ abstract class WorkerTestSupport {
         return image;
     }
 
-    static String jdbcUrl(String database) {
+    public static String jdbcUrl(String database) {
         return "jdbc:postgresql://" + POSTGRES.getHost() + ":" + POSTGRES.getMappedPort(5432) + "/" + database;
     }
 
     /** A fresh, bootstrapped, fully migrated database; the services and repository act as the runtime role. */
-    static final class Database implements AutoCloseable {
-        final String name;
-        final DataSource runtime;
-        final JdbcClient jdbc;
-        final DataSourceTransactionManager txm;
-        final OutboxRepository outbox;
-        final InvoiceIssuanceService issuing;
-        final PaymentIntake paying;
+    public static final class Database implements AutoCloseable {
+        public final String name;
+        public final DataSource runtime;
+        public final JdbcClient jdbc;
+        public final DataSourceTransactionManager txm;
+        public final OutboxRepository outbox;
+        public final InvoiceIssuanceService issuing;
+        public final PaymentIntake paying;
 
-        Database() {
+        public Database() {
+            this(null);
+        }
+
+        /** @param target the Flyway version to stop at, or null for every migration */
+        public Database(String target) {
             name = "relay_" + ProcessHandle.current().pid() + "_" + SEQ.incrementAndGet();
             ADMIN.sql("CREATE DATABASE " + name).update();
             try {
@@ -121,8 +126,9 @@ abstract class WorkerTestSupport {
                 if (result.getExitCode() != 0) {
                     throw new IllegalStateException("bootstrap failed: " + result.getStderr());
                 }
-                Flyway.configure().dataSource(new DriverManagerDataSource(jdbcUrl(name), "ledgerflow_migrator",
-                        MIGRATOR_PASSWORD)).load().migrate();
+                var flyway = Flyway.configure().dataSource(new DriverManagerDataSource(jdbcUrl(name),
+                        "ledgerflow_migrator", MIGRATOR_PASSWORD));
+                (target == null ? flyway : flyway.target(target)).load().migrate();
             } catch (Exception e) {
                 close();
                 throw new IllegalStateException(e);
@@ -135,7 +141,7 @@ abstract class WorkerTestSupport {
             paying = new PaymentIntake(txm, jdbc, Clock.systemUTC(), NotificationMode.OUTBOX);
         }
 
-        TenantId tenant() {
+        public TenantId tenant() {
             TenantId t = TenantId.of("t-" + hex(6));
             new TenantRepository(jdbc).ensureExists(t);
             return t;
@@ -167,11 +173,11 @@ abstract class WorkerTestSupport {
         }
     }
 
-    static Money usd(long minor) {
+    public static Money usd(long minor) {
         return Money.ofMinor(minor, CurrencyCode.USD);
     }
 
-    static void awaitCondition(String what, Duration max, BooleanSupplier condition) {
+    public static void awaitCondition(String what, Duration max, BooleanSupplier condition) {
         long deadline = System.nanoTime() + max.toNanos();
         while (!condition.getAsBoolean()) {
             assertThat(System.nanoTime() - deadline).as("timed out waiting for " + what).isNegative();
@@ -218,7 +224,7 @@ abstract class WorkerTestSupport {
      * Every record of {@code type}'s topic up to the current end offsets whose key belongs to {@code tenant}.
      * Deterministic: it reads to the end offsets, it does not wait for a quiet period.
      */
-    static List<ConsumerRecord<byte[], byte[]>> published(EventType type, TenantId tenant) {
+    public static List<ConsumerRecord<byte[], byte[]>> published(EventType type, TenantId tenant) {
         Map<String, Object> config = Map.of(
                 ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, KAFKA.getBootstrapServers(),
                 ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, ByteArrayDeserializer.class,
@@ -247,7 +253,7 @@ abstract class WorkerTestSupport {
         return out;
     }
 
-    static String hex(int bytes) {
+    public static String hex(int bytes) {
         byte[] b = new byte[bytes];
         ThreadLocalRandom.current().nextBytes(b);
         return HexFormat.of().formatHex(b);

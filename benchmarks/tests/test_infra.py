@@ -140,9 +140,11 @@ class GuardTest(unittest.TestCase):
 
     def test_the_expected_triggers_come_from_the_migrations(self):
         exp = environment.expected_triggers()
-        self.assertEqual(len(exp), 32)                                              # V2-V5: 28, V6 (outbox): 4
+        self.assertEqual(len(exp), 38)                    # V2-V5: 28, V6 (outbox): 4, V7 (consumer state): 6
         self.assertEqual(exp[("outbox", "outbox_lifecycle")], ("ledger_outbox_transition", False))
-        self.assertEqual(environment.expected_migrations(), 6)
+        self.assertEqual(environment.expected_migrations(), 7)
+        self.assertEqual(exp[("consumer_processed_events", "consumer_processed_events_matches_record")],
+                         ("ledger_processed_event_before_insert", False))
         self.assertEqual(exp[("journal_lines", "journal_lines_immutable_row")][0].startswith("ledger"), True)
         self.assertTrue(exp[("allocations", "allocations_verify_totals")][1])        # a deferred constraint trigger
         environment.require_guards(good_settings())

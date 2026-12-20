@@ -1,10 +1,12 @@
 # Event data contracts (version 1)
 
-Status: Stage 2A contract; Stage 2B producer. Decision records: [ADR-0013](decisions/0013-kafka-and-event-contracts.md)
+Status: Stage 2A contract; Stage 2B producer; Stage 2C.0 consumer. Decision records: [ADR-0013](decisions/0013-kafka-and-event-contracts.md)
 (contract), [ADR-0014](decisions/0014-transactional-outbox-and-publisher-leases.md) (outbox and relay). Code: the
 `events/` module (`EventCodec`, `LedgerEvent`, `LedgerTopics`). Since 2B these messages are produced, when the opt-in
 `NotificationMode.OUTBOX` is selected, by the transactional outbox (V6, `OutboxRepository`) and published by the relay
-(`worker/`, `OutboxPublisher`). Nothing consumes them yet (2C).
+(`worker/`, `OutboxPublisher`). Since 2C.0 the reconciliation worker (`worker/`, `ReconciliationWorker`, group
+`ledgerflow.reconciliation.v1`, [ADR-0015](decisions/0015-reconciliation-consumer-and-processing-state.md)) consumes
+them and implements every requirement in "Consumer requirements" below.
 
 **Which records are announced (2B).** Exactly one `invoice.created` per newly created invoice, and exactly one
 `payment.received` per new `payment_ingest` row resolved `PROCESSED` or `DUPLICATE_PAYMENT`, written in the same
@@ -156,7 +158,7 @@ synthetic data).
 **Every reason is permanent.** The same bytes cannot succeed on redelivery, so a consumer must never retry one in place.
 It must **durably quarantine** the message (topic, partition, offset, raw key and value, reason, time) and only then
 acknowledge the offset and move on, so one bad message never blocks a partition (the skipping is proven by
-`EventTransportIT`; the durable quarantine store is built in a later phase). **If the quarantine write fails, the offset
+`EventTransportIT`; the durable store is V7 `consumer_quarantine`, since 2C.0). **If the quarantine write fails, the offset
 must not be acknowledged**: the message is polled again, so an invalid message is never silently lost.
 
 **Evolution.** Version 1 is closed (unknown fields rejected), so every change to the fields or to the canonical text is a
@@ -178,7 +180,7 @@ All of these re-deliver the same `event_id` (and identical bytes). A consumer th
 remembering `event_id` in memory or Kafka, and (c) re-read the record from PostgreSQL rather than trust the message.
 If `record.hash` differs from the stored `payload_hash` the message is stale or wrong: do not act on its contents.
 
-## Consumer requirements (binding on phases 2C to 2E; not implemented in 2A)
+## Consumer requirements (binding on phases 2C to 2E; implemented by the 2C.0 reconciliation worker)
 
 Every Kafka consumer of these topics, starting with the reconciliation workers, must satisfy all of the following. They are
 requirements for later phases, recorded here so that 2A's contract is not read as permission to trust the message.
@@ -208,3 +210,16 @@ requirements for later phases, recorded here so that 2A's contract is not read a
 6. **Acknowledge only after the PostgreSQL transaction (or the quarantine write) has committed**, per the contract in ADR-0013.
 7. **No cross-topic ordering.** An invoice notification may follow the payment notification that names it, or not arrive in
    time; reconciliation must not depend on arrival order.
+
+**How 2C.0 meets them** (ADR-0015): (1) `consumer_quarantine` (V7) is written in its own transaction before the offset
+is committed; a failed write is not acknowledged. (2, 3) `NotificationProcessor` reads the record by `(tenant_id, id)`
+only, rebuilds the notification from the stored row and requires field-for-field equality (hash, references,
+transport id, the claim's exact form, `recorded_at`); a missing record is retried for a bounded number of deliveries
+and then quarantined as `RECORD_NOT_FOUND` (another tenant's record ends the same way), a mismatch is `RECORD_MISMATCH`,
+a `CONFLICT` delivery is `RECORD_NOT_ELIGIBLE`. (4) The digest is checked by the codec and never trusted beyond that.
+(5) Effects are de-duplicated by the Stage 1 unique keys; the processed-event marker (`consumer_processed_events`,
+keyed by consumer group and `event_id`) is written in the same transaction as a payment's reconciliation and lets
+redeliveries skip work, but it is not what prevents a second effect. (6) Offsets are committed with `commitSync`,
+contiguously per partition, after the transaction or quarantine has committed. (7) Payments processed before their
+invoice wait (`AWAITING_INVOICE`) and are woken by issuance or by the invoice notification, whose marker the database
+refuses while any payment still waits.

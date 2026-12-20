@@ -44,6 +44,11 @@ class MigrationIT extends PostgresTestSupport {
      * committed with Stage 2B. From now on it must never change again.
      */
     private static final String V6_SHA256 = "6da5457bd73779dd440cc09264fb769ba69a8026208403be90bfb0ba1828dcc9";
+    /**
+     * SHA-256 of V7 as committed with Stage 2C.0 (after the review corrections). From now on it must never change
+     * again.
+     */
+    private static final String V7_SHA256 = "11e9bcce743800435f824e85486a47053674e7074ecdb682f612d94044cd2d19";
 
     @Test
     void everyDiscoveredMigrationIsAppliedAndNoneIsPendingOrFailed() {
@@ -93,6 +98,8 @@ class MigrationIT extends PostgresTestSupport {
                 .as("V5 must never be edited once committed").isEqualTo(V5_SHA256);
         assertThat(sha256("/db/migration/V6__transactional_outbox.sql"))
                 .as("V6 must never be edited once committed").isEqualTo(V6_SHA256);
+        assertThat(sha256("/db/migration/V7__consumer_processing_state.sql"))
+                .as("V7 must never be edited once committed").isEqualTo(V7_SHA256);
     }
 
     private String sha256(String resource) throws IOException, NoSuchAlgorithmException {

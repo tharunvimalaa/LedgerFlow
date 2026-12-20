@@ -1,0 +1,318 @@
+package dev.ledgerflow.worker.reconciliation;
+
+import com.zaxxer.hikari.HikariConfig;
+import com.zaxxer.hikari.HikariDataSource;
+import dev.ledgerflow.events.EventType;
+import dev.ledgerflow.events.TopicProvisioner;
+import dev.ledgerflow.persistence.NotificationProcessor;
+import dev.ledgerflow.worker.outbox.DatabaseSettings;
+import dev.ledgerflow.worker.outbox.LogSafety;
+import java.time.Clock;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import org.apache.kafka.clients.admin.Admin;
+import org.apache.kafka.clients.consumer.KafkaConsumer;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+
+/**
+ * A running Kafka reconciliation worker (Stage 2C.0, ADR-0015): {@code concurrency} consumer threads in the
+ * reconciliation group, one connection pool (as the runtime role), and the existing financial services, reached
+ * only through {@link NotificationProcessor}. Scale by running more workers with the same group: Kafka gives each
+ * partition one owner at a time. The worker never migrates the database and never creates topics; it refuses to
+ * start if V7 or a topic is missing.
+ *
+ * <p>Every database call is bounded ({@link DatabaseSettings}); {@link #close()} stops every thread, aborts the
+ * pool's connections if a thread is still blocked in the database after its bounded wait, and throws rather than
+ * report a clean shutdown while a thread still runs.
+ *
+ * <p><b>Health.</b> A consumer thread that ends without being asked to (an unexpected exception or an
+ * {@link Error}) makes the worker unhealthy: {@link #failure()} names it and {@link #awaitFailureOrClose()} returns.
+ * The worker does not restart the thread and does not keep running with fewer consumers; its supervisor
+ * ({@link ReconciliationWorkerMain}) closes it, which stops the remaining threads, and exits non-zero.
+ */
+public final class ReconciliationWorker implements AutoCloseable {
+
+    private static final Logger LOG = LoggerFactory.getLogger(ReconciliationWorker.class);
+
+    /** Why the worker is unhealthy: the first consumer thread that ended unexpectedly, and a one-line cause. */
+    public record Failure(String consumer, String cause) {
+    }
+
+    /** Health shared with the consumer threads. */
+    private static final class Health {
+        private final String worker;
+        private final AtomicReference<Failure> failure = new AtomicReference<>();
+        private final CountDownLatch attention = new CountDownLatch(1);
+        private volatile boolean closing;
+
+        Health(String worker) {
+            this.worker = worker;
+        }
+
+        void unexpectedExit(String consumer, Throwable cause) {
+            if (closing) {
+                return;                                   // stopping anyway; close() reports what it finds
+            }
+            Failure f = new Failure(consumer, cause == null ? "consumer loop ended without a stop request"
+                    : LogSafety.describe(cause));
+            if (failure.compareAndSet(null, f)) {
+                LOG.error("reconciliation worker {} is UNHEALTHY: consumer {} ended unexpectedly: {}", worker,
+                        consumer, f.cause());
+            }
+            attention.countDown();
+        }
+
+        void closing() {
+            closing = true;
+            attention.countDown();
+        }
+    }
+
+    /** Local defaults match infra/compose.yaml and api/application.yaml (disposable demo credentials). */
+    public record Config(String jdbcUrl, String dbUser, String dbPassword, String kafkaBootstrap, String name,
+                         ConsumerSettings settings, DatabaseSettings database) {
+
+        public Config {
+            Objects.requireNonNull(jdbcUrl, "jdbcUrl");
+            Objects.requireNonNull(dbUser, "dbUser");
+            Objects.requireNonNull(dbPassword, "dbPassword");
+            Objects.requireNonNull(kafkaBootstrap, "kafkaBootstrap");
+            Objects.requireNonNull(name, "name");
+            Objects.requireNonNull(settings, "settings");
+            Objects.requireNonNull(database, "database");
+        }
+
+        public static Config fromEnvironment(Map<String, String> env) {
+            ConsumerSettings d = ConsumerSettings.defaults();
+            NotificationProcessor.Limits l = d.limits();
+            ConsumerSettings settings = new ConsumerSettings(
+                    env.getOrDefault("LEDGERFLOW_RECON_GROUP", d.groupId()),
+                    intValue(env, "LEDGERFLOW_RECON_CONCURRENCY", d.concurrency()),
+                    intValue(env, "LEDGERFLOW_RECON_MAX_POLL_RECORDS", d.maxPollRecords()),
+                    millis(env, "LEDGERFLOW_RECON_POLL_MS", d.pollTimeout()),
+                    millis(env, "LEDGERFLOW_RECON_BACKOFF_BASE_MS", d.backoffBase()),
+                    millis(env, "LEDGERFLOW_RECON_BACKOFF_MAX_MS", d.backoffMax()),
+                    millis(env, "LEDGERFLOW_RECON_SHUTDOWN_MS", d.shutdownTimeout()),
+                    new NotificationProcessor.Limits(
+                            intValue(env, "LEDGERFLOW_RECON_NOT_FOUND_ATTEMPTS", l.notFoundAttempts()),
+                            intValue(env, "LEDGERFLOW_RECON_WAKE_BATCH", l.wakeBatch()),
+                            intValue(env, "LEDGERFLOW_RECON_WAKE_ROUNDS", l.maxWakeRounds())));
+            DatabaseSettings db = DatabaseSettings.defaults();
+            DatabaseSettings database = new DatabaseSettings(
+                    millis(env, "LEDGERFLOW_DB_CONNECT_TIMEOUT_MS", db.connectTimeout()),
+                    millis(env, "LEDGERFLOW_DB_SOCKET_TIMEOUT_MS", db.socketTimeout()),
+                    millis(env, "LEDGERFLOW_DB_STATEMENT_TIMEOUT_MS", db.statementTimeout()),
+                    millis(env, "LEDGERFLOW_DB_LOCK_TIMEOUT_MS", db.lockTimeout()),
+                    millis(env, "LEDGERFLOW_DB_IDLE_IN_TRANSACTION_TIMEOUT_MS", db.idleInTransactionTimeout()),
+                    millis(env, "LEDGERFLOW_DB_POOL_TIMEOUT_MS", db.poolTimeout()));
+            return new Config(
+                    env.getOrDefault("LEDGERFLOW_DB_URL", "jdbc:postgresql://127.0.0.1:55432/ledgerflow"),
+                    env.getOrDefault("LEDGERFLOW_DB_USER", "ledgerflow_runtime"),
+                    env.getOrDefault("LEDGERFLOW_DB_PASSWORD", "ledgerflow-runtime-local-only"),
+                    env.getOrDefault("LEDGERFLOW_KAFKA_BOOTSTRAP", "127.0.0.1:59092"),
+                    env.getOrDefault("LEDGERFLOW_WORKER_NAME", "reconciler-" + ProcessHandle.current().pid()),
+                    settings, database);
+        }
+
+        @Override
+        public String toString() {           // never print the password, nor one embedded in the URL
+            return "Config[jdbcUrl=" + LogSafety.safe(jdbcUrl) + ", dbUser=" + dbUser + ", kafkaBootstrap="
+                    + kafkaBootstrap + ", name=" + name + ", settings=" + settings + ", database=" + database + "]";
+        }
+
+        private static int intValue(Map<String, String> env, String key, int fallback) {
+            String v = env.get(key);
+            if (v == null || v.isBlank()) {
+                return fallback;
+            }
+            try {
+                return Integer.parseInt(v.strip());
+            } catch (NumberFormatException e) {
+                throw new IllegalArgumentException(key + " must be an integer, was " + v);
+            }
+        }
+
+        private static Duration millis(Map<String, String> env, String key, Duration fallback) {
+            String v = env.get(key);
+            return v == null || v.isBlank() ? fallback : Duration.ofMillis(intValue(env, key, 0));
+        }
+    }
+
+    private final Config config;
+    private final HikariDataSource dataSource;
+    private final List<ReconciliationConsumer> consumers;
+    private final List<Thread> threads;
+    private final WorkerStats stats;
+    private final Health health;
+    private boolean closed;                                  // guarded by this
+
+    private ReconciliationWorker(Config config, HikariDataSource dataSource, List<ReconciliationConsumer> consumers,
+                                 List<Thread> threads, WorkerStats stats, Health health) {
+        this.config = config;
+        this.dataSource = dataSource;
+        this.consumers = consumers;
+        this.threads = threads;
+        this.stats = stats;
+        this.health = health;
+    }
+
+    /**
+     * The worker's pool: one connection per consumer thread plus one, as the configured (runtime) role, every
+     * limit of {@link DatabaseSettings} applied to every connection. Package-private for tests.
+     */
+    static HikariDataSource dataSource(Config config) {
+        DatabaseSettings db = config.database();
+        HikariConfig pool = new HikariConfig();
+        pool.setJdbcUrl(config.jdbcUrl());
+        pool.setUsername(config.dbUser());
+        pool.setPassword(config.dbPassword());
+        pool.setMaximumPoolSize(config.settings().concurrency() + 1);
+        pool.setMinimumIdle(1);
+        pool.setConnectionTimeout(db.poolTimeout().toMillis());
+        pool.setValidationTimeout(Math.max(250, db.poolTimeout().toMillis() / 2));
+        pool.setPoolName("reconciliation-worker-" + config.name());
+        // Strings only: the driver reads java.util.Properties.getProperty, which ignores any non-String value.
+        pool.addDataSourceProperty("connectTimeout", Long.toString(db.connectTimeout().toSeconds()));
+        pool.addDataSourceProperty("loginTimeout", Long.toString(db.connectTimeout().toSeconds()));
+        pool.addDataSourceProperty("socketTimeout", Long.toString(db.socketTimeout().toSeconds()));
+        pool.addDataSourceProperty("cancelSignalTimeout", Long.toString(db.connectTimeout().toSeconds()));
+        pool.addDataSourceProperty("tcpKeepAlive", "true");
+        pool.addDataSourceProperty("options", db.serverOptions());
+        pool.addDataSourceProperty("ApplicationName", "ledgerflow-reconciliation-worker-" + config.name());
+        return new HikariDataSource(pool);
+    }
+
+    public static ReconciliationWorker start(Config config) {
+        return start(config, ReconciliationConsumer.Faults.NONE);
+    }
+
+    /** {@link #start(Config)} with a fault hook in every consumer thread (tests). */
+    static ReconciliationWorker start(Config config, ReconciliationConsumer.Faults faults) {
+        HikariDataSource ds = dataSource(config);
+        List<ReconciliationConsumer> consumers = new ArrayList<>();
+        try {
+            JdbcClient jdbc = JdbcClient.create(ds);
+            Boolean ready = jdbc.sql("""
+                    SELECT to_regclass('public.consumer_processed_events') IS NOT NULL
+                       AND to_regclass('public.consumer_quarantine') IS NOT NULL""").query(Boolean.class).single();
+            if (!ready) {
+                throw new IllegalStateException("tables consumer_processed_events / consumer_quarantine do not exist: "
+                        + "apply migration V7 first (the worker never migrates the database)");
+            }
+            try (Admin admin = Admin.create(Map.of("bootstrap.servers", config.kafkaBootstrap(),
+                    "client.id", "reconciliation-admin-" + config.name()))) {
+                for (EventType type : EventType.values()) {
+                    TopicProvisioner.verify(admin, type.topic());
+                }
+            }
+            ConsumerSettings settings = config.settings();
+            NotificationProcessor processor = new NotificationProcessor(settings.groupId(),
+                    new DataSourceTransactionManager(ds), jdbc, Clock.systemUTC(), settings.limits());
+            WorkerStats stats = new WorkerStats();
+            Health health = new Health(config.name());
+            for (int i = 0; i < settings.concurrency(); i++) {
+                String clientId = "reconciler-" + config.name() + "-" + i;
+                consumers.add(new ReconciliationConsumer(clientId,
+                        new KafkaConsumer<>(settings.consumerConfig(config.kafkaBootstrap(), clientId)), processor,
+                        settings, stats, health::unexpectedExit, faults));
+            }
+            List<Thread> threads = new ArrayList<>();
+            for (int i = 0; i < consumers.size(); i++) {
+                threads.add(Thread.ofPlatform().name("reconciler-" + config.name() + "-" + i).start(consumers.get(i)));
+            }
+            LOG.info("reconciliation worker {} started: {}", config.name(), config);
+            return new ReconciliationWorker(config, ds, List.copyOf(consumers), List.copyOf(threads), stats, health);
+        } catch (RuntimeException e) {
+            consumers.forEach(ReconciliationConsumer::closeUnstarted);   // no thread was started yet
+            ds.close();
+            throw e;
+        }
+    }
+
+    public WorkerStats stats() {
+        return stats;
+    }
+
+    /** True while every consumer thread is alive. */
+    public boolean isRunning() {
+        return threads.stream().allMatch(Thread::isAlive);
+    }
+
+    /** The first consumer thread that ended unexpectedly; empty while healthy. Kept after {@link #close()}. */
+    public Optional<Failure> failure() {
+        return Optional.ofNullable(health.failure.get());
+    }
+
+    /** Every consumer thread alive, none ended unexpectedly, not closing. */
+    public boolean isHealthy() {
+        return failure().isEmpty() && !health.closing && isRunning();
+    }
+
+    /** Blocks until a consumer thread ends unexpectedly or {@link #close()} starts. */
+    public void awaitFailureOrClose() throws InterruptedException {
+        health.attention.await();
+    }
+
+    /** Bounded {@link #awaitFailureOrClose()}; false if neither happened within {@code max}. */
+    public boolean awaitFailureOrClose(Duration max) throws InterruptedException {
+        return health.attention.await(max.toNanos(), TimeUnit.NANOSECONDS);
+    }
+
+    /**
+     * Stops every consumer thread (bounded), aborting the pool's connections if one is still blocked in the
+     * database, then closes the pool. Nothing unprocessed is acknowledged. Idempotent: a second call (the shutdown
+     * hook after the supervisor) waits for the first and returns.
+     *
+     * @throws IllegalStateException if a consumer thread is still running at the end
+     */
+    @Override
+    public synchronized void close() {
+        if (closed) {
+            return;
+        }
+        closed = true;
+        health.closing();
+        Duration wait = config.settings().shutdownTimeout();
+        try {
+            consumers.forEach(ReconciliationConsumer::stop);
+            if (!awaitAll(wait)) {
+                LOG.warn("{}: a consumer thread is still blocked after its shutdown wait; aborting its database "
+                        + "connections", config.name());
+                dataSource.close();                 // HikariCP aborts connections still in use
+                if (!awaitAll(wait)) {
+                    throw new IllegalStateException("reconciliation worker " + config.name()
+                            + " did not stop: a consumer thread is still running");
+                }
+            }
+            LOG.info("reconciliation worker {} stopped: {}", config.name(), stats);
+        } finally {
+            dataSource.close();
+        }
+    }
+
+    private boolean awaitAll(Duration wait) {
+        long deadline = System.nanoTime() + wait.toNanos();
+        for (Thread t : threads) {
+            long left = deadline - System.nanoTime();
+            try {
+                if (left > 0) {
+                    t.join(Duration.ofNanos(left));
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
+        return threads.stream().noneMatch(Thread::isAlive);
+    }
+}

@@ -11,8 +11,9 @@
 
     <artifactId>ledgerflow-worker</artifactId>
     <name>LedgerFlow :: Worker</name>
-    <description>Distributed-phase processes. Stage 2B: the outbox relay (lease-based publisher, ADR-0014) only;
-        no Kafka consumer yet.</description>
+    <description>Distributed-phase processes. Stage 2B: the outbox relay (lease-based publisher, ADR-0014), the jar's
+        default entry point. Stage 2C.0: the Kafka reconciliation worker (ADR-0015), started with
+        -Dloader.main=dev.ledgerflow.worker.reconciliation.ReconciliationWorkerMain.</description>
 
     <properties>
         <spring-boot.run.main-class>dev.ledgerflow.worker.outbox.OutboxRelayMain</spring-boot.run.main-class>

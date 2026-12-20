@@ -22,6 +22,8 @@ interface ReconciliationFaults {
         JOURNAL_POSTED,
         /** Everything is written; the transaction has not committed yet. */
         BEFORE_COMMIT,
+        /** The caller's {@code BeforeCommit} work (2C.0: the consumer marker) ran too; not committed yet. */
+        HOOK_RAN,
         // ---- inside an invoice creation transaction ----
         /** The invoice row is inserted; its issuance journal is not posted yet. */
         INVOICE_INSERTED,

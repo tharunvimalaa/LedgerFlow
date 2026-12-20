@@ -16,6 +16,8 @@ Synthetic data only. Everything here runs locally or in CI; none of it touches t
 | `persistence` outbox ITs (`OutboxIT`, `OutboxLeaseIT`, `OutboxPayloadIT`) | failsafe | Docker | Stage 2B: atomic notification creation and rollback, replays/races/conflicts, database guards, leases, stale tokens, publication-metadata constraints, the SQL wire encoder against the golden vectors, raw-SQL payload forgeries, V5→V6 upgrade (in `MigrationUpgradeIT`). No Kafka |
 | `worker` unit tests (`PublisherSettingsTest`, `LogSafetyTest`) | surefire | JDK 25 | publisher and database bounds, backoff, producer settings, relay configuration, log redaction |
 | `worker` relay ITs (`OutboxPublisherIT`, `OutboxRelayResilienceIT`) | failsafe | Docker | Stage 2B: disposable PostgreSQL **and** Kafka; publication, two publishers, broker unavailable, crash after claim, crash after acknowledgment, stale publisher, bounded shutdown, relay start; database timeouts, lock waits, a database that stops answering, cut connections, shutdown that must terminate or fail loudly, log safety |
+| `persistence` consumer ITs (`ConsumerProcessingIT`) | failsafe | Docker | Stage 2C.0: one notification's processing without Kafka: reconciliation with its marker in one transaction (injected crash rolls back both), redeliveries, duplicate business payments, two groups, invoice wake-up completion (incomplete rounds, a failing waiting payment, V7 refusing a premature marker), forged/cross-tenant/missing/conflicting notifications quarantined with raw bytes and no financial change, contract violations, concurrent copies and concurrent over-subscription, V7 guards and immutability, quarantine coordinate collisions failing closed (nullness included), fixed-template details for malformed records with NULs, control characters, invalid UTF-8 and credential-like strings with the raw bytes kept; V6→V7 upgrade (in `MigrationUpgradeIT`). `QuarantineDetailTest` (unit): the detail sanitizer |
+| `worker` reconciliation tests (`ConsumerSettingsTest`; `ReconciliationWorkerIT`) | surefire; failsafe | JDK 25; Docker | Stage 2C.0: consumer bounds, manual acknowledgment settings, backoff, configuration redaction; on disposable PostgreSQL **and** Kafka: end to end through the relay, invoice wake-up not acknowledged while it fails, marker or quarantine write failures prevent acknowledgment (committed offsets checked through the Admin API), invalid/forged/cross-tenant/conflicting records quarantined and acknowledged, shuffled duplicated delivery over two tenants with exact order-independent results and invariant checks for the order-dependent residual, refusal of a V6 database, bounded shutdown, a collision at already-quarantined coordinates never acknowledged, a consumer thread killed by an injected `Error` reported as unhealthy and the supervisor stopping everything with status 2 |
 | LedgerSim unit tests | `unittest` | Python 3.14 | generator, oracle, replay client and retry accounting |
 | LedgerBench unit tests (`benchmarks/tests`) | `unittest` | Python 3.14 | open-loop scheduling, latency accounting, coordinated omission, shedding, deadlines, worker failure, backlog, guard negatives, verdicts, cleanup safety; no Docker |
 
@@ -68,6 +70,16 @@ remote.** The expected first-run risks are runner details (for example the exact
     never a fixed sleep. Kafka assertions read each partition up to its end offset, so "exactly N copies" needs no quiet
     period. One `OutboxLeaseIT` test stages `next_attempt_at = now()` as the superuser (triggers off) to avoid a
     10-minute wait; everything else goes through the lifecycle trigger.
+  - Stage 2C.0: database failures for the worker are real PostgreSQL errors, not mocks: the test's superuser revokes
+    one privilege (marker INSERT, quarantine INSERT, payments UPDATE) in the test's own database and restores the grant
+    list with `ledgerflow_apply_runtime_grants()`. "Not acknowledged" is read from the group's committed offsets
+    (Kafka Admin API), "acknowledged" by waiting until they reach the topics' end offsets. Each worker test uses a new
+    consumer group whose offsets are first set to the current end of every partition, so it reads only its own
+    records. The shuffled-delivery test uses fixed seeds (20261219, 42) for creation and publication order; thread
+    interleaving inside the worker still varies, which is why the order-dependent residual is checked by invariant.
+    Thread death is injected through `ReconciliationConsumer.Faults` (a package-private hook run before each record,
+    outside the per-record handling): the first consumer to see a record throws an `Error`, whichever it is, so the
+    test does not depend on partition assignment.
   - Database faults for the relay come from a row lock held by the test's own session, or from `TcpProxy`, a loopback
     proxy in front of the test PostgreSQL that can *freeze* (stop forwarding, connections stay open) or *cut* (close
     every connection). Waits are conditions (the proxy holds bytes; `pg_stat_activity` shows a lock wait), not sleeps.
@@ -152,4 +164,7 @@ See `docs/benchmarking.md`. `BenchmarkVerification` (api tests) is the benchmark
   concurrency tests, not by LedgerSim.
 - Only the 1,000 and 10,000 event datasets are replayed through the API; 100K and larger are 1H's benchmark work.
 - The lossy-network tests inject faults at the HTTP layer. They do not crash the database or the API process.
+- Stage 2C.0 worker tests do not kill the worker process between the database commit and the offset commit, nor
+  restart the broker under it; redelivery is exercised through duplicates, rebalances and refused writes. The
+  crash-window and multi-replica tests are Stage 2D/2E work.
 - CI has not run remotely.

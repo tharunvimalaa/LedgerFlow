@@ -51,8 +51,8 @@ public record DatabaseSettings(Duration connectTimeout, Duration socketTimeout, 
      */
     static final Duration CLIENT_CONNECTION_CHECK = Duration.ofSeconds(1);
 
-    /** The PostgreSQL startup {@code options}: the server-side limits for every relay session. */
-    String serverOptions() {
+    /** The PostgreSQL startup {@code options}: the server-side limits for every relay and worker session. */
+    public String serverOptions() {
         return "-c statement_timeout=" + statementTimeout.toMillis()
                 + " -c lock_timeout=" + lockTimeout.toMillis()
                 + " -c idle_in_transaction_session_timeout=" + idleInTransactionTimeout.toMillis()
