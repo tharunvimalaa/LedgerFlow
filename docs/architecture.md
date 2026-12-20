@@ -78,13 +78,38 @@ A second delivery or evaluation finds the marker or sees `UNCHANGED`.
 
 Verification separates what is exact from what depends on reconciliation order: ingestion outcomes and every
 order-independent figure are compared exactly, while the RECONCILED/NEEDS_REVIEW split and the allocation count are
-checked by exact sums and bounds (ADR-0016 section 6, `docs/testing.md`). Not yet: retry topics, parking, partition
-scheduling (2D.1 onward); no distributed benchmark.
+checked by exact sums and bounds (ADR-0016 section 6, `docs/testing.md`). Not yet: retry topics, parking (2E);
+no distributed benchmark.
+
+## Stage 2D.1: bounded partition scheduler (accepted)
+
+ADR-0018 separates polling from database work. The offset, identity and halt rules of 2D.0 are kept:
+
+```
+consumer i  poll thread (the only thread that calls the KafkaConsumer, except wakeup())
+  ├─ poll(timeout = pollTimeout | next backoff or commit retry | 0 if completions wait)
+  ├─ buffer records per ownership (PartitionProgress: buffer, in flight, own backoff); regression check
+  ├─ apply completions: same epoch and same in-flight offset ─> watermark; otherwise stale, discarded
+  ├─ dispatch, round-robin: ≤ 1 in flight per partition (across ownerships), ≤ processingThreads per consumer
+  ├─ pause: backing off, halted, regression check pending, ≥ maxPollRecords buffered, or all at maxBufferedRecords
+  │         (before each poll and again on assignment, inside the poll; keeps polling while everything is paused;
+  │         a fetch beyond the bound anyway is sought back, not kept, fetched again: `refetched`)
+  ├─ gaps: watermark := position only when nothing is buffered or in flight
+  └─ commitSync, bounded by requestTimeout: quiescent partitions, or pending for 1 s; failures retried with backoff
+     (the poll timeout counts only commit deadlines still ahead: no zero-timeout polls while a due commit is blocked)
+  executor  <consumer>-db-0..n (processingThreads): NotificationProcessor (one pooled connection) ─> completion queue
+                                                                                                 ─> wakeup()
+  revoked: wait ≤ requestTimeout for in-flight, commit handled prefix, abandon the rest; lost: abandon, no commit
+  stop:    no dispatch; wait ≤ shutdownTimeout; commit handled prefixes; close; executor; the worker aborts blocked
+           connections after shutdownTimeout + 3 × requestTimeout and fails loudly if any thread survives
+pool = concurrency × processingThreads connections; longest gap between polls = pollTimeout + 6 × requestTimeout
+maxBufferedRecords counts records the application retains, not heap or the Kafka client's fetch buffers
+```
 
 ## Stage 2D.0: reliable offsets, ownership and topic incarnations
 
 ADR-0017 hardens the 2C.0 consumer without changing its execution model (one thread, partitions in turn,
-thread-wide backoff):
+thread-wide backoff; replaced in 2D.1, above):
 
 ```
 per assigned partition, per ownership period: PartitionProgress(epoch, topic id, start, watermark, committed, retry)
@@ -121,6 +146,7 @@ two can run side by side because every step is idempotent in PostgreSQL.
 ```
 worker/ ReconciliationWorker: N consumer threads (1-8), group ledgerflow.reconciliation.v1, both topics,
         enable.auto.commit=false; one pool (N+1 connections, runtime role, DatabaseSettings bounds)
+        [2C.0/2D.0 execution model; since 2D.1 records run on a bounded executor per consumer: see above]
   per partition, in offset order:
     record ─> NotificationProcessor.process ─ returns ─> next record ─ end of partition ─> commitSync(last + 1)
                                             └ throws  ─> seek back, stop this partition, backoff, re-poll (no ack)

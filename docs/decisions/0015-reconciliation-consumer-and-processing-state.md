@@ -5,6 +5,11 @@ Date: 2026-12-19 · Status: accepted (Stage 2C.0; decisions approved at review, 
 > 2D.0 note: section 6.1's coordinates, and the first, second and fourth requirements of section 7, are refined by
 > [ADR-0017](0017-reliable-offsets-ownership-and-topic-incarnations.md) (incarnation-aware quarantine in V8,
 > pending offset commits, ownership-scoped state). The wake-up bound and per-partition backoff remain for 2D.1.
+>
+> 2D.1 note: section 5's execution model (records processed on the polling thread, thread-wide backoff, pool of
+> `concurrency + 1`) and the third and fourth requirements of section 7 are superseded by
+> [ADR-0018](0018-bounded-partition-scheduler.md): database work runs on a bounded executor per consumer, one record
+> in flight per partition, per-partition backoff and pause/resume; the long wake-up no longer runs on the poll thread.
 
 ## Context
 2A defined the notification contract and the consumer requirements (ADR-0013); 2B made PostgreSQL produce the

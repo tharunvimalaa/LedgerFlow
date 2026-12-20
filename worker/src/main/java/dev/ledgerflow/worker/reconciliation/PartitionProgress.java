@@ -1,10 +1,12 @@
 package dev.ledgerflow.worker.reconciliation;
 
 import java.time.Duration;
+import java.util.ArrayDeque;
 import java.util.Objects;
 import java.util.OptionalLong;
 import java.util.UUID;
 import java.util.function.IntFunction;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.common.TopicPartition;
 
 /**
@@ -37,6 +39,14 @@ import org.apache.kafka.common.TopicPartition;
  * went backwards (truncation): offsets this group already committed may now name new records. The partition is then
  * {@link #halt() halted}: nothing is processed, advanced or committed except a halt stamp on the offset the group
  * already has, until an operator resets the group's offset (ADR-0017 section 7).
+ *
+ * <h2>Scheduling (Stage 2D.1, ADR-0018)</h2>
+ * The ownership also holds the records fetched for it and not yet handled (the <b>buffer</b>, in offset order), the
+ * one record dispatched to the database executor (<b>in flight</b>, at most one per partition), and the partition's
+ * own retry backoff. A failed record goes back to the head of the buffer and waits for its backoff; nothing after it
+ * is dispatched. The watermark never passes a buffered or in-flight record: it moves only when the in-flight record's
+ * completion is applied ({@link #completed(long)}), or over gaps when nothing is buffered or in flight ({@link
+ * #idle()}). All of it is discarded with the ownership.
  */
 final class PartitionProgress {
 
@@ -58,6 +68,14 @@ final class PartitionProgress {
     private int identityFailures;
     private int commitFailures;
     private long commitNotBefore;          // System.nanoTime() value
+    private long pendingSince;             // System.nanoTime() when the watermark first passed the last commit
+    private boolean pending;
+    // ---- scheduling (2D.1) ----
+    private final ArrayDeque<ConsumerRecord<byte[], byte[]>> buffer = new ArrayDeque<>();
+    private long fetchedUpTo = -1;         // offset after the last record buffered by this ownership; -1: none
+    private long inFlight = -1;            // offset of the record dispatched to the executor; -1: none
+    private boolean waiting;               // a retry backoff is set ...
+    private long notBefore;                // ... until this System.nanoTime() value
 
     PartitionProgress(TopicPartition partition, long epoch) {
         this.partition = Objects.requireNonNull(partition, "partition");
@@ -171,7 +189,7 @@ final class PartitionProgress {
 
     /**
      * Skips offset gaps: {@code position} is the consumer's next fetch offset, and the caller guarantees that every
-     * record delivered below it was handled. Never passes the failed record. Does nothing before the start is known
+     * record delivered below it was handled. Never passes the failed record, a record in flight or a buffered one. Does nothing before the start is known
      * or once halted; a position below the start or watermark is a regression for the caller, not an advance.
      */
     void advanceTo(long position) {
@@ -179,6 +197,12 @@ final class PartitionProgress {
             return;
         }
         long cap = retry == null ? position : Math.min(position, retry.offset());
+        if (inFlight >= 0) {
+            cap = Math.min(cap, inFlight);           // 2D.1: never past a record in flight ...
+        }
+        if (!buffer.isEmpty()) {
+            cap = Math.min(cap, buffer.peekFirst().offset());   // ... or one still buffered
+        }
         if (cap > handled) {
             handled = cap;
         }
@@ -195,6 +219,8 @@ final class PartitionProgress {
         halted = true;
         identityCheck = false;
         retry = null;
+        buffer.clear();                    // never dispatched, never acknowledged
+        waiting = false;
     }
 
     /** Halted because the group's committed offset already carries the halt stamp. */
@@ -235,6 +261,138 @@ final class PartitionProgress {
     void committed(long offset) {
         committed = Math.max(committed, offset);
         commitFailures = 0;
+        pending = false;
+    }
+
+    /** Notes when the watermark first went beyond the last commit (for the commit interval while busy). */
+    void notePending(long nanoTime) {
+        if (!pending && pendingCommit().isPresent()) {
+            pending = true;
+            pendingSince = nanoTime;
+        }
+    }
+
+    /** When an offset pending since {@link #notePending(long)} reaches {@code interval}; empty if none is pending. */
+    OptionalLong pendingDeadline(Duration interval) {
+        return pending && pendingCommit().isPresent() ? OptionalLong.of(pendingSince + interval.toNanos())
+                : OptionalLong.empty();
+    }
+
+    /** True if an offset has been pending for at least {@code interval}. */
+    boolean pendingFor(long nanoTime, Duration interval) {
+        return pending && pendingCommit().isPresent() && nanoTime - pendingSince >= interval.toNanos();
+    }
+
+    // ---- scheduling (2D.1) ------------------------------------------------------------------------------------
+
+    /**
+     * Below anything this ownership started from, handled or already fetched: the log went backwards (or a record was
+     * delivered twice). Only meaningful once the start is known. The consumer resets {@link #discardBuffer(long)} when
+     * it seeks back itself, so its own seeks are never mistaken for a regression.
+     */
+    boolean isFetchRegression(long offset) {
+        return offset < Math.max(Math.max(start, handled), fetchedUpTo);
+    }
+
+    /** Appends a fetched record; records arrive in offset order, never below what was fetched or handled. */
+    void buffer(ConsumerRecord<byte[], byte[]> r) {
+        if (start < 0 || isFetchRegression(r.offset())) {
+            throw new IllegalStateException(partition + "@" + r.offset() + " cannot be buffered: start " + start
+                    + ", watermark " + handled + ", fetched up to " + fetchedUpTo);
+        }
+        buffer.addLast(r);
+        fetchedUpTo = r.offset() + 1;
+    }
+
+    /**
+     * Drops every buffered record (never dispatched, never acknowledged) after the consumer sought to {@code seekTo}:
+     * the next record fetched for this ownership is expected there.
+     */
+    void discardBuffer(long seekTo) {
+        buffer.clear();
+        fetchedUpTo = seekTo;
+    }
+
+    int buffered() {
+        return buffer.size();
+    }
+
+    /** The first buffered record (the next to dispatch, or the failed one waiting for its retry). */
+    ConsumerRecord<byte[], byte[]> head() {
+        return buffer.peekFirst();
+    }
+
+    /** Offset of the record in flight, or -1. */
+    long inFlight() {
+        return inFlight;
+    }
+
+    /** Nothing buffered and nothing in flight: every record fetched by this ownership has been handled. */
+    boolean idle() {
+        return buffer.isEmpty() && inFlight < 0;
+    }
+
+    /** A retry backoff is still running. */
+    boolean waiting(long nanoTime) {
+        return waiting && nanoTime - notBefore < 0;
+    }
+
+    /** When the backoff ends ({@link System#nanoTime()}); only meaningful while {@link #waiting(long)}. */
+    long notBefore() {
+        return notBefore;
+    }
+
+    /** Waits (no dispatch) until {@code nanoTime}: a failed record, or an identity that could not be established. */
+    void backOffUntil(long nanoTime) {
+        waiting = true;
+        notBefore = nanoTime;
+    }
+
+    /** The head may be dispatched: something buffered, nothing in flight, no backoff running, not halted. */
+    boolean dispatchable(long nanoTime) {
+        return !buffer.isEmpty() && inFlight < 0 && !waiting(nanoTime) && !halted;
+    }
+
+    /** Takes the head out of the buffer and marks it in flight. */
+    ConsumerRecord<byte[], byte[]> dispatch() {
+        if (inFlight >= 0 || buffer.isEmpty()) {
+            throw new IllegalStateException(partition + ": one record in flight per partition, from the buffer");
+        }
+        ConsumerRecord<byte[], byte[]> r = buffer.pollFirst();
+        inFlight = r.offset();
+        return r;
+    }
+
+    /** The in-flight record was handled (its work or quarantine committed): the watermark moves past it. */
+    void completed(long offset) {
+        requireInFlight(offset);
+        inFlight = -1;
+        waiting = false;
+        if (!halted) {
+            handled(offset);
+        }
+    }
+
+    /**
+     * The in-flight record failed: it goes back to the head of the buffer, nothing after it is dispatched, and it is
+     * retried after {@code backoff(failures)}. Returns the consecutive failure count.
+     */
+    int failedInFlight(ConsumerRecord<byte[], byte[]> r, long nanoTime, IntFunction<Duration> backoff) {
+        requireInFlight(r.offset());
+        inFlight = -1;
+        int failures = failed(r.offset());
+        if (!halted) {
+            buffer.addFirst(r);
+        }
+        backOffUntil(nanoTime + backoff.apply(failures).toNanos());
+        return failures;
+    }
+
+    private void requireInFlight(long offset) {
+        if (inFlight != offset) {
+            throw new IllegalStateException(partition + ": completion of " + offset + " but " + inFlight
+                    + " is in flight");
+        }
     }
 
     long lastCommitted() {
@@ -251,9 +409,15 @@ final class PartitionProgress {
         return commitFailures;
     }
 
+    /** When a failed commit may be retried ({@link System#nanoTime()}); only meaningful after a failure. */
+    long commitRetryAt() {
+        return commitNotBefore;
+    }
+
     @Override
     public String toString() {
         return partition + "[epoch " + epoch + ", topic id " + topicId + ", start " + start + ", handled " + handled
-                + ", committed " + committed + ", retry " + retry + (halted ? ", HALTED" : "") + "]";
+                + ", committed " + committed + ", buffered " + buffer.size() + ", in flight " + inFlight + ", retry "
+                + retry + (halted ? ", HALTED" : "") + "]";
     }
 }

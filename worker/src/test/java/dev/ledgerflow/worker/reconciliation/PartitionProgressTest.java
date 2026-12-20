@@ -6,10 +6,11 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.time.Duration;
 import java.util.OptionalLong;
 import java.util.UUID;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.common.TopicPartition;
 import org.junit.jupiter.api.Test;
 
-/** The watermark, start and halt rules of one ownership period (ADR-0017), without Kafka. */
+/** The watermark, start and halt rules of one ownership period (ADR-0017), and its buffer (ADR-0018), without Kafka. */
 class PartitionProgressTest {
 
     private final PartitionProgress p = new PartitionProgress(new TopicPartition("ledger.payment.v1", 0), 1);
@@ -90,5 +91,61 @@ class PartitionProgressTest {
         assertThat(p.haltStampPending()).isEmpty();
         assertThatThrownBy(() -> p.identityVerified(UUID.randomUUID()))
                 .as("another incarnation is a new PartitionProgress").isInstanceOf(IllegalStateException.class);
+    }
+
+    private static ConsumerRecord<byte[], byte[]> record(long offset) {
+        return new ConsumerRecord<>("ledger.payment.v1", 0, offset, null, new byte[] {(byte) offset});
+    }
+
+    @Test
+    void bufferedAndInFlightRecordsHoldTheWatermarkAndAFailedOneReturnsToTheHead() {
+        establish(0);
+        p.buffer(record(0));
+        p.buffer(record(2));                                     // 1 is a gap
+        p.buffer(record(3));
+        assertThatThrownBy(() -> p.buffer(record(3))).as("fetched twice").isInstanceOf(IllegalStateException.class);
+        assertThat(p.isFetchRegression(1)).isTrue();
+        assertThat(p.dispatch().offset()).isZero();
+        assertThatThrownBy(p::dispatch).as("one in flight per partition").isInstanceOf(IllegalStateException.class);
+        p.advanceTo(4);                                          // the caller never does this while busy; the cap holds
+        assertThat(p.pendingCommit()).as("nothing handled yet").isEmpty();
+        p.completed(0);
+        assertThat(p.handled()).isEqualTo(1);
+
+        long now = 1_000;
+        assertThat(p.dispatch().offset()).isEqualTo(2);
+        assertThat(p.failedInFlight(record(2), now, n -> Duration.ofNanos(500))).isEqualTo(1);
+        assertThat(p.head().offset()).as("back at the head").isEqualTo(2);
+        assertThat(p.dispatchable(now + 499)).as("its own backoff").isFalse();
+        assertThat(p.dispatchable(now + 500)).isTrue();
+        assertThat(p.idle()).isFalse();
+        assertThat(p.handled()).as("never past the failed record").isEqualTo(1);
+        assertThat(p.dispatch().offset()).isEqualTo(2);
+        assertThat(p.attempt(2)).isEqualTo(2);
+        assertThatThrownBy(() -> p.completed(3)).as("only the record in flight").isInstanceOf(IllegalStateException.class);
+        p.completed(2);
+        p.completed(p.dispatch().offset());
+        assertThat(p.idle()).isTrue();
+        assertThat(p.pendingCommit()).isEqualTo(OptionalLong.of(4));
+
+        p.discardBuffer(4);                                      // the consumer's own seek is not a regression
+        assertThat(p.isFetchRegression(4)).isFalse();
+        p.buffer(record(4));
+        p.halt();
+        assertThat(p.buffered()).as("a halt drops what was fetched").isZero();
+        assertThat(p.dispatchable(Long.MAX_VALUE)).isFalse();
+    }
+
+    @Test
+    void aPendingOffsetIsAgedForTheCommitInterval() {
+        establish(0);
+        p.handled(0);
+        p.notePending(100);
+        p.handled(1);
+        p.notePending(5_000);                                    // still pending since 100
+        assertThat(p.pendingFor(100 + 999, Duration.ofNanos(1_000))).isFalse();
+        assertThat(p.pendingFor(100 + 1_000, Duration.ofNanos(1_000))).isTrue();
+        p.committed(2);
+        assertThat(p.pendingFor(Long.MAX_VALUE / 2, Duration.ofNanos(1))).isFalse();
     }
 }

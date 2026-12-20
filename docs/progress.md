@@ -2,11 +2,94 @@
 
 ## Stage 2: distributed workers (started 2026-12-19)
 
+### 2D.1: bounded partition scheduler (2026-12-20), accepted with review corrections
+
+Built from approved commit a8a9533. Provisionally approved at review subject to three corrections (below); they were
+made and the stage is **committed locally, not pushed**. Decision record:
+[ADR-0018](decisions/0018-bounded-partition-scheduler.md) (accepted). No migration (V1 to V8 unchanged against
+a8a9533), no API change (synchronous reconciliation stays the default), no retry parking (2E), no benchmark, no
+performance claim. The live `ledgerflow-postgres` was not touched.
+
+**Done**
+- **Polling separated from database work.** Each consumer's poll thread is the only caller of its `KafkaConsumer`
+  (apart from the thread-safe `wakeup()`); records run on a bounded executor of `processingThreads` (default 4) and
+  complete through a queue that wakes the poll. Slow transactions and long invoice wake-ups no longer stop polling.
+- **Scheduling.** At most one record in flight per partition (also across ownership periods of the same consumer),
+  strict offset order within a partition, round-robin across partitions, backoff per partition.
+- **Bounds.** Tasks ≤ `processingThreads`; records held ≤ `maxBufferedRecords` (default 500), with a per-partition
+  pause at `maxPollRecords`; the pool is `concurrency × processingThreads` connections; the poll thread keeps polling
+  while every partition is paused. Every blocking poll-thread request is bounded by `requestTimeout` (default 5 s) and
+  metadata work by a per-iteration budget; the settings refuse a worst-case gap between polls above 150 s (half of
+  `max.poll.interval.ms`).
+- **Offsets.** The 2D.0 rules (topic-id stamp, halt, gaps, pending commits retried without new records) are kept. The
+  watermark is also capped at the record in flight and the first buffered record. Completions carry the ownership
+  epoch; one from a revoked or lost ownership is discarded (`staleCompletions`) and moves no offset. Commits stay
+  synchronous, once a partition is quiescent or its handled prefix has waited 1 s.
+- **Rebalance and stop.** Revocation waits up to `requestTimeout` for in-flight work, commits the handled prefix and
+  abandons the rest (`abandoned`); loss commits nothing. Stop dispatches nothing new, waits up to `shutdownTimeout`,
+  commits handled prefixes only, closes the client and the executor; the worker aborts blocked connections after its
+  stop bound and throws if any consumer or database thread is still alive.
+- New settings `LEDGERFLOW_RECON_PROCESSING_THREADS`, `..._MAX_BUFFERED_RECORDS`, `..._REQUEST_TIMEOUT_MS`; new
+  counters `dispatched`, `staleCompletions`, `abandoned`, `pausedPolls`, `maxBuffered`, `maxInFlight`.
+- Docs: ADR-0018; pointer notes in ADR-0015 and ADR-0017; runbook (configuration, how it runs, new log lines and
+  failure rows, stop behaviour); architecture; testing.
+
+**Review corrections**
+- **Backpressure across rebalances.** Partitions assigned inside `poll()` started unpaused and could be fetched in
+  that same poll, past the capacity check made before it. `onPartitionsAssigned` now re-applies the pause rules. A
+  last-resort guard keeps no record beyond `maxBufferedRecords`: the rest of the fetch is sought back, the partition
+  paused, and the records fetched again later. They are never acknowledged, never lost, and counted in `refetched`.
+- **Commit-retry busy loop.** Once a commit-retry deadline had passed while the commit was not eligible (a record in
+  flight before the 1 s commit interval, or an identity check blocked by in-flight work), the poll timeout stayed
+  zero. The timeout now counts only deadlines still ahead, including the commit interval. Failed commits are still
+  retried without new records.
+- **What `maxBufferedRecords` bounds**: records the application retains (buffered plus in flight), not JVM memory,
+  record sizes or the Kafka client's fetch buffers (ADR-0018 section 3, runbook).
+- Tests: three deterministic `ConsumerSchedulingTest` cases:
+  - reassignment at the bound;
+  - a client that ignores pauses;
+  - a due-but-blocked retry, with the mock honouring poll timeouts.
+
+  Reverting each fix makes its test fail. After the corrections, the four consumer unit test classes passed 15
+  consecutive runs.
+
+**Verification after the corrections (2026-12-20)**
+- `./mvnw -B clean verify`: BUILD SUCCESS in 15:57 min, 813 tests, 0 failures, 0 errors, 0 skipped (domain 118;
+  events 27 + 12; persistence 15 + 383; worker 51 + 48; api 31 + 128, surefire + failsafe), including
+  `ConsumerSchedulingTest` (12), `SchedulerIT` (4) and `AsynchronousPipelineIT` (2: final financial validation and
+  both audits).
+- Python: LedgerSim 85 tests OK, LedgerBench 47 tests OK (`-W error::ResourceWarning`).
+
+**Verification at the first review gate (2026-12-20)**
+- `./mvnw -B clean verify`: BUILD SUCCESS in 16:00 min, 810 tests, 0 failures, 0 errors, 0 skipped (domain 118;
+  events 27 + 12; persistence 15 + 383; worker 48 + 48; api 31 + 128, surefire + failsafe). `AsynchronousPipelineIT`
+  (2 tests, packaged worker processes on the new defaults, final financial validation and both audits) passed.
+- Python: LedgerSim 85 tests OK, LedgerBench 47 tests OK (`-W error::ResourceWarning`).
+- New: `ConsumerSchedulingTest` (9), `SchedulerIT` (4: blocked partition, a database call longer than
+  `max.poll.interval.ms` with no rebalance, revocation in flight with a harmless late financial commit, bounded and
+  replay-safe close while blocked in the database; ledger and business-posting audits after each), +2
+  `PartitionProgressTest`, +2 `ConsumerSettingsTest`. The three consumer unit classes passed 15 consecutive runs.
+- Mutation check: removing each scheduler safeguard (epoch check, cross-epoch single in-flight, global pause,
+  per-partition pause, thread cap, quiescence rule for commits, gap advance while busy, acknowledging in-flight work
+  at stop) makes at least one test fail. Two first survived and led to a new test (per-partition pause) and a fix
+  (the `PartitionProgress` watermark was not capped at buffered and in-flight records; the caller's check alone
+  enforced it).
+- Test changes to existing tests: one `ReconciliationConsumerTest` assertion relaxed for pipelining (a commit of
+  offset 1 under the old topic identity is allowed before the recreation is discovered; never trusted later); one
+  `OffsetTrackingIT` precondition now waits, bounded, for the second transaction marker (it failed once reading the
+  end offset too early: a race in the test).
+
+**Not done / limits**
+- No retry parking: a record that never succeeds still blocks its partition (2E).
+- Nothing measured: throughput, latency, wake-up cost, effect of `processingThreads` on lock contention.
+- Broker restart, and a process kill between a database commit and the offset commit, still untested.
+- Concurrent partitions may shift which payment takes an over-subscribed invoice's residual; checked by invariant.
+
 ### 2D.0: reliable offsets, assignment ownership and topic-incarnation-aware quarantine (2026-12-20), accepted with review corrections
 
 Built from approved commit b148a44. Conditionally approved at review subject to three corrections (below); they were
 made and the stage is **committed locally, not pushed**. 2D.1 (bounded partition scheduler, per-partition backoff,
-polling during slow database work, the wake-up bound) not started. No retry parking, no distributed benchmark, no
+polling during slow database work, the wake-up bound) is recorded above. No retry parking, no distributed benchmark, no
 benchmark run, no performance work. The consumer's execution model is unchanged: one thread, partitions in turn,
 thread-wide backoff. Decision record: [ADR-0017](decisions/0017-reliable-offsets-ownership-and-topic-incarnations.md)
 (accepted). The live `ledgerflow-postgres` was only read, read-only, around the test runs

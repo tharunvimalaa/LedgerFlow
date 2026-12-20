@@ -17,18 +17,15 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
-import org.apache.kafka.clients.consumer.ConsumerRecord;
-import org.apache.kafka.clients.consumer.ConsumerRecords;
-import org.apache.kafka.clients.consumer.MockConsumer;
 import org.apache.kafka.clients.consumer.OffsetAndMetadata;
 import org.apache.kafka.common.TopicPartition;
-import org.apache.kafka.common.errors.TimeoutException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 /**
- * Stage 2D.0 (ADR-0017): offset tracking, assignment ownership and topic identity of one consumer thread, driven
- * through Kafka's {@link MockConsumer} with a scripted record handler, so every interleaving is deterministic. The
+ * Stage 2D.0 (ADR-0017): offset tracking, assignment ownership and topic identity of one consumer, driven through
+ * Kafka's {@code MockConsumer} ({@link MockLog}) with a scripted record handler. Since 2D.1 the records run on the
+ * consumer's executor; these properties are unchanged. The
  * real-Kafka and PostgreSQL versions of these properties are {@code OffsetTrackingIT} and {@code TopicRecreationIT}.
  */
 class ReconciliationConsumerTest {
@@ -38,67 +35,7 @@ class ReconciliationConsumerTest {
     private static final UUID INCARNATION_A = UUID.randomUUID();
     private static final UUID INCARNATION_B = UUID.randomUUID();
 
-    /** A MockConsumer that keeps its log (the real one forgets records once polled), and can fail commits. */
-    private static final class Log extends MockConsumer<byte[], byte[]> {
-        final Map<TopicPartition, List<ConsumerRecord<byte[], byte[]>>> log = new ConcurrentHashMap<>();
-        final List<Map<TopicPartition, OffsetAndMetadata>> commits = new CopyOnWriteArrayList<>();
-        final AtomicInteger commitAttempts = new AtomicInteger();
-        final AtomicInteger failCommits = new AtomicInteger();
-        final Map<TopicPartition, Long> ends = new ConcurrentHashMap<>();
-
-        Log() {
-            super("earliest");
-        }
-
-        void append(TopicPartition tp, long... offsets) {
-            for (long o : offsets) {
-                log.computeIfAbsent(tp, k -> new CopyOnWriteArrayList<>())
-                        .add(new ConsumerRecord<>(tp.topic(), tp.partition(), o, null, new byte[] {(byte) o}));
-                end(tp, o + 1);
-            }
-        }
-
-        /** Moves the end of the log (e.g. past trailing transaction markers, which are not records). */
-        void end(TopicPartition tp, long end) {
-            updateEndOffsets(Map.of(tp, ends.merge(tp, end, Math::max)));
-        }
-
-        @Override
-        public synchronized ConsumerRecords<byte[], byte[]> poll(Duration timeout) {
-            for (TopicPartition tp : assignment()) {
-                log.getOrDefault(tp, List.of()).forEach(this::addRecord);
-            }
-            ConsumerRecords<byte[], byte[]> out = super.poll(timeout);
-            try {
-                Thread.sleep(1);                                 // a real poll waits; keep the loop from spinning
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
-            return out;
-        }
-
-        @Override
-        public void commitSync(Map<TopicPartition, OffsetAndMetadata> offsets, Duration timeout) {
-            commitAttempts.incrementAndGet();
-            if (failCommits.get() > 0) {
-                failCommits.decrementAndGet();
-                throw new TimeoutException("injected commit failure");
-            }
-            commits.add(Map.copyOf(offsets));
-            super.commitSync(offsets);
-        }
-
-        /** Every successfully committed offset of {@code tp}, in order. */
-        List<Long> committedOffsets(TopicPartition tp) {
-            return commits.stream().filter(c -> c.containsKey(tp)).map(c -> c.get(tp).offset()).toList();
-        }
-
-        Optional<OffsetAndMetadata> committedNow(TopicPartition tp) {
-            return Optional.ofNullable(committed(java.util.Set.of(tp)).get(tp));
-        }
-    }
-
-    private final Log mock = new Log();
+    private final MockLog mock = new MockLog();
     private final Map<String, UUID> ids = new ConcurrentHashMap<>(Map.of(TOPIC, INCARNATION_A));
     private final List<Delivery> deliveries = new CopyOnWriteArrayList<>();
     /** Scripted outcomes by offset; absent: completed. */
@@ -404,8 +341,13 @@ class ReconciliationConsumerTest {
         assertThat(deliveries).extracting(Delivery::offset, Delivery::topicId).containsExactly(
                 org.assertj.core.groups.Tuple.tuple(0L, INCARNATION_A), org.assertj.core.groups.Tuple.tuple(1L, INCARNATION_A),
                 org.assertj.core.groups.Tuple.tuple(0L, INCARNATION_B), org.assertj.core.groups.Tuple.tuple(1L, INCARNATION_B));
-        assertThat(mock.commits).as("nothing committed under the old identity").hasSize(1)
-                .allSatisfy(c -> assertThat(c.get(P0).metadata()).isEqualTo(ReconciliationConsumer.metadata(INCARNATION_B)));
+        // Record 0 completed before the recreation became visible, so its offset may have been committed under A
+        // (2D.1 pipelining); nothing at or past the quarantine that revealed the new incarnation ever was.
+        assertThat(mock.commits).as("under the old identity: only offset 1, before the discovery")
+                .filteredOn(c -> c.get(P0).metadata().equals(ReconciliationConsumer.metadata(INCARNATION_A)))
+                .allSatisfy(c -> assertThat(c.get(P0).offset()).isEqualTo(1));
+        assertThat(mock.commits.getLast().get(P0))
+                .isEqualTo(new OffsetAndMetadata(2, ReconciliationConsumer.metadata(INCARNATION_B)));
         assertThat(stats.snapshot().identityChanges()).isEqualTo(1);
     }
 

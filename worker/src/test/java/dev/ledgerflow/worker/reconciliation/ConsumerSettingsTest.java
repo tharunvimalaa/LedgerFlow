@@ -79,4 +79,51 @@ class ConsumerSettingsTest {
         assertThatThrownBy(() -> ReconciliationWorker.Config.fromEnvironment(Map.of("LEDGERFLOW_RECON_CONCURRENCY", "x")))
                 .hasMessageContaining("LEDGERFLOW_RECON_CONCURRENCY");
     }
+
+    @Test
+    void schedulerBoundsAreValidatedAndKeepThePollThreadWellInsideTheMaxPollInterval() {
+        ConsumerSettings d = ConsumerSettings.defaults();
+        assertThat(d.processingThreads()).isEqualTo(4);
+        assertThat(d.maxBufferedRecords()).isEqualTo(500);
+        assertThat(d.requestTimeout()).isEqualTo(Duration.ofSeconds(5));
+        assertThat(d.poolSize()).isEqualTo(4);
+        assertThat(d.withScheduling(3, 500, Duration.ofSeconds(1)).withScheduling(3, 500, Duration.ofSeconds(1))
+                .poolSize()).isEqualTo(3);
+        assertThat(d.longestPollGap()).isEqualTo(Duration.ofMillis(500).plusSeconds(30));
+        assertThat(d.stopBound()).isEqualTo(Duration.ofSeconds(25));
+        Duration ms = Duration.ofMillis(100);
+        assertThatThrownBy(() -> new ConsumerSettings("g", 1, 10, ms, ms, ms, ms, LIMITS, 0, 10, ms))
+                .hasMessageContaining("processingThreads");
+        assertThatThrownBy(() -> new ConsumerSettings("g", 1, 10, ms, ms, ms, ms, LIMITS, 17, 10, ms))
+                .hasMessageContaining("processingThreads");
+        assertThatThrownBy(() -> new ConsumerSettings("g", 1, 10, ms, ms, ms, ms, LIMITS, 1, 9, ms))
+                .as("a poll must fit").hasMessageContaining("maxBufferedRecords");
+        assertThatThrownBy(() -> new ConsumerSettings("g", 1, 10, ms, ms, ms, ms, LIMITS, 1, 10_001, ms))
+                .hasMessageContaining("maxBufferedRecords");
+        assertThatThrownBy(() -> new ConsumerSettings("g", 1, 10, ms, ms, ms, ms, LIMITS, 1, 10, Duration.ofMillis(99)))
+                .hasMessageContaining("requestTimeout");
+        assertThatThrownBy(() -> new ConsumerSettings("g", 1, 10, ms, ms, ms, ms, LIMITS, 1, 10, Duration.ofSeconds(21)))
+                .hasMessageContaining("requestTimeout");
+        // The largest allowed values still leave more than half of max.poll.interval.ms (300 s) unused.
+        ConsumerSettings max = new ConsumerSettings("g", 8, 500, Duration.ofSeconds(5), ms, Duration.ofSeconds(60),
+                Duration.ofMinutes(2), LIMITS, 16, 10_000, Duration.ofSeconds(20));
+        assertThat(max.longestPollGap()).isLessThanOrEqualTo(Duration.ofSeconds(150));
+        assertThat(max.poolSize()).isEqualTo(128);
+        // The 2C.0 arity keeps working, with requests bounded by its shutdown timeout.
+        assertThat(new ConsumerSettings("g", 1, 10, ms, ms, ms, Duration.ofSeconds(1), LIMITS).requestTimeout())
+                .isEqualTo(Duration.ofSeconds(1));
+    }
+
+    @Test
+    void schedulerBoundsComeFromTheEnvironment() {
+        ReconciliationWorker.Config c = ReconciliationWorker.Config.fromEnvironment(Map.of(
+                "LEDGERFLOW_RECON_PROCESSING_THREADS", "6",
+                "LEDGERFLOW_RECON_MAX_BUFFERED_RECORDS", "900",
+                "LEDGERFLOW_RECON_REQUEST_TIMEOUT_MS", "2500"));
+        assertThat(c.settings().processingThreads()).isEqualTo(6);
+        assertThat(c.settings().maxBufferedRecords()).isEqualTo(900);
+        assertThat(c.settings().requestTimeout()).isEqualTo(Duration.ofMillis(2500));
+        assertThatThrownBy(() -> ReconciliationWorker.Config.fromEnvironment(Map.of(
+                "LEDGERFLOW_RECON_MAX_BUFFERED_RECORDS", "50"))).hasMessageContaining("maxBufferedRecords");
+    }
 }

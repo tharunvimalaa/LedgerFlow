@@ -42,6 +42,14 @@ class OffsetTrackingIT extends ReconciliationTestSupport {
         return e.partitionKey().getBytes(StandardCharsets.UTF_8);
     }
 
+    private static long endOffsetOf(TopicPartition tp) {
+        try {
+            return endOffsets().get(tp);
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     private static long committedAt(String group, TopicPartition tp) {
         return committed(group).getOrDefault(tp, -1L);
     }
@@ -171,8 +179,10 @@ class OffsetTrackingIT extends ReconciliationTestSupport {
                     tx.send(new ProducerRecord<>(tp.topic(), tp.partition(), key(e), e.payload()));
                     tx.commitTransaction();
                 }
+                // commitTransaction() can return before the coordinator has written the last marker: wait for it.
+                awaitCondition("two records and two commit markers", Duration.ofSeconds(30),
+                        () -> endOffsetOf(tp) - first == 4);
                 long end = endOffsets().get(tp);
-                assertThat(end - first).as("two records and two commit markers").isEqualTo(4);
                 awaitCondition("acknowledged to the end offset, past the trailing marker", Duration.ofSeconds(30),
                         () -> committedAt(group, tp) == end);
                 assertThat(worker.stats().snapshot().quarantined()).isZero();

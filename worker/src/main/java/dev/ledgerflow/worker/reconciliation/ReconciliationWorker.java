@@ -25,8 +25,9 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 
 /**
- * A running Kafka reconciliation worker (Stage 2C.0, ADR-0015): {@code concurrency} consumer threads in the
- * reconciliation group, one connection pool (as the runtime role), and the existing financial services, reached
+ * A running Kafka reconciliation worker (Stage 2C.0, ADR-0015; scheduler: 2D.1, ADR-0018): {@code concurrency}
+ * consumers in the reconciliation group, each a poll thread plus {@code processingThreads} database threads, one
+ * connection pool of {@code concurrency × processingThreads} (as the runtime role), and the existing financial services, reached
  * only through {@link NotificationProcessor}. Scale by running more workers with the same group: Kafka gives each
  * partition one owner at a time. The worker never migrates the database and never creates topics; it refuses to
  * start if V7, V8 or a topic is missing.
@@ -106,7 +107,10 @@ public final class ReconciliationWorker implements AutoCloseable {
                     new NotificationProcessor.Limits(
                             intValue(env, "LEDGERFLOW_RECON_NOT_FOUND_ATTEMPTS", l.notFoundAttempts()),
                             intValue(env, "LEDGERFLOW_RECON_WAKE_BATCH", l.wakeBatch()),
-                            intValue(env, "LEDGERFLOW_RECON_WAKE_ROUNDS", l.maxWakeRounds())));
+                            intValue(env, "LEDGERFLOW_RECON_WAKE_ROUNDS", l.maxWakeRounds())),
+                    intValue(env, "LEDGERFLOW_RECON_PROCESSING_THREADS", d.processingThreads()),
+                    intValue(env, "LEDGERFLOW_RECON_MAX_BUFFERED_RECORDS", d.maxBufferedRecords()),
+                    millis(env, "LEDGERFLOW_RECON_REQUEST_TIMEOUT_MS", d.requestTimeout()));
             DatabaseSettings db = DatabaseSettings.defaults();
             DatabaseSettings database = new DatabaseSettings(
                     millis(env, "LEDGERFLOW_DB_CONNECT_TIMEOUT_MS", db.connectTimeout()),
@@ -170,8 +174,9 @@ public final class ReconciliationWorker implements AutoCloseable {
     }
 
     /**
-     * The worker's pool: one connection per consumer thread plus one, as the configured (runtime) role, every
-     * limit of {@link DatabaseSettings} applied to every connection. Package-private for tests.
+     * The worker's pool: one connection per database executor thread of every consumer
+     * ({@link ConsumerSettings#poolSize()}; poll threads never use the database), as the configured (runtime) role,
+     * every limit of {@link DatabaseSettings} applied to every connection. Package-private for tests.
      */
     static HikariDataSource dataSource(Config config) {
         DatabaseSettings db = config.database();
@@ -179,7 +184,7 @@ public final class ReconciliationWorker implements AutoCloseable {
         pool.setJdbcUrl(config.jdbcUrl());
         pool.setUsername(config.dbUser());
         pool.setPassword(config.dbPassword());
-        pool.setMaximumPoolSize(config.settings().concurrency() + 1);
+        pool.setMaximumPoolSize(config.settings().poolSize());
         pool.setMinimumIdle(1);
         pool.setConnectionTimeout(db.poolTimeout().toMillis());
         pool.setValidationTimeout(Math.max(250, db.poolTimeout().toMillis() / 2));
@@ -201,6 +206,12 @@ public final class ReconciliationWorker implements AutoCloseable {
 
     /** {@link #start(Config)} with a fault hook in every consumer thread (tests). */
     static ReconciliationWorker start(Config config, ReconciliationConsumer.Faults faults) {
+        return start(config, faults, Map.of());
+    }
+
+    /** {@link #start(Config, ReconciliationConsumer.Faults)} with Kafka consumer properties overridden (tests). */
+    static ReconciliationWorker start(Config config, ReconciliationConsumer.Faults faults,
+                                      Map<String, Object> consumerOverrides) {
         HikariDataSource ds = dataSource(config);
         List<ReconciliationConsumer> consumers = new ArrayList<>();
         Admin admin = null;
@@ -228,15 +239,16 @@ public final class ReconciliationWorker implements AutoCloseable {
                 TopicProvisioner.verify(admin, type.topic());
             }
             ConsumerSettings settings = config.settings();
-            TopicIdentity identity = TopicIdentity.of(admin, settings.shutdownTimeout());
+            TopicIdentity identity = TopicIdentity.of(admin, settings.requestTimeout());
             NotificationProcessor processor = new NotificationProcessor(settings.groupId(),
                     new DataSourceTransactionManager(ds), jdbc, Clock.systemUTC(), settings.limits());
             WorkerStats stats = new WorkerStats();
             Health health = new Health(config.name());
             for (int i = 0; i < settings.concurrency(); i++) {
                 String clientId = "reconciler-" + config.name() + "-" + i;
-                consumers.add(new ReconciliationConsumer(clientId,
-                        new KafkaConsumer<>(settings.consumerConfig(config.kafkaBootstrap(), clientId)),
+                Map<String, Object> consumerConfig = settings.consumerConfig(config.kafkaBootstrap(), clientId);
+                consumerConfig.putAll(consumerOverrides);
+                consumers.add(new ReconciliationConsumer(clientId, new KafkaConsumer<>(consumerConfig),
                         processor::process, identity, settings, stats, health::unexpectedExit, faults));
             }
             List<Thread> threads = new ArrayList<>();
@@ -265,6 +277,12 @@ public final class ReconciliationWorker implements AutoCloseable {
         return threads.stream().allMatch(Thread::isAlive);
     }
 
+    /** True once no consumer thread and no database executor thread of this worker is alive. */
+    public boolean isTerminated() {
+        return threads.stream().noneMatch(Thread::isAlive)
+                && consumers.stream().allMatch(ReconciliationConsumer::executorTerminated);
+    }
+
     /** The first consumer thread that ended unexpectedly; empty while healthy. Kept after {@link #close()}. */
     public Optional<Failure> failure() {
         return Optional.ofNullable(health.failure.get());
@@ -286,11 +304,14 @@ public final class ReconciliationWorker implements AutoCloseable {
     }
 
     /**
-     * Stops every consumer thread (bounded), aborting the pool's connections if one is still blocked in the
-     * database, then closes the pool. Nothing unprocessed is acknowledged. Idempotent: a second call (the shutdown
-     * hook after the supervisor) waits for the first and returns.
+     * Stops every consumer (ADR-0018 section 5): each stops dispatching, waits up to {@code shutdownTimeout} for
+     * its records in flight, commits only handled prefixes, closes its client and its executor. If a consumer is
+     * still not finished after {@link ConsumerSettings#stopBound()} (a task blocked in the database), the pool's
+     * connections are aborted, which ends those tasks (their transactions roll back; nothing of them was
+     * acknowledged), and the worker waits once more. Then the pool is closed. Nothing unprocessed is acknowledged.
+     * Idempotent: a second call (the shutdown hook after the supervisor) waits for the first and returns.
      *
-     * @throws IllegalStateException if a consumer thread is still running at the end
+     * @throws IllegalStateException if a consumer thread or a database executor thread is still alive at the end
      */
     @Override
     public synchronized void close() {
@@ -299,16 +320,16 @@ public final class ReconciliationWorker implements AutoCloseable {
         }
         closed = true;
         health.closing();
-        Duration wait = config.settings().shutdownTimeout();
+        Duration wait = config.settings().stopBound();
         try {
             consumers.forEach(ReconciliationConsumer::stop);
             if (!awaitAll(wait)) {
-                LOG.warn("{}: a consumer thread is still blocked after its shutdown wait; aborting its database "
-                        + "connections", config.name());
+                LOG.warn("{}: a consumer is still waiting for database work after its stop bound ({}); aborting the "
+                        + "pool's connections", config.name(), wait);
                 dataSource.close();                 // HikariCP aborts connections still in use
                 if (!awaitAll(wait)) {
                     throw new IllegalStateException("reconciliation worker " + config.name()
-                            + " did not stop: a consumer thread is still running");
+                            + " did not stop: a consumer or database executor thread is still running");
                 }
             }
             LOG.info("reconciliation worker {} stopped: {}", config.name(), stats);
@@ -322,6 +343,7 @@ public final class ReconciliationWorker implements AutoCloseable {
         }
     }
 
+    /** Waits until every consumer thread has ended and every executor has terminated, at most {@code wait}. */
     private boolean awaitAll(Duration wait) {
         long deadline = System.nanoTime() + wait.toNanos();
         for (Thread t : threads) {
@@ -335,6 +357,6 @@ public final class ReconciliationWorker implements AutoCloseable {
                 return false;
             }
         }
-        return threads.stream().noneMatch(Thread::isAlive);
+        return isTerminated();
     }
 }

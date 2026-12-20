@@ -15,7 +15,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * container: {@link #freeze()} stops forwarding without closing anything (a database that stops answering),
  * {@link #cut()} closes every open connection (a lost connection). Test-only.
  */
-final class TcpProxy implements AutoCloseable {
+public final class TcpProxy implements AutoCloseable {
 
     private final ServerSocket server;
     private final String targetHost;
@@ -27,23 +27,23 @@ final class TcpProxy implements AutoCloseable {
     private final AtomicLong heldWhileFrozen = new AtomicLong();
     private final AtomicLong accepted = new AtomicLong();
 
-    TcpProxy(String targetHost, int targetPort) throws IOException {
+    public TcpProxy(String targetHost, int targetPort) throws IOException {
         this.targetHost = targetHost;
         this.targetPort = targetPort;
         this.server = new ServerSocket(0, 50, InetAddress.getLoopbackAddress());
         Thread.ofPlatform().daemon().name("tcp-proxy-accept").start(this::acceptLoop);
     }
 
-    int port() {
+    public int port() {
         return server.getLocalPort();
     }
 
     /** Stops forwarding; bytes received meanwhile are held (and counted), connections stay open. */
-    void freeze() {
+    public void freeze() {
         frozen = true;
     }
 
-    void thaw() {
+    public void thaw() {
         synchronized (gate) {
             frozen = false;
             gate.notifyAll();
@@ -51,7 +51,7 @@ final class TcpProxy implements AutoCloseable {
     }
 
     /** Bytes that arrived while frozen: a client is waiting for an answer that will not come. */
-    long heldWhileFrozen() {
+    public long heldWhileFrozen() {
         return heldWhileFrozen.get();
     }
 

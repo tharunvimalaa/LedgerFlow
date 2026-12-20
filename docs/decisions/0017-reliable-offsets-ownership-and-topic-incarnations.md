@@ -226,6 +226,8 @@ redelivered records and kept the higher committed offset, which has exactly this
 - One `describeTopics` per topic per assignment and per batch that quarantined, plus one `committed` call per
   assignment. Not measured; no performance claim.
 - The thread-wide backoff, sequential partition processing and the long invoice wake-up remain as in 2C.0 (2D.1).
+  2D.1 ([ADR-0018](0018-bounded-partition-scheduler.md)) replaces them with a bounded scheduler; every rule of this
+  ADR is kept, and the watermark is additionally capped at buffered and in-flight records.
 - Retry counts (not-found attempts) are per ownership. A rebalance restarts them at 1, as a restart already did.
 
 ## Alternatives considered
