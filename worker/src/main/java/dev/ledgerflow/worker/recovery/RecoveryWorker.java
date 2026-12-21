@@ -192,6 +192,21 @@ public final class RecoveryWorker implements AutoCloseable {
 
     /** @param run false: do not start the thread (tests drive {@link #runOnce()} themselves) */
     static RecoveryWorker start(Config config, boolean run) {
+        return start(config, run, ParkedRecovery::new);
+    }
+
+    /**
+     * Builds the {@link ParkedRecovery} a worker runs. Production uses the public constructor; a test-only entry point
+     * (Stage 2F crash experiments) passes one built with fault hooks. There is no environment switch for it.
+     */
+    @FunctionalInterface
+    interface RecoveryFactory {
+        ParkedRecovery create(NotificationProcessor processor, JdbcClient jdbc, ParkedRecovery.Limits limits);
+    }
+
+    /** {@link #start(Config, boolean)} with the recovery built by {@code factory} (tests). */
+    static RecoveryWorker start(Config config, boolean run, RecoveryFactory factory) {
+        Objects.requireNonNull(factory, "factory");
         HikariDataSource ds = dataSource(config);
         try {
             JdbcClient jdbc = JdbcClient.create(ds);
@@ -207,7 +222,7 @@ public final class RecoveryWorker implements AutoCloseable {
             DataSourceTransactionManager txm = new DataSourceTransactionManager(ds);
             NotificationProcessor processor = new NotificationProcessor(config.settings().group(), txm, jdbc,
                     Clock.systemUTC(), config.settings().processing());
-            ParkedRecovery recovery = new ParkedRecovery(processor, jdbc, config.settings().recovery());
+            ParkedRecovery recovery = factory.create(processor, jdbc, config.settings().recovery());
             RecoveryWorker worker = new RecoveryWorker(config, ds, recovery);
             if (run) {
                 worker.thread = Thread.ofPlatform().name("recovery-worker-" + config.name()).start(worker::loop);

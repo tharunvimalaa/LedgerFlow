@@ -13,7 +13,8 @@ import java.util.concurrent.atomic.AtomicLong;
 /**
  * A loopback TCP proxy in front of the test PostgreSQL, for deterministic database faults without touching the
  * container: {@link #freeze()} stops forwarding without closing anything (a database that stops answering),
- * {@link #cut()} closes every open connection (a lost connection). Test-only.
+ * {@link #cut()} closes every open connection (a lost connection), {@link #outage()} closes them and refuses new ones
+ * until {@link #restore()} (the database is unreachable). Test-only.
  */
 public final class TcpProxy implements AutoCloseable {
 
@@ -23,6 +24,8 @@ public final class TcpProxy implements AutoCloseable {
     private final Set<Socket> sockets = ConcurrentHashMap.newKeySet();
     private final Object gate = new Object();
     private volatile boolean frozen;
+    private volatile boolean refusing;
+    private final AtomicLong refused = new AtomicLong();
     private volatile boolean closed;
     private final AtomicLong heldWhileFrozen = new AtomicLong();
     private final AtomicLong accepted = new AtomicLong();
@@ -59,6 +62,25 @@ public final class TcpProxy implements AutoCloseable {
         return accepted.get();
     }
 
+    /**
+     * A connectivity outage (Stage 2F): from now on a new connection is closed as soon as it is accepted, and every
+     * open connection is closed. Returns how many sockets were closed.
+     */
+    public int outage() {
+        refusing = true;
+        return cut();
+    }
+
+    /** Ends an {@link #outage()}: new connections are forwarded again. */
+    public void restore() {
+        refusing = false;
+    }
+
+    /** Connections refused during an outage: a client tried to reach the database while it was unreachable. */
+    public long refused() {
+        return refused.get();
+    }
+
     /** Closes every open connection, both sides. New connections are still accepted. */
     int cut() {
         int n = 0;
@@ -75,9 +97,22 @@ public final class TcpProxy implements AutoCloseable {
             try {
                 Socket client = server.accept();
                 accepted.incrementAndGet();
+                if (refusing) {
+                    refused.incrementAndGet();
+                    closeQuietly(client);
+                    continue;
+                }
                 Socket upstream = new Socket(targetHost, targetPort);
                 sockets.add(client);
                 sockets.add(upstream);
+                if (refusing) {                       // an outage began while this one was being connected
+                    refused.incrementAndGet();
+                    closeQuietly(client);
+                    closeQuietly(upstream);
+                    sockets.remove(client);
+                    sockets.remove(upstream);
+                    continue;
+                }
                 Thread.ofPlatform().daemon().name("tcp-proxy-up").start(() -> pump(client, upstream));
                 Thread.ofPlatform().daemon().name("tcp-proxy-down").start(() -> pump(upstream, client));
             } catch (IOException e) {

@@ -634,9 +634,11 @@ class ParkedRecoveryIT extends PostgresTestSupport {
         String g = group();
         invoice(t, "inv-1", 1000);
         invoice(t, "inv-2", 1000);
-        UUID first = parkedPayment(g, t, payment(t, "pay-1", "inv-1", 100));
-        UUID second = parkedPayment(g, t, payment(t, "pay-2", "inv-2", 100));
+        UUID parked1 = parkedPayment(g, t, payment(t, "pay-1", "inv-1", 100));
+        UUID parked2 = parkedPayment(g, t, payment(t, "pay-2", "inv-2", 100));
         recoveries.enroll(g, 10);
+        // Both are enrolled due at the same now(); the claim breaks the tie by failed_record_id, a random UUID. So
+        // "first" is whichever A claims, not whichever was parked first (2F: this assumption made the test flaky).
 
         CountDownLatch claimedFirst = new CountDownLatch(1);
         CountDownLatch resume = new CountDownLatch(1);
@@ -668,7 +670,10 @@ class ParkedRecoveryIT extends PostgresTestSupport {
         try {
             Future<PassReport> passA = pool.submit(() -> a.runPass("recovery:a", () -> true));
             assertThat(claimedFirst.await(30, TimeUnit.SECONDS)).isTrue();
-            assertThat(claimedByA).containsExactly(first);
+            assertThat(claimedByA).hasSize(1);
+            UUID first = claimedByA.getFirst();
+            assertThat(first).isIn(parked1, parked2);
+            UUID second = first.equals(parked1) ? parked2 : parked1;
             assertThat(recovery(second).status()).as("A holds no lease on the second notification")
                     .isEqualTo(Status.SCHEDULED);
             awaitDue(first);                                  // A's lease has expired by the database clock
@@ -689,6 +694,8 @@ class ParkedRecoveryIT extends PostgresTestSupport {
             resume.countDown();
             pool.shutdownNow();
         }
+        UUID first = claimedByA.getFirst();
+        UUID second = first.equals(parked1) ? parked2 : parked1;
         assertThat(recoveries.history(second)).extracting(RecoveryRepository.Event::actor)
                 .as("only B ever touched the second notification").containsExactly("enrolment", "recovery:b", "recovery:b");
         assertThat(recoveries.history(first)).extracting(RecoveryRepository.Event::event)

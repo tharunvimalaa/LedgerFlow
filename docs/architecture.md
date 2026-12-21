@@ -81,6 +81,15 @@ order-independent figure are compared exactly, while the RECONCILED/NEEDS_REVIEW
 checked by exact sums and bounds (ADR-0016 section 6, `docs/testing.md`). Not yet: retry topics, parking (2E);
 no distributed benchmark.
 
+## Stage 2F: crash recovery with real processes (accepted)
+
+ADR-0021. No architectural change. The relay, worker and recovery worker are killed as separate JVMs at their crash
+windows. Test-only entry points park each one there with the existing fault hooks; it is then sent SIGKILL and its
+death confirmed. The broker is also restarted with its storage kept, and the worker loses its database connectivity.
+The financial effect, the processed-event marker and `RECOVERED` happen exactly once; Kafka delivery stays at least
+once. Failure matrix and limitations: ADR-0021; reproduction: [`runbooks/crash-recovery.md`](runbooks/crash-recovery.md).
+The single broker is not highly available.
+
 ## Stage 2E.1: recovery of parked notifications (accepted)
 
 ADR-0020. A separate process, `RecoveryWorkerMain`, with no Kafka, retries parked notifications from the bytes V9

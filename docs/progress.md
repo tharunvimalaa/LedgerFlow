@@ -2,6 +2,129 @@
 
 ## Stage 2: distributed workers (started 2026-12-19)
 
+### 2F: crash recovery with real processes and deterministic barriers (2026-12-20), accepted
+
+Built from approved commit 7f659b5. Provisionally approved, then corrected as the review required, and committed
+locally (not pushed). Decision record: [ADR-0021](decisions/0021-process-crash-recovery-experiments.md) (accepted). It holds the failure matrix, the
+measured observations and the limitations. Runbook: [`crash-recovery.md`](runbooks/crash-recovery.md).
+
+The stage adds no migration (V1 to V10 unchanged) and changes no business logic. No benchmark was run. The live
+`ledgerflow-postgres` was not touched: the build log contains no `55432`, and no `ledgerflow-*` container was stopped
+or modified. Stage 2G has not begun.
+
+**Done**
+- **`CrashRecoveryIT`** (worker module, 6 experiments). It runs the relay, the reconciliation worker and the recovery
+  worker as separate JVMs (`ChildProcess`) against a new disposable database per experiment, plus a broker of its own
+  with a fixed loopback port so that it can be restarted.
+  - Each crash window is reached through an existing fault hook, wrapped by a **test-only entry point**:
+    `CrashRelayMain` (`PublisherFaults` `CLAIMED` / `ACKNOWLEDGED`), `CrashWorkerMain` (`beforeCommit`, plus a
+    passive `afterRecord` delivery log) and `CrashRecoveryWorkerMain` (`ParkedRecovery.Faults.afterProcessing`).
+  - At the window the child writes an atomic barrier file and parks. The test records the state, sends SIGKILL and
+    confirms the death: exit 137 within 30 s, and no live pid. Replacements are the production mains, except where
+    delivery evidence is needed (the passive worker).
+  - Experiments:
+    - S1: relay after its claim;
+    - S2: relay after the Kafka acknowledgment;
+    - S3: worker after the database commit, before the offset commit;
+    - S4: recovery worker after the redrive, before `RECOVERED`;
+    - S5: broker restart with its storage kept;
+    - S6: PostgreSQL unreachable for the worker.
+
+    The assertions of each are in ADR-0021's failure matrix.
+  - Each experiment ends with:
+    - outbox state, offsets (unchanged incarnation stamp, never backwards, at the end, every record below them
+      marked), markers and recovery state;
+    - the order-independent final validation (`LedgerValidation`, with the expectation from the seeded
+      `CrashWorkload`);
+    - both ledger audits.
+- **One production change**, and it is narrow: a package-private overload
+  `RecoveryWorker.start(Config, boolean, RecoveryFactory)`, through which the existing path builds `ParkedRecovery`.
+  Production behaviour is unchanged. The fault hook stays package-private and is reached only through
+  `ParkedRecoveryFaultHooks`, in the persistence test-jar. Production code has no crash switch.
+- **Test support**: `TcpProxy.outage()` / `restore()` (cut every connection and refuse new ones), `OffsetStamps`,
+  `CrashBarrier`, `DeliveryLog`.
+- **Docs**: ADR-0021; the runbook; `testing.md` (suite row; the outdated limitation updated); `architecture.md`;
+  README.
+
+**Findings.** No product defect was found, so no product code was fixed. The first targeted run of `CrashRecoveryIT`
+failed 2 of 6, both on errors in the new test:
+- S4 poisoned the payment that the workload also delivers a second time, so two notifications were parked.
+- S5's broker-readiness check expected three contract topics; there are two.
+
+Both were corrected. The second targeted run and the full build passed all 6.
+
+**Review corrections** (after the provisional approval)
+- **S5**: a releasable barrier (`CrashWorkerMain … hold`, `duringRecord`) holds one invoice's notifications
+  before processing. Before the stop, the test verifies that the held notification is in Kafka, has no marker and
+  is unacknowledged. It then restarts the same broker with its storage kept, checks the notification is still
+  unfinished, and releases the barrier. Both the held work and the work accepted during the downtime drain. Offsets
+  are compared at three snapshots, with nothing claimed between them. Before the correction, everything published
+  before the stop had already been processed in both earlier runs.
+- **S6**: one and the same record (from the worker's log lines) must fail more often than its business budget
+  (2) + 1 during the outage. It must stay unmarked and unacknowledged, never be parked or quarantined, and be
+  processed after the restore.
+- **S4**: besides the aggregate snapshot, `LedgerValidation.financialRows` compares every column of every
+  financial row and marker of the tenant. In the run: 202 rows, all identical.
+- **Test-sensitivity checks** (ADR-0021):
+  - M1: acknowledging a failed record makes S6 fail;
+  - M2: removing the processed-marker check makes S2 and S3 fail;
+  - M3: removing `advanceTo`'s in-flight cap is **not detected**, because both callers already skip any partition
+    that is not idle.
+
+  Each file was restored byte for byte (`cmp` against a copy taken first, and no `git diff` against 7f659b5).
+- **A flaky Stage 2E.1 test fixed (test only).** The first full build after the corrections failed 1 of 416
+  persistence tests: `ParkedRecoveryIT.aSlowFirstNotificationNeverLetsAQueuedLeaseExpireUnderAnotherWorker`.
+  Both of its items are enrolled due at the same `now()`, and the claim breaks the tie by `failed_record_id`, a
+  random UUID (`gen_random_uuid()`). The test assumed that the first parked item is claimed first, which holds only
+  about half the time. It now takes "first" to be whichever item worker A claimed. The assertions are otherwise
+  unchanged. No product code changed: nothing requires claims to follow parking order. The fixed test passed 6
+  targeted runs in a row.
+- **Future task**: consolidate `LedgerValidation` and the api module's `FinancialValidation` into one shared
+  test-support module. Not done in 2F.
+
+**Measured recovery observations.** S1 to S3 come from the second targeted run (the first full build's figures in
+brackets). S4 to S6 come from the third targeted run, after the corrections. These are single
+observations, dominated by the configured leases and the 30 s session timeout. They are not performance figures.
+
+| # | Observation |
+|---|---|
+| S1 | leases reclaimed 7.93 s after the kill [8.02 s] (lease 8 s); 30 rows, 30 markers, 1 copy each |
+| S2 | X published twice (offsets 0 and 3 [1 and 5]), second `AlreadyComplete`, one marker; drained 7.47 s [7.43 s] after the kill |
+| S3 | offsets still at the group's start after the kill; 8 marked-but-unacknowledged records, 8 redelivered as `AlreadyComplete`; first redelivery 28.8 s after the replacement started |
+| S4 | lease taken over and `ALREADY_COMPLETE` recorded 5.95 s after the successor started (lease 6 s); aggregate snapshot and 202 financial rows identical |
+| S5 | held `ledger.invoice.v1` partition 3 offset 6; at the stop 25 of 38 published, 23 marked (2 published and unfinished); that partition committed 6 before the stop, 6 after the restart, 8 at the end; broker down 43.3 s; drained 0.81 s after the release; held notification processed once (`Completed`); 0 duplicates, 0 identity changes |
+| S6 | `ledger.invoice.v1` partition 5 offset 8 failed 4 times (budget 2), committed offset stayed at 8; 44 failed deliveries, 13 connections refused, a 24.3 s outage; offsets unmoved; nothing parked or quarantined; drained 2.80 s after the restore |
+
+**Verification** (JDK 25, Docker 29.8.0, Apple M3, under `caffeinate -i`)
+- Before the corrections: `./mvnw -B clean verify` **BUILD SUCCESS** (18:55 min, 879 tests, 0 failures).
+- After the corrections:
+  - `CrashRecoveryIT` targeted run: 6 of 6 passed (159.0 s).
+  - The first full build failed 1 of 416 persistence tests, on the flaky `ParkedRecoveryIT` test described above.
+  - After the test fix, `./mvnw -B clean verify`: **BUILD SUCCESS** in 19:11 min. 879 tests: 0 failures, 0 errors,
+    0 skipped. By module (surefire / failsafe): domain 118; events 27 / 12; persistence 20 / 416; worker 59 / 68;
+    api 31 / 128.
+  - In that build, S4 compared 202 rows. S5 held `ledger.payment.v1` partition 3 offset 13 (committed: 13 before
+    the stop, 13 after the restart, 19 at the end). In S6, `ledger.invoice.v1` partition 0 offset 3 failed 4 times
+    (budget 2), and its committed offset stayed at 3.
+- `python3 -W error::ResourceWarning -m unittest discover -s ledgersim/tests`: 85 tests, OK.
+- `python3 -W error::ResourceWarning -m unittest discover -s benchmarks/tests`: 52 tests, OK.
+- Sensitivity checks: M1 and M2 detected, M3 not (see above). Every mutated file was restored byte for byte, and no
+  production file differs from 7f659b5 except `RecoveryWorker.java`. The build log contains no `55432`.
+- Cleanup:
+  - after each test, every child is killed and checked;
+  - after the class, the experiments' broker is removed (asserted);
+  - after the build, no Java process remained and Ryuk removed every Testcontainers container.
+
+**Limitations** (ADR-0021)
+- Single broker with no replication: no high-availability claim, and no protection against losing the broker's
+  storage.
+- One machine, one failure domain.
+- S5's stop is not synchronised with records in flight.
+- S6 cuts the worker's connections only; PostgreSQL itself is not crashed.
+- One worker replica. Small workloads (30 to 38 notifications).
+- `LedgerValidation` mirrors `FinancialValidation`'s rules in another module.
+- The sensitivity checks cover three safeguards, and one of them (M3) could not be isolated.
+
 ### 2E.1: durable, bounded recovery of parked notifications (2026-12-20), accepted with review corrections
 
 Built from approved commit 55f59ba. Provisionally approved at review subject to four corrections and a documentation
