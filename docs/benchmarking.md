@@ -1,4 +1,9 @@
-# Benchmarking (Stage 1H.0: infrastructure; 1H.1: synchronous baseline)
+# Benchmarking (Stage 1H.0: infrastructure; 1H.1: synchronous baseline; 2H.0: synchronous versus distributed)
+
+Stage 2H.0 adds the distributed system as a second system under test and prepares the paired comparison. See
+[ADR-0023](decisions/0023-paired-synchronous-distributed-benchmark.md) for the decisions and
+[`benchmark-protocol-2h1.md`](benchmark-protocol-2h1.md) for the protocol of the official series (not yet run). The
+section "Synchronous and distributed systems" below summarises them.
 
 The 1H.1 synchronous baseline (the official results, calibration, bottleneck and protocol for Stage 2) is reported in
 [`benchmark-report-1h1.md`](benchmark-report-1h1.md); its results are in `docs/benchmark-results/1h1/`.
@@ -132,12 +137,65 @@ as overloaded (invalid). Memory: fixed-size histograms, a per-second counter, a 
 samples, at most 2,000 backlog samples kept in the result (downsampled, the statistics use all), a dataset read as a
 stream. The wall-clock bound `--max-run-s` is enforced in every phase (see 4 above).
 
-## Comparing synchronous and Kafka-backed processing later
+## Synchronous and distributed systems (2H.0)
 
 A system is a `SystemUnderTest` (`systems.py`): `start`, `outstanding`, `drain`, `metrics`, `stop`. The generator,
-metrics, checks and verdicts do not change. For an asynchronous system, "delivery throughput" is acknowledgement
-throughput, `outstanding` is the backlog, `drain` is the time to empty it, and completed financial operations per
-second come from the database as today. Fixed-resource and fixed-per-instance comparisons are separate experiments.
+metrics, checks and verdicts are shared.
+- `--system sync` (default) is the V1 baseline, unchanged.
+- `--system distributed` runs, per trial:
+  - a disposable database;
+  - a disposable KRaft broker (`kafkabroker.py`);
+  - the API in `asynchronous` mode;
+  - the outbox relay;
+  - `--replicas` reconciliation workers in a new consumer group `ledgerflow.bench.<run-id>`;
+  - a read-only consumer-lag monitor (an observer).
+
+`isolation.py` refuses any live name, port, group or inherited variable before a process launches.
+
+**Same revision, separate history.** A headline pair runs both systems from one clean commit on V10 with one dataset,
+and `python3 -m ledgerbench pair <sync> <distributed>` refuses any other difference. The 1H.1 results (`7168d8d`, V5,
+60 s warm-up) remain a separate historical reference for the startup transient, and are never one side of a pair.
+
+**What differs in meaning.**
+- For `distributed`, HTTP throughput and latency are acknowledgement figures: the request returns `DEFERRED` before
+  reconciliation.
+- Completion is compared through committed state instead. `progress.py` takes one SQL snapshot per second, the same
+  statement for both systems: effects committed per second with bounds, also invoices, payments and allocations
+  separately, notifications accepted and completed, and the end-to-end backlog. Kafka consumer offsets are compared
+  as well.
+- The observer is measured too: samples in the window, gaps, the brackets around each window boundary, round trip,
+  database-side time per snapshot and busy fraction. A `benchmark` result is invalid unless the samples are usable
+  (`progress.usability_problems`).
+- Latencies built from `created_at`, `published_at` and `processed_at` are start-time proxies, and are labelled so.
+- `sut_cpu_cores` and `sut_memory_bytes` add up every process and container of the system, so the broker, relay and
+  workers are charged. The observers are not.
+
+**Correctness.** The asynchronous verifier checks:
+- order-independent financial validation, both ledger audits and the LedgerSim `async` dashboards;
+- notification coverage: one outbox row per expected notification, every one published, exactly one marker of the
+  trial's group per row;
+- zero parking and quarantine;
+- the final Kafka state, partition by partition (`kafkacheck.py`, the same rule as the drain): committed offset =
+  log end, stamped with the current topic id and not halted; legitimately empty partitions explicit; topic ids
+  unchanged since the trial created them;
+- a post-drain sweeper audit (`--sweeper audit`, the only role allowed in `benchmark` runs), which must find nothing.
+
+The sweeper therefore cannot mask incomplete Kafka processing. Intentional duplicates, legitimate exceptions,
+retries, quarantine and parking are classified separately in `distributed.classification`.
+
+**Host.** AC power, Low Power Mode off and sleep prevention are checked at the start (refused if not met) and at the
+end (invalid if not met) of every `benchmark` trial. Any `Sleep`, `Wake` or `DarkWake` in the power log during a trial
+invalidates it.
+
+**Pairs.** `ledgerbench pair` requires every compared field to be present and equal (ADR-0023 section 3), and both
+trials to have verified cleanup.
+
+**Self-tests.** `--inject-fault`:
+- `extra-payment` (incorrect financial result);
+- `stop-workers-before-drain` (undrained work);
+- `leak-volume` (incomplete cleanup).
+
+Each must yield an invalid result, and is refused in `benchmark` runs.
 
 ## Results of 1H.0 (infrastructure verification, not performance)
 
@@ -193,4 +251,5 @@ limit it hit is that transient, not the steady-state capacity. See `docs/benchma
 - GC is whatever G1 does with `-Xmx1g`; no JVM tuning. Page cache and thermal state of the laptop are not controlled.
 - The wake-up (`invoice_after_payment`) latency depends on dataset order as well as on the system.
 - The generator's catch-up phase delivers shed arrivals unmeasured; a run with many of them is not a clean measurement.
-- Only the synchronous system is implemented.
+- The distributed system shares the host with the generator, the database and the observers; its broker uses the same
+  disk as PostgreSQL and has replication factor 1. Commit times remain unobservable for both systems.

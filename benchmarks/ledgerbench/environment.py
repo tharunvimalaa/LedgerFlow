@@ -58,14 +58,15 @@ def docker_facts(db_name=None):
     return facts
 
 
-def software(jar_path=None):
+def software(jar_path=None, worker_jar_sha256=None):
     jh = java_home()
     java = run([os.path.join(jh, "bin", "java"), "-version"], check=True, timeout=20, env=dict(os.environ))
     return {"java_home": jh, "java": _try([os.path.join(jh, "bin", "java"), "--version"]),
             "maven_wrapper": (ROOT / ".mvn/wrapper/maven-wrapper.properties").read_text().split("distributionUrl=")[-1].split()[0]
             if (ROOT / ".mvn/wrapper/maven-wrapper.properties").exists() else None,
             "python": platform.python_version(), "harness_version": HARNESS_VERSION,
-            "api_jar_sha256": sha256_file(jar_path) if jar_path else None}
+            "api_jar_sha256": sha256_file(jar_path) if jar_path else None,
+            "worker_jar_sha256": worker_jar_sha256}
 
 
 MIGRATIONS = ROOT / "persistence" / "src" / "main" / "resources" / "db" / "migration"
@@ -246,3 +247,65 @@ def require_guards(settings, expected=None):
         problems.append("application session can disable triggers on payments")
     if problems:
         raise CommandError("benchmark refused: " + "; ".join(problems))
+
+
+# ---- host conditions (Stage 2H.0, ADR-0023) ----------------------------------------------------------------------
+_LOW_POWER = re.compile(r"lowpowermode\s+(\d)")
+_ASSERTION = re.compile(r"^\s*(PreventUserIdleSystemSleep|PreventSystemSleep)\s+(\d+)\s*$", re.M)
+# The type column is padded with spaces and ends with a TAB, so "Wake Requests" (a scheduled future wake),
+# "WakeDetails" and "WakeTime" are not mistaken for a Wake.
+SLEEP_EVENT_TYPES = ("Sleep", "Wake", "DarkWake")
+_PMSET_LOG = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d [+-]\d{4}) (Sleep|Wake|DarkWake) *\t(.*)$", re.M)
+
+
+def host_conditions(runner=None):
+    """Power source, Low Power Mode, active sleep-prevention assertions (caffeinate), thermal notes and load. Read,
+    never changed. Unknown values are None, never guessed."""
+    t = (lambda a: _try(a)) if runner is None else runner
+    if platform.system() != "Darwin":
+        return {"platform": platform.system(), "load_avg_1m": round(os.getloadavg()[0], 2), "known": False}
+    batt, cfg, assertions, therm = (t(["pmset", "-g", "batt"]), t(["pmset", "-g"]), t(["pmset", "-g", "assertions"]),
+                                    t(["pmset", "-g", "therm"]))
+    lpm = _LOW_POWER.search(cfg or "")
+    held = {m.group(1): int(m.group(2)) for m in _ASSERTION.finditer(assertions or "")}
+    return {"known": True, "ac_power": None if batt is None else "AC Power" in batt,
+            "battery": (batt or "").strip().splitlines()[-1].strip() if batt else None,
+            "low_power_mode": None if not lpm else int(lpm.group(1)),
+            "sleep_prevention": held, "sleep_prevented": bool(held) and any(v > 0 for v in held.values()),
+            "thermal": (therm or "").strip()[:300] or None, "load_avg_1m": round(os.getloadavg()[0], 2)}
+
+
+def host_condition_problems(h):
+    """Why a host is not in the official benchmark condition (AC, Low Power Mode off, sleep prevented)."""
+    if not h.get("known"):
+        return ["host conditions cannot be read on this platform"]
+    problems = []
+    if h.get("ac_power") is not True:
+        problems.append("not on AC power")
+    if h.get("low_power_mode") != 0:
+        problems.append("Low Power Mode is not off (lowpowermode %s)" % h.get("low_power_mode"))
+    if not h.get("sleep_prevented"):
+        problems.append("no sleep-prevention assertion is held (run under caffeinate -i -s)")
+    return problems
+
+
+def sleep_events(start_epoch, end_epoch, text=None):
+    """Sleep/Wake/DarkWake entries of the power log between two host epochs (a host sleep invalidates a trial, as in
+    1H.1 section 4.3). Returns None if the log cannot be read."""
+    from datetime import datetime
+    if text is None:
+        if platform.system() != "Darwin":
+            return None
+        try:
+            text = run(["pmset", "-g", "log"], timeout=90)
+        except CommandError:
+            return None
+    out = []
+    for m in _PMSET_LOG.finditer(text):
+        try:
+            ts = datetime.strptime(m.group(1), "%Y-%m-%d %H:%M:%S %z").timestamp()
+        except ValueError:
+            continue
+        if start_epoch - 1 <= ts <= end_epoch + 1:
+            out.append({"epoch": ts, "type": m.group(2), "detail": m.group(3).strip()[:160]})
+    return out

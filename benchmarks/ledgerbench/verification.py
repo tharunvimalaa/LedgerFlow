@@ -9,10 +9,12 @@ from .apiprocess import java_home
 from .shell import CommandError, run
 
 
-def run_java_verifier(db, dataset, run_dir, timeout=900):
+def run_java_verifier(db, dataset, run_dir, timeout=900, processing="synchronous", group=None):
     """Runs api/src/test/.../BenchmarkVerification against the benchmark database: FinancialValidation.validateFinal
     per tenant, BusinessPostingAudit per tenant, the whole-database LedgerAudit and the raw row counts versus the
-    truth. Must run only after the workload has drained (the caller guarantees it)."""
+    truth. Must run only after the workload has drained (the caller guarantees it). For a distributed trial
+    (`processing="asynchronous"`, with the trial's consumer group) it runs the order-independent validation and the
+    notification-coverage checks instead (ADR-0023)."""
     out = Path(run_dir) / "java-verification.json"
     if out.exists():
         out.unlink()
@@ -21,7 +23,11 @@ def run_java_verifier(db, dataset, run_dir, timeout=900):
            "-Dit.test=BenchmarkVerification", "-Dfailsafe.failIfNoSpecifiedTests=false",
            "-Dledgerflow.bench.jdbc.url=" + db.jdbc_url(), "-Dledgerflow.bench.user=ledgerflow_runtime",
            "-Dledgerflow.bench.password=" + db.runtime_password, "-Dledgerflow.bench.dataset=" + str(dataset),
-           "-Dledgerflow.bench.out=" + str(out)]
+           "-Dledgerflow.bench.out=" + str(out), "-Dledgerflow.bench.processing=" + processing]
+    if processing == "asynchronous":
+        if not group:
+            raise CommandError("asynchronous verification needs the trial's consumer group")
+        cmd.append("-Dledgerflow.bench.group=" + group)
     log = Path(run_dir) / "java-verification-maven.log"
     try:
         text = run(cmd, timeout=timeout, env=dict(os.environ, JAVA_HOME=java_home()), cwd=str(ROOT))

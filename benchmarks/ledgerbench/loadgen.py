@@ -48,7 +48,7 @@ POLL_S = 0.02
 
 class LoadConfig:
     def __init__(self, rate, warmup_s, duration_s, workers=16, max_backlog=2000, max_shed=100000, retries=0,
-                 backoff=0.2, timeout=30.0, max_problems=50, max_run_s=None):
+                 backoff=0.2, timeout=30.0, max_problems=50, max_run_s=None, processing="synchronous"):
         if rate <= 0 or warmup_s < 0 or duration_s <= 0 or not 1 <= workers <= 256 or max_backlog < workers:
             raise ValueError("rate > 0, warmup >= 0, duration > 0, 1 <= workers <= 256, max_backlog >= workers")
         self.rate, self.warmup_s, self.duration_s = float(rate), float(warmup_s), float(duration_s)
@@ -59,6 +59,11 @@ class LoadConfig:
         if max_run_s is not None and max_run_s <= 0:
             raise ValueError("max_run_s must be positive")
         self.max_run_s = max_run_s                      # None: run_load derives schedule length + a grace period
+        if processing not in ("synchronous", "asynchronous"):
+            raise ValueError("processing must be synchronous or asynchronous")
+        # How each response is judged against expected.jsonl: asynchronous requires DEFERRED reconciliation and
+        # exact ingestion (LedgerSim's classifier, Stage 2C.1).
+        self.processing = processing
 
     def phase(self, i):
         if i < self.warmup_n:
@@ -67,7 +72,8 @@ class LoadConfig:
 
     def as_dict(self):
         return {k: getattr(self, k) for k in ("rate", "warmup_s", "duration_s", "workers", "max_backlog", "max_shed",
-                                              "retries", "backoff", "timeout", "max_problems", "warmup_n", "measure_n", "max_run_s")}
+                                              "retries", "backoff", "timeout", "max_problems", "warmup_n", "measure_n", "max_run_s",
+                                              "processing")}
 
 
 class _Item:
@@ -82,7 +88,7 @@ class _WorkerStats:
     """Written by one worker thread only; merged after the workers have stopped, so no locking is needed."""
 
     def __init__(self, cfg):
-        self.stats = Stats()                                   # correctness accounting of every delivery
+        self.stats = Stats(processing=cfg.processing)          # correctness accounting of every delivery
         self.service = {p: LatencyHistogram() for p in (WARMUP, MEASURE, TAIL, CATCHUP)}
         self.scheduled = {p: LatencyHistogram() for p in (WARMUP, MEASURE, TAIL, CATCHUP)}
         self.dispatch_lag = {p: LatencyHistogram() for p in (WARMUP, MEASURE, TAIL, CATCHUP)}
@@ -350,7 +356,7 @@ def run_load(pairs, total, cfg, base_host, base_port, on_start=None, time_fn=tim
             t.join(timeout=2.0 if abort.is_set() else cfg.timeout + 5)
         sampler.join(timeout=2.0)
 
-    merged = Stats()
+    merged = Stats(processing=cfg.processing)
     hist = {m: {p: LatencyHistogram() for p in (WARMUP, MEASURE, TAIL, CATCHUP)}
             for m in ("service", "scheduled", "dispatch_lag")}
     cohort_sent, cohort_completed = Counter(), Counter()

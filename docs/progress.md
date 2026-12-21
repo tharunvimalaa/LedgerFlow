@@ -2,6 +2,131 @@
 
 ## Stage 2: distributed workers (started 2026-12-19)
 
+### 2H.0: paired synchronous-versus-distributed benchmark harness (2026-12-20; review corrections 2026-12-21), accepted
+
+Built from approved commit b4144fa. Accepted at review on 2026-12-21 after the corrections below, and committed
+locally on `main` (not pushed). Decision record:
+[ADR-0023](decisions/0023-paired-synchronous-distributed-benchmark.md) (accepted). Protocol for the official series:
+[`benchmark-protocol-2h1.md`](benchmark-protocol-2h1.md) (**not executed**).
+
+No migration (V1 to V10 unchanged), production SQL, setting or dependency changed. The new main-source classes are
+the read-only `ConsumerLagMonitor` operator tool and `reconciliation.CommitStamps`, a public read-only facade over the
+consumer's existing stamp parser; no consumer code changed. No official benchmark was run, and no number below
+is performance evidence. The live `ledgerflow-postgres`, `ledgerflow-kafka`, their volumes and the live consumer group
+were not touched: their status and volumes were the same before and after every trial.
+
+**Done**
+- **`DistributedSystem`** (`benchmarks/ledgerbench/systems.py`): a second `SystemUnderTest` beside the unchanged
+  `SyncSystem`, sharing the generator, verification, verdict and cleanup. Per trial it starts:
+  - a disposable PostgreSQL and a disposable KRaft broker (`kafkabroker.py`, topic layout as `infra/compose.yaml`,
+    verified after creation);
+  - the asynchronous API with outbox notifications;
+  - the production relay;
+  - N production reconciliation workers (`--replicas`) in a new group `ledgerflow.bench.<run-id>`, with the load
+    starting only after group stability (16 partitions, disjoint owners).
+
+  Both jars are built from one tree, with their SHA-256s recorded.
+- **Isolation, fail closed** (`isolation.py`):
+  - live names, ports and groups, and other trials' groups, are refused;
+  - each child's environment is rebuilt without inherited `LEDGERFLOW_*`, `SPRING_*`, `KAFKA_*`, `PG*` or JVM option
+    variables, and each variable that would fall back to a live default is required;
+  - every check runs before launch (the API's log is now opened only after it);
+  - resources are removed only if their label matches the run;
+  - `resources` and `cleanup` also find leftover trial JVMs, and only those.
+- **Measurement:**
+  - committed-state progress (`progress.py`): one SQL snapshot per second, the same statement for both systems,
+    reporting effects, invoices, payments, allocations, outbox, markers, connections and the autoanalyze state, with
+    window counts and bounds;
+  - Kafka lag from `ConsumerLagMonitor`, an observer JVM;
+  - whole-system CPU and memory (`sut_cpu_cores`, `sut_memory_bytes`);
+  - latency proxies labelled as start-time figures;
+  - drain to zero lag.
+- **Correctness:**
+  - asynchronous mode of `BenchmarkVerification`: order-independent validation, both audits, and the coverage block
+    (outbox, markers, parking, quarantine, retries);
+  - `distributed.classification` keeps duplicates, exceptions, retries, quarantine and parking apart;
+  - the sweeper runs only as a post-drain audit that must find nothing, and is skipped on undrained trials.
+- **Verdict rules:** components exited, parked or quarantined rows, coverage findings, unmeasured or non-zero final lag,
+  unclean or missing audit, the steady-state requirement, host conditions and sleep events.
+- **Pairing:** `ledgerbench pair` refuses any difference except the architecture.
+- **Host:** `host_conditions` (AC power, Low Power Mode, sleep assertions, thermal state) at the start and end of a
+  trial, and `sleep_events` from `pmset -g log`. A `benchmark` run refuses a host that does not meet the conditions.
+- **Protocol:** `benchmarks/protocols/2h1-run.sh` (clean tree, no leftovers including JVMs, AC, Low Power Mode off,
+  sleep prevention) and `docs/benchmark-protocol-2h1.md`:
+  - a 150,000-event headline dataset;
+  - 200 and 250/s;
+  - a 150 s warm-up past autoanalyze, verified per trial;
+  - 3 interleaved ABBA repetitions;
+  - upward calibration from 300/s;
+  - 1 to 4 replicas at the measured saturation rate.
+- Harness 2.0.0, result schema v3.
+
+**Smoke and negative trials** (1,000 events at 50/s, 4 s warm-up and 12 s window, `infrastructure-verification`; the
+host was on AC with Low Power Mode **on**, so these are harness checks only):
+- sync `20261220t183535-1ac3`: valid.
+- distributed with 1 replica, `20261220t183625-5c29`: valid; 957 notifications, 957 markers, lag 0, audit clean.
+- distributed with 2 replicas, `20261220t183801-e990`: valid; 8 and 8 partitions; broker removed.
+- `stop-workers-before-drain` (`20261220t184014-a9d5`): invalid (undrained, 954 of 957 markers, lag 3, dashboards and
+  Java findings).
+- `extra-payment` on both systems: invalid (dashboard and Java findings, and 958 versus 957 notifications).
+- `leak-volume` (`20261220t184352-45b6`): invalid with exit 2; `cleanup --yes` removed only that volume.
+
+**Review corrections (2026-12-21)**, all applied (ADR-0023, "Review corrections"):
+1. **Phase D dataset** is now `R_rep` × 480 events (150 s warm-up, 300 s window, 30 s tail), one dataset for every
+   replica count and the synchronous reference. Before, Phase D reused the R × 300 calibration dataset with the
+   headline schedule, which the harness would have refused.
+2. **Host conditions** are enforced at the start (refused) and at the end (invalid) of each trial. `Sleep`, `Wake` and
+   `DarkWake` all invalidate a trial. A parser defect was found and fixed: `Wake Requests` lines (scheduled future
+   wakes, about 880 in this host's log) had matched as `Wake`.
+3. **Pairing** compares 34 fields, refuses any missing or null field, and needs verified cleanup on both sides. The
+   new fields are the drain timeout, load deadline, max shed, backoff, Java, Python and harness versions, database
+   image id and applied limits, Docker CPUs, memory, version and architecture, and the pair key.
+4. **Kafka drain.** One per-partition rule (`kafkacheck.py`), used by both the drain and the verdict, checks:
+   - committed offset = log end;
+   - a stamp naming the current topic id;
+   - no halt marker;
+   - legitimately empty partitions handled explicitly;
+   - topic ids unchanged since creation.
+
+   The lag monitor now reports topic ids, log-start offsets, stamps and halts. Kafka's base64 topic-id text is
+   converted to the stamp form on both sides (a naive comparison would have called every stamp foreign).
+5. **Observer.** Its round trip, database-side time (`server_ms`), gaps, boundary brackets, coverage, errors and busy
+   fraction are recorded. A `benchmark` result requires usable samples. Invoices, payments and allocations are
+   reported separately.
+6. **The live port is unchanged.** The Ryuk collision is documented in ADR-0023 Limitations and `testing.md`; the
+   infrastructure change is deferred to Stage 3.
+7. **Stage 3 exit gate.** The portable-deployment requirement is added to the blueprint (section 9). It is not
+   implemented.
+
+Trials after the corrections (`infrastructure-verification`; the host was on **battery** with Low Power Mode on, so
+these check the harness only):
+- `20261221t021206-d67d`, distributed with 2 replicas: valid. All 16 partitions passed the Kafka rule, the stamped
+  topic ids matched those recorded at creation, and the observer was usable. It was not sustained, because the
+  generator fell behind on the battery-powered host; the end-of-trial host check recorded that.
+- `20261221t021401-d4cd`, `stop-workers-before-drain`: invalid. The rule named the 5 partitions left one record
+  behind (`ledger.invoice.v1` 3, 5, 6 and `ledger.payment.v1` 5, 7), matching the 5 outbox rows without a marker.
+  The verdict text quotes only the first four problems; the result JSON lists all five.
+
+**Tests**
+- LedgerBench: 106 tests (54 in `test_distributed.py`, 14 of them added by the review), OK with
+  `-W error::ResourceWarning`.
+- LedgerSim: 85 tests, OK.
+- `ConsumerLagMonitorTest` (6) and `ConsumerLagMonitorIT` (3) pass.
+- Final, after the corrections: full `./mvnw -B -ntp clean verify` BUILD SUCCESS, 895 tests, 0 failures (27.7 min),
+  with no Ryuk port collision; LedgerBench 106 and LedgerSim 85 Python tests OK. No benchmark container, volume or
+  JVM was left, and the live resources were untouched.
+- Full `./mvnw -B -ntp clean verify` before the corrections: BUILD SUCCESS, 891 tests, 0 failures (36.5 min).
+  - An earlier run failed in the API module only (72 errors at container setup). Testcontainers' Ryuk reaper had been
+    given the ephemeral host port 55432, which `ledgerflow-postgres` holds on 127.0.0.1, so Ryuk's handshake reached
+    PostgreSQL.
+  - PostgreSQL's log shows only `invalid length of startup packet` rejections: no session, read or write.
+  - The re-run, unchanged, passed. This is a pre-existing hazard of a live service on a port inside Docker's
+    ephemeral range, not a 2H.0 change; recorded for the owner.
+
+**Not done (by instruction)**: the official 2H.1 series, any production SQL change, any install, any Stage 3
+deployment change, any change to the live database port. Before 2H.1, the owner must connect AC power and switch off
+Low Power Mode; the runner refuses until both hold.
+
 ### 2G: several independent worker processes in one consumer group (2026-12-20), accepted
 
 Built from approved commit 95a3a02. **Uncommitted**, stopped at the review gate. Decision record:

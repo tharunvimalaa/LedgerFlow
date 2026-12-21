@@ -63,7 +63,7 @@ class FakeDocker:
 
     def __call__(self, args, **kw):
         self.calls.append(list(args))
-        if args[:3] == ["docker", "inspect", "-f"]:
+        if args[:3] == ["docker", "inspect", "-f"] or args[:4] == ["docker", "volume", "inspect", "-f"]:
             return self.labels if self.labels is not None else ""
         if args[:2] == ["docker", "ps"] and "--format" in args and "label=" + dockerdb.LABEL in args:
             return "\n".join(self.listing.get("containers", []))
@@ -104,6 +104,7 @@ class DisposableDatabaseTest(unittest.TestCase):
         db2.created = True
         db2.destroy()
         self.assertNotIn(["docker", "rm", "-f", "ledgerflow-bench-rid"], other.removed())
+        self.assertNotIn(["docker", "volume", "rm", "-f", "ledgerflow-bench-rid"], other.removed())
 
     def test_bulk_cleanup_ignores_anything_without_the_prefix(self):
         d = FakeDocker(listing={"containers": ["ledgerflow-postgres", "ledgerflow-bench-x", "freellmapi"],

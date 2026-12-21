@@ -1,12 +1,12 @@
-"""python3 -m ledgerbench run | resources | cleanup | publish"""
+"""python3 -m ledgerbench run | resources | cleanup | publish | pair"""
 
 import argparse
 import sys
 
 from ledgersim.config import ConfigError
 
-from . import dockerdb
-from .run import DEFAULT_OUT, GUARD_FAULTS, run_benchmark
+from . import dockerdb, services
+from .run import DEFAULT_OUT, GUARD_FAULTS, RUN_FAULTS, SYSTEMS, run_benchmark
 
 
 def parser():
@@ -40,12 +40,43 @@ def parser():
                         "failures are reported, the run is judged invalid and everything is cleaned up")
     r.add_argument("--inject-guard-fault", default=None, choices=sorted(GUARD_FAULTS),
                    help="harness self-test only: weaken the disposable database, to check the guard check refuses")
+    # Stage 2H.0 (ADR-0023): the distributed system and the paired protocol.
+    r.add_argument("--system", choices=SYSTEMS, default="sync",
+                   help="sync: the V1 synchronous baseline (default, unchanged); distributed: asynchronous API, Kafka, "
+                        "outbox relay and reconciliation worker replicas")
+    r.add_argument("--replicas", type=int, default=1, help="distributed: reconciliation worker processes (1 to 16; "
+                                                           "8 partitions per topic, so more than 8 leaves some idle)")
+    r.add_argument("--recon-concurrency", type=int, default=1, help="distributed: consumer threads per worker process")
+    r.add_argument("--processing-threads", type=int, default=None, help="distributed: database threads per consumer "
+                                                                        "(default: the worker's 4)")
+    r.add_argument("--worker-xms", default="128m")
+    r.add_argument("--worker-xmx", default="256m", help="heap of each relay, worker and sweeper JVM")
+    r.add_argument("--kafka-cpus", default="1")
+    r.add_argument("--kafka-memory", default="1g")
+    r.add_argument("--sweeper", choices=("audit", "concurrent"), default="audit",
+                   help="audit (default; the only role a `benchmark` run allows): no sweeper while measuring, then a "
+                        "post-drain sweep that must find nothing; concurrent: the production composition, exploratory")
+    r.add_argument("--recovery-worker", action="store_true",
+                   help="distributed, exploratory only: also run the parked-notification recovery worker")
+    r.add_argument("--lag-interval-ms", type=int, default=2000, help="consumer-lag monitor interval")
+    r.add_argument("--progress-interval", type=float, default=1.0, help="committed-state observation interval, seconds")
+    r.add_argument("--require-steady-state", action="store_true",
+                   help="invalid unless the first autoanalyze of allocations happened before the measurement window "
+                        "(the 2H protocol)")
+    r.add_argument("--require-host-conditions", action="store_true",
+                   help="refuse unless on AC power, Low Power Mode off and sleep prevented (always on for `benchmark`)")
+    r.add_argument("--pair-key", default=None, help="free-form identifier of the paired trial this run belongs to")
+    r.add_argument("--inject-fault", default=None, choices=sorted(RUN_FAULTS),
+                   help="harness self-test only: %s" % "; ".join("%s = %s" % kv for kv in sorted(RUN_FAULTS.items())))
     r.add_argument("--label", default="adhoc")
     r.add_argument("--kind", default="exploratory",
                    choices=("infrastructure-verification", "exploratory", "benchmark"),
                    help="how the result may be used; only `benchmark` runs may be quoted, and only if valid")
     r.add_argument("--out-dir", default=str(DEFAULT_OUT))
-    sub.add_parser("resources", help="list benchmark containers and volumes (never other containers)")
+    sub.add_parser("resources", help="list benchmark containers, volumes and leftover benchmark JVMs (never anything else)")
+    pr = sub.add_parser("pair", help="check that a sync and a distributed result form a fair pair, and compare them")
+    pr.add_argument("sync_result")
+    pr.add_argument("distributed_result")
     pub = sub.add_parser("publish", help="copy a run's result.json to a tracked location with machine-specific paths removed")
     pub.add_argument("--allow-ineligible", action="store_true",
                      help="publish an invalid or unverified-cleanup result as evidence (e.g. a fault-injection run)")
@@ -67,15 +98,36 @@ def main(argv=None):
     a = parser().parse_args(argv)
     if a.command == "resources":
         containers, volumes = dockerdb.list_benchmark_resources()
+        procs = services.list_benchmark_processes()
         print("containers: %s\nvolumes: %s" % (containers or "none", volumes or "none"))
+        if procs:                  # printed only when present, so the 1H runner's exact "none/none" check still holds
+            print("processes: %s" % ", ".join("%(pid)d (%(jar)s of %(run_id)s)" % p for p in procs))
         return 0
     if a.command == "cleanup":
         containers, volumes = dockerdb.list_benchmark_resources()
-        print("would remove containers %s and volumes %s" % (containers, volumes))
+        procs = services.list_benchmark_processes()
+        print("would stop processes %s and remove containers %s and volumes %s" % (
+            [p["pid"] for p in procs], containers, volumes))
         if not a.yes:
             print("add --yes to remove them")
             return 0
+        left = services.stop_benchmark_processes(procs)
         dockerdb.remove_benchmark_resources()
+        if left:
+            print("processes still running: %s" % [p["pid"] for p in left], file=sys.stderr)
+            return 2
+        return 0
+    if a.command == "pair":
+        import json
+        from . import pairing
+        docs = [json.loads(open(p, encoding="utf-8").read()) for p in (a.sync_result, a.distributed_result)]
+        problems = pairing.pair_problems(*docs)
+        for row in pairing.compare(*docs):
+            print("%-52s %18s %18s" % (row["metric"], row["sync"], row["distributed"]))
+        if problems:
+            print("NOT a valid pair:\n  - " + "\n  - ".join(problems), file=sys.stderr)
+            return 2
+        print("valid pair")
         return 0
     if a.command == "publish":
         import json

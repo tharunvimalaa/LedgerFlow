@@ -77,7 +77,8 @@ def outstanding(db):
         'pending_evaluation', (SELECT count(*) FROM payments WHERE reconciliation_state = 'PENDING_EVALUATION'),
         'unresolved_ingest', (SELECT count(*) FROM payment_ingest WHERE status = 'RECEIVED'),
         'active_transactions', (SELECT count(*) FROM pg_stat_activity WHERE datname = 'ledgerflow'
-             AND backend_type = 'client backend' AND state <> 'idle' AND pid <> pg_backend_pid()),
+             AND backend_type = 'client backend' AND state <> 'idle' AND pid <> pg_backend_pid()
+             AND application_name <> 'psql'),
         'awaiting_invoice', (SELECT count(*) FROM payments WHERE reconciliation_state = 'AWAITING_INVOICE'))""")
 
 
@@ -126,3 +127,64 @@ def reconciliation_latency_proxy(db):
             'p99_ms', round(percentile_cont(0.99) WITHIN GROUP (ORDER BY ms)::numeric, 3),
             'max_ms', round(max(ms)::numeric, 3)) AS s FROM g GROUP BY grp) t"""
     return db.psql_json(sql)
+
+
+def outstanding_distributed(db, group):
+    """Work a distributed trial has accepted and not finished, in one snapshot. Drained means: every outbox row
+    PUBLISHED, one marker of the trial's group per outbox row, no payment PENDING_EVALUATION, no AWAITING_INVOICE
+    payment whose invoice exists (what the sweeper would pick up), no ingest row RECEIVED, no active transaction.
+    Parked and quarantined notifications are counted because they can never be drained by waiting."""
+    return db.psql_json("""SELECT json_build_object(
+        'outbox_total', (SELECT count(*) FROM outbox),
+        'outbox_pending', (SELECT count(*) FROM outbox WHERE status <> 'PUBLISHED'),
+        'markers', (SELECT count(*) FROM consumer_processed_events WHERE consumer_group = '%s'),
+        'pending_evaluation', (SELECT count(*) FROM payments WHERE reconciliation_state = 'PENDING_EVALUATION'),
+        'awaiting_existing_invoice', (SELECT count(*) FROM payments p WHERE p.reconciliation_state = 'AWAITING_INVOICE'
+             AND EXISTS (SELECT 1 FROM invoices i WHERE i.tenant_id = p.tenant_id AND i.source = p.invoice_source
+                         AND i.external_ref = p.invoice_ref)),
+        'unresolved_ingest', (SELECT count(*) FROM payment_ingest WHERE status = 'RECEIVED'),
+        'active_transactions', (SELECT count(*) FROM pg_stat_activity WHERE datname = 'ledgerflow'
+             AND backend_type = 'client backend' AND state <> 'idle' AND pid <> pg_backend_pid()
+             AND application_name <> 'psql'),
+        'parked', (SELECT count(*) FROM consumer_parked_notifications),
+        'quarantined', (SELECT count(*) FROM consumer_quarantine),
+        'awaiting_invoice', (SELECT count(*) FROM payments WHERE reconciliation_state = 'AWAITING_INVOICE'))""" % group)
+
+
+def distributed_latency_proxy(db, group, window_start_epoch, window_end_epoch, offset):
+    """PROXIES of the distributed pipeline's delays, in milliseconds, for the notifications ACCEPTED in the window
+    (outbox.created_at in the window) and for the whole run. Every timestamp is a transaction or statement START
+    (`now()`), never a commit time:
+      publication: outbox.published_at (start of the statement that marked the row, issued after the broker's
+                   acknowledgement) - outbox.created_at (start of the accepting HTTP transaction);
+      completion:  marker.processed_at (start of the worker transaction that reconciled and marked it) -
+                   outbox.created_at, by notification type;
+      kafka_to_processing: marker.processed_at - outbox.published_at.
+    Each excludes the commit time of its later transaction, so it understates the true time to committed state."""
+    lo, hi = window_start_epoch + offset, window_end_epoch + offset
+    if not group.replace(".", "").replace("-", "").replace("_", "").isalnum():
+        raise ValueError("invalid group")
+    sql = """WITH n AS (
+          SELECT o.event_type AS t, o.created_at AS c, o.published_at AS p, m.processed_at AS m,
+                 o.created_at >= to_timestamp({lo}) AND o.created_at < to_timestamp({hi}) AS in_window
+            FROM outbox o LEFT JOIN consumer_processed_events m ON m.event_id = o.event_id AND m.consumer_group = '{g}'),
+        d AS (
+          SELECT 'publication' AS what, NULL::text AS t, in_window, extract(epoch FROM p - c) * 1000 AS ms FROM n WHERE p IS NOT NULL
+          UNION ALL SELECT 'completion', t, in_window, extract(epoch FROM m - c) * 1000 FROM n WHERE m IS NOT NULL
+          UNION ALL SELECT 'kafka_to_processing', t, in_window, extract(epoch FROM m - p) * 1000 FROM n
+                     WHERE m IS NOT NULL AND p IS NOT NULL)
+        SELECT coalesce(json_agg(json_build_object('what', what, 'type', t, 'scope', scope, 'count', cnt,
+                 'p50_ms', p50, 'p95_ms', p95, 'p99_ms', p99, 'max_ms', mx)), '[]'::json) FROM (
+          SELECT what, t, CASE WHEN in_window THEN 'window_cohort' ELSE 'outside_window' END AS scope, count(*) AS cnt,
+                 round(percentile_cont(0.5) WITHIN GROUP (ORDER BY ms)::numeric, 3) AS p50,
+                 round(percentile_cont(0.95) WITHIN GROUP (ORDER BY ms)::numeric, 3) AS p95,
+                 round(percentile_cont(0.99) WITHIN GROUP (ORDER BY ms)::numeric, 3) AS p99,
+                 round(max(ms)::numeric, 3) AS mx
+            FROM d GROUP BY what, t, in_window) x""".format(lo=repr(lo), hi=repr(hi), g=group)
+    rows = db.psql_json(sql) or []
+    out = {"basis": "differences of transaction/statement START times (now()), not commit times; understates the "
+                    "time to committed state", "window_cohort": {}, "outside_window": {}}
+    for r in rows:
+        name = r["what"] + ("" if r["type"] is None else ":" + r["type"])
+        out[r["scope"]][name] = {k: r[k] for k in ("count", "p50_ms", "p95_ms", "p99_ms", "max_ms")}
+    return out

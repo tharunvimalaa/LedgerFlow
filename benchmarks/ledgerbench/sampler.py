@@ -1,10 +1,17 @@
 """Resource sampling during a run, with bounded memory and an honest account of what was and was not available.
 
-Sampled every `interval` seconds on a background thread: CPU time and RSS of the API JVM (from `ps`: CPU is the
-delta of cumulative CPU seconds, so it is in cores, not a decayed percentage), CPU/memory/block I/O of the database
-container (`docker stats`), database lock waiters and active backends (`pg_stat_activity` / `pg_locks`), CPU of
-the load generator itself (`getrusage`) and the host load average. Sampling costs a little (a `docker exec` and a
-`docker stats` per tick); that observer overhead is part of the measurement and is stated in the report.
+Sampled every `interval` seconds on a background thread: CPU time and RSS of every JVM of the system under test (from
+`ps`: CPU is the delta of cumulative CPU seconds, so it is in cores, not a decayed percentage), CPU/memory/block I/O
+of every container of the system (`docker stats`: the database, and the broker in a distributed trial), database lock
+waiters and active backends (`pg_stat_activity` / `pg_locks`), CPU of the load generator itself (`getrusage`) and the
+host load average. Sampling costs a little (a `docker exec` and a `docker stats` per tick); that observer overhead is
+part of the measurement and is stated in the report.
+
+Stage 2H.0 (ADR-0023): processes are named (`api`, `relay`, `worker-1`, ...); the API keeps its 1H keys
+(`api_cpu_cores`, `api_rss_bytes`) and the database container its `db_*` keys, so 1H results stay comparable. Each
+sample also carries the TOTAL cost of the system under test, so extra workers are never counted as free:
+`sut_cpu_cores` = the sum of its processes' CPU plus its containers' CPU, `sut_memory_bytes` = their RSS plus the
+containers' memory. Observer processes (the lag monitor) are kept apart (`observer_*`), and so is the generator.
 """
 
 import os
@@ -43,47 +50,117 @@ def parse_size(text):
 
 
 class ResourceSampler:
-    def __init__(self, api_pid, db, interval=3.0, runner=run, clock=time.monotonic):
-        self.api_pid, self.db, self.interval, self.runner, self.clock = api_pid, db, interval, runner, clock
+    def __init__(self, processes, db, interval=3.0, runner=run, clock=time.monotonic, containers=None, observers=None):
+        """`processes`: {name: pid} of the system under test (an int is the API alone, as in 1H); `containers`:
+        {prefix: container name} (default: the database as `db`); `observers`: {name: pid} measured separately."""
+        self.processes = {"api": processes} if isinstance(processes, int) or processes is None else dict(processes)
+        self.observers = dict(observers or {})
+        self.api_pid = self.processes.get("api")
+        self.db, self.interval, self.runner, self.clock = db, interval, runner, clock
+        self.containers = dict(containers) if containers else {"db": db.name}
         self.samples = []
         self.truncated = False
         self.errors = {}
         self._stop = threading.Event()
         self._thread = None
         self._t0 = None
+        self._last_cpu = {}
         self._last_api_cpu = self._last_gen_cpu = None
 
     def _note(self, what, e):
         self.errors[what] = self.errors.get(what, 0) + 1
 
-    def _api(self, now):
-        try:
-            out = self.runner(["ps", "-o", "cputime=,rss=", "-p", str(self.api_pid)], timeout=5).split()
-            cpu, rss = parse_cputime(out[0]), int(out[1]) * 1024
-        except (CommandError, IndexError, ValueError) as e:
-            self._note("api", e)
+    def set_processes(self, processes, observers=None):
+        """Replace the process set (a component started or stopped). CPU deltas restart for new names."""
+        self.processes = dict(processes)
+        if observers is not None:
+            self.observers = dict(observers)
+
+    def _processes(self, now):
+        """CPU (cores) and RSS of every named process, from one `ps` call."""
+        named = [(k, p, "sut") for k, p in self.processes.items() if p] + \
+                [(k, p, "observer") for k, p in self.observers.items() if p]
+        if not named:
             return {}
-        res = {"api_rss_bytes": rss}
-        if self._last_api_cpu is not None:
-            dt = now - self._last_api_cpu[0]
-            if dt > 0:
-                res["api_cpu_cores"] = round((cpu - self._last_api_cpu[1]) / dt, 3)
-        self._last_api_cpu = (now, cpu)
+        try:
+            out = self.runner(["ps", "-o", "pid=,cputime=,rss=", "-p", ",".join(str(p) for _, p, _ in named)],
+                              timeout=5, check=False)
+        except CommandError as e:
+            self._note("processes", e)
+            return {}
+        seen = {}
+        for line in out.splitlines():
+            parts = line.split()
+            try:
+                seen[int(parts[0])] = (parse_cputime(parts[1]), int(parts[2]) * 1024)
+            except (IndexError, ValueError):
+                continue
+        res = {}
+        cpu_total, rss_total, complete = 0.0, 0, True
+        for name, pid, role in named:
+            key = name if role == "sut" else "observer_" + name
+            if pid not in seen:
+                self._note("process " + name, None)
+                complete = complete and role != "sut"
+                continue
+            cpu, rss = seen[pid]
+            res[key + "_rss_bytes"] = rss
+            last = self._last_cpu.get(key)
+            if last is not None and now > last[0]:
+                cores = round((cpu - last[1]) / (now - last[0]), 3)
+                res[key + "_cpu_cores"] = cores
+                if role == "sut":
+                    cpu_total += cores
+            elif role == "sut":
+                complete = False
+            self._last_cpu[key] = (now, cpu)
+            if role == "sut":
+                rss_total += rss
+        res["_proc_cpu_total"], res["_proc_rss_total"], res["_proc_complete"] = cpu_total, rss_total, complete
         return res
 
+    def _api(self, now):            # kept for callers and tests of the 1H interface
+        res = self._processes(now)
+        return {k: v for k, v in res.items() if k.startswith("api_")}
+
     def _container(self):
+        """CPU, memory and block I/O of every container of the system, from one `docker stats` call."""
+        import json
+        names = list(self.containers.values())
         try:
-            import json
-            d = json.loads(self.runner(["docker", "stats", "--no-stream", "--format", "{{json .}}", self.db.name],
-                                       timeout=20).strip().splitlines()[0])
-            mem = (d.get("MemUsage") or "").split("/")[0]
-            blk = (d.get("BlockIO") or "").split("/")
-            return {"db_cpu_percent_of_one_core": float(d["CPUPerc"].rstrip("%")), "db_mem_bytes": parse_size(mem),
-                    "db_block_read_bytes_cum": parse_size(blk[0]) if len(blk) == 2 else None,
-                    "db_block_write_bytes_cum": parse_size(blk[1]) if len(blk) == 2 else None}
-        except (CommandError, ValueError, KeyError, IndexError) as e:
+            lines = self.runner(["docker", "stats", "--no-stream", "--format", "{{json .}}"] + names,
+                                timeout=20).strip().splitlines()
+        except CommandError as e:
             self._note("container", e)
             return {}
+        res = {}
+        by_name = {}
+        for line in lines:
+            try:
+                d = json.loads(line)
+                by_name[d.get("Name")] = d
+            except ValueError:
+                continue
+        if len(names) == 1 and len(by_name) == 1 and names[0] not in by_name:     # a stub without names
+            by_name = {names[0]: next(iter(by_name.values()))}
+        cpu_total, mem_total, complete = 0.0, 0, True
+        for prefix, name in self.containers.items():
+            d = by_name.get(name)
+            try:
+                mem = parse_size((d.get("MemUsage") or "").split("/")[0])
+                blk = (d.get("BlockIO") or "").split("/")
+                cpu = float(d["CPUPerc"].rstrip("%"))
+            except (AttributeError, ValueError, KeyError, IndexError) as e:
+                self._note("container " + prefix, e)
+                complete = False
+                continue
+            res.update({prefix + "_cpu_percent_of_one_core": cpu, prefix + "_mem_bytes": mem,
+                        prefix + "_block_read_bytes_cum": parse_size(blk[0]) if len(blk) == 2 else None,
+                        prefix + "_block_write_bytes_cum": parse_size(blk[1]) if len(blk) == 2 else None})
+            cpu_total += cpu / 100.0
+            mem_total += mem or 0
+        res["_ct_cpu_total"], res["_ct_mem_total"], res["_ct_complete"] = cpu_total, mem_total, complete
+        return res
 
     def _locks(self):
         try:
@@ -110,10 +187,15 @@ class ResourceSampler:
     def _tick(self):
         now = self.clock()
         s = {"t": round(now - self._t0, 2)}
-        s.update(self._api(now))
+        s.update(self._processes(now))
         s.update(self._generator(now))
         s.update(self._container())
         s.update(self._locks())
+        proc_cpu, proc_rss, proc_ok = s.pop("_proc_cpu_total", None), s.pop("_proc_rss_total", None), s.pop("_proc_complete", False)
+        ct_cpu, ct_mem, ct_ok = s.pop("_ct_cpu_total", None), s.pop("_ct_mem_total", None), s.pop("_ct_complete", False)
+        if proc_ok and ct_ok:            # a total only when every component was measured in this sample
+            s["sut_cpu_cores"] = round(proc_cpu + ct_cpu, 3)
+            s["sut_memory_bytes"] = proc_rss + ct_mem
         if len(self.samples) < MAX_SAMPLES:
             self.samples.append(s)
         else:

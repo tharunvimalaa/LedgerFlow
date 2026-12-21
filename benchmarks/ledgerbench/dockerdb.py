@@ -14,11 +14,8 @@ import socket
 import time
 
 from . import ROOT
+from .isolation import COMPONENT_LABEL, LABEL, LIVE_NAMES, PREFIX, IsolationError, require_bench_name, require_bench_port
 from .shell import CommandError, run
-
-PREFIX = "ledgerflow-bench-"
-LABEL = "ledgerflow.bench.run"
-LIVE_NAMES = ("ledgerflow-postgres", "ledgerflow-pgdata")        # never touched, asserted below
 
 
 def free_port():
@@ -49,15 +46,19 @@ class DisposableDatabase:
         self.migrator_password = secrets.token_hex(12)
         self.runtime_password = secrets.token_hex(12)
         self.created = False
-        assert self.name not in LIVE_NAMES and self.name.startswith(PREFIX)
+        self.keep_volume = False       # harness self-test only (--inject-fault leak-volume): skip the volume removal
+        require_bench_name(self.name)
 
     # ---- lifecycle ----------------------------------------------------------------------------------
     def start(self, timeout=120):
-        self.port = free_port()
+        self.port = require_bench_port(free_port())
         bootstrap = ROOT / "persistence/src/main/resources/db/bootstrap/bootstrap.sql"
-        self.docker(["docker", "volume", "create", "--label", "%s=%s" % (LABEL, self.run_id), self.volume])
+        refuse_existing(self.docker, self.name, self.volume)
+        self.docker(["docker", "volume", "create", "--label", "%s=%s" % (LABEL, self.run_id),
+                     "--label", "%s=postgres" % COMPONENT_LABEL, self.volume])
         self.created = True            # from here on cleanup must remove what exists
         self.docker(["docker", "run", "-d", "--name", self.name, "--label", "%s=%s" % (LABEL, self.run_id),
+                     "--label", "%s=postgres" % COMPONENT_LABEL,
                      "--cpus", self.cpus, "--memory", self.memory,
                      "-e", "POSTGRES_DB=ledgerflow", "-e", "POSTGRES_USER=ledgerflow",
                      "-e", "POSTGRES_PASSWORD=" + self.admin_password, "-e", "POSTGRES_INITDB_ARGS=--data-checksums",
@@ -97,29 +98,64 @@ class DisposableDatabase:
 
     def owned(self):
         """True only for a container that is ours: prefix, exact name and the run label."""
-        try:
-            lab = self.docker(["docker", "inspect", "-f", '{{index .Config.Labels "%s"}}' % LABEL, self.name],
-                              check=False).strip()
-        except CommandError:
-            return False
-        return lab == self.run_id and self.name.startswith(PREFIX)
+        return owned(self.docker, self.name, self.run_id)
 
     def destroy(self):
         """Remove this run's container and volume, and verify they are gone. Returns a report."""
-        report = {"container": self.name, "volume": self.volume, "removed_container": False, "removed_volume": False}
-        if not self.created:
-            return dict(report, verified_gone=True)
-        if self.owned():
-            self.docker(["docker", "rm", "-f", self.name], check=False)
+        return destroy(self.docker, self.name, self.volume, self.run_id, self.created, keep_volume=self.keep_volume)
+
+
+def owned(docker, name, run_id):
+    """True only for a container that is ours: the prefix, the exact name and this run's label."""
+    require_bench_name(name)
+    try:
+        lab = docker(["docker", "inspect", "-f", '{{index .Config.Labels "%s"}}' % LABEL, name], check=False).strip()
+    except CommandError:
+        return False
+    return lab == run_id
+
+
+def volume_owned(docker, volume, run_id):
+    require_bench_name(volume)
+    try:
+        lab = docker(["docker", "volume", "inspect", "-f", '{{index .Labels "%s"}}' % LABEL, volume], check=False).strip()
+    except CommandError:
+        return False
+    return lab == run_id
+
+
+def refuse_existing(docker, name, volume):
+    """Fail closed: a trial's names are new; an existing container or volume of that name is never reused."""
+    left = docker(["docker", "ps", "-a", "--filter", "name=^%s$" % name, "--format", "{{.Names}}"], check=True).strip()
+    vol = docker(["docker", "volume", "ls", "--filter", "name=^%s$" % volume, "--format", "{{.Name}}"], check=True).strip()
+    if left or vol:
+        raise IsolationError("refusing to reuse existing %s %s" % ("container" if left else "volume", name if left else volume))
+
+
+def destroy(docker, name, volume, run_id, created, keep_volume=False):
+    """Remove one component's container and volume if (and only if) they carry this run's label, then verify both are
+    gone. A resource that exists but is not ours is left alone and reported (`verified_gone` false)."""
+    require_bench_name(name)
+    require_bench_name(volume)
+    report = {"container": name, "volume": volume, "removed_container": False, "removed_volume": False}
+    if not created:
+        return dict(report, verified_gone=True)
+    if owned(docker, name, run_id):
+        docker(["docker", "rm", "-f", name], check=False)
         report["removed_container"] = True
-        self.docker(["docker", "volume", "rm", "-f", self.volume], check=False)
+    if keep_volume:
+        report["volume_removal_skipped"] = "harness self-test: --inject-fault leak-volume"
+    elif volume_owned(docker, volume, run_id):
+        docker(["docker", "volume", "rm", "-f", volume], check=False)
         report["removed_volume"] = True
-        left = self.docker(["docker", "ps", "-a", "--filter", "name=^%s$" % self.name, "--format", "{{.Names}}"],
-                           check=False).strip()
-        vol = self.docker(["docker", "volume", "ls", "--filter", "name=^%s$" % self.volume, "--format", "{{.Name}}"],
-                          check=False).strip()
-        report["verified_gone"] = not left and not vol
-        return report
+    left = docker(["docker", "ps", "-a", "--filter", "name=^%s$" % name, "--format", "{{.Names}}"], check=False).strip()
+    vol = docker(["docker", "volume", "ls", "--filter", "name=^%s$" % volume, "--format", "{{.Name}}"], check=False).strip()
+    report["verified_gone"] = not left and not vol
+    if left:
+        report["container_still_present"] = left
+    if vol:
+        report["volume_still_present"] = vol
+    return report
 
 
 def list_benchmark_resources(docker=run):
@@ -130,11 +166,13 @@ def list_benchmark_resources(docker=run):
 
 
 def remove_benchmark_resources(docker=run):
+    """Remove every container and volume that has BOTH the benchmark label and the name prefix (Postgres and Kafka
+    of any trial). A live name raises before anything is removed (fail closed, not an assert)."""
     containers, volumes = list_benchmark_resources(docker)
+    for n in containers + volumes:
+        require_bench_name(n)
     for n in containers:
-        assert n not in LIVE_NAMES
         docker(["docker", "rm", "-f", n], check=False)
     for n in volumes:
-        assert n not in LIVE_NAMES
         docker(["docker", "volume", "rm", "-f", n], check=False)
     return containers, volumes
