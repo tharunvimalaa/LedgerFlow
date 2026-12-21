@@ -48,6 +48,7 @@ import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.serialization.ByteArrayDeserializer;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -67,15 +68,23 @@ import org.testcontainers.kafka.KafkaContainer;
 abstract class CrashTestSupport extends WorkerTestSupport {
 
     static final Duration DRAIN = Duration.ofMinutes(3);
-    static final int BROKER_PORT = freeLoopbackPort();
-    static final KafkaContainer BROKER = kafkaContainer().withCreateContainerCmdModifier(cmd -> {
-        long memory = cmd.getHostConfig().getMemory();
-        cmd.getHostConfig().withMemory(memory).withPortBindings(
-                new PortBinding(Ports.Binding.bindIpAndPort("127.0.0.1", BROKER_PORT), new ExposedPort(9092)));
-    });
-    static final Admin BROKER_ADMIN;
+    /**
+     * The broker is per test class (started before the class, removed after it), so that several experiment classes in
+     * one test JVM never share, or stop, each other's broker (Stage 2G added a second class).
+     */
+    static int BROKER_PORT;
+    static KafkaContainer BROKER;
+    static Admin BROKER_ADMIN;
 
-    static {
+    @BeforeAll
+    static void startBroker() {
+        int port = freeLoopbackPort();
+        BROKER_PORT = port;
+        BROKER = kafkaContainer().withCreateContainerCmdModifier(cmd -> {
+            long memory = cmd.getHostConfig().getMemory();
+            cmd.getHostConfig().withMemory(memory).withPortBindings(
+                    new PortBinding(Ports.Binding.bindIpAndPort("127.0.0.1", port), new ExposedPort(9092)));
+        });
         BROKER.start();
         BROKER_ADMIN = Admin.create(Map.of("bootstrap.servers", BROKER.getBootstrapServers(),
                 "client.id", "crash-it-admin", "request.timeout.ms", "10000", "default.api.timeout.ms", "30000"));

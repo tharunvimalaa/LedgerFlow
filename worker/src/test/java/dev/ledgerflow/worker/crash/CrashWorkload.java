@@ -51,6 +51,19 @@ public final class CrashWorkload {
 
     /** {@code invoices} invoices and their payments, deterministic for a seed; the prefix keeps batches apart. */
     public static CrashWorkload generate(long seed, int invoices, String prefix) {
+        return generate(seed, invoices, 0, 0, prefix);
+    }
+
+    /**
+     * The same workload plus {@code hot} hot invoices (Stage 2G): each is large, is named by {@code paymentsPerHot}
+     * payments whose total exceeds it by half (over-subscribed, so the last ones leave residuals), has a third of its
+     * payments accepted before the invoice itself (out of order) and two of its payments repeated under new event
+     * ids (duplicates). All of a hot invoice's notifications share one key, so they all land in one partition of
+     * each topic and its payments are applied one after another there, while its invoice and payment notifications
+     * sit in different topics and so can be handled by different replicas at the same time. The hot steps are spread
+     * through the ordinary ones. With {@code hot == 0} the result is identical to {@link #generate(long, int, String)}.
+     */
+    public static CrashWorkload generate(long seed, int invoices, int hot, int paymentsPerHot, String prefix) {
         Random r = new Random(seed);
         List<Step> steps = new ArrayList<>();
         int pay = 0;
@@ -83,12 +96,44 @@ public final class CrashWorkload {
                 steps.add(new Issue(ref, amount));
             }
         }
+        if (hot > 0) {
+            Random h = new Random(seed ^ 0x5DEECE66DL);
+            List<List<Step>> groups = new ArrayList<>();
+            for (int k = 0; k < hot; k++) {
+                groups.add(hotInvoice(h, prefix, k, paymentsPerHot));
+            }
+            int gap = Math.max(1, steps.size() / (hot + 1));
+            for (int k = hot - 1; k >= 0; k--) {                                  // back to front keeps indexes valid
+                steps.addAll(Math.min(steps.size(), (k + 1) * gap), groups.get(k));
+            }
+        }
         if (repeatable != null) {
             steps.add(new Pay(prefix + "evt-dup", repeatable.paymentRef(), repeatable.invoiceRef(), repeatable.amount(),
                     true));
         }
         steps.add(new Pay(prefix + "evt-orphan", prefix + "pay-orphan", prefix + "inv-never-issued", 321, false));
         return new CrashWorkload(steps);
+    }
+
+    private static List<Step> hotInvoice(Random h, String prefix, int k, int payments) {
+        String ref = prefix + "hot-" + k;
+        long amount = 20_000 + h.nextInt(5_000);
+        long each = amount * 3 / 2 / payments;                                     // together: about 150 % of the invoice
+        List<Pay> pays = new ArrayList<>();
+        for (int j = 0; j < payments; j++) {
+            long a = each / 2 + h.nextInt((int) each);
+            pays.add(new Pay(prefix + "hot-" + k + "-evt-" + j, prefix + "hot-" + k + "-pay-" + j, ref, a, false));
+        }
+        List<Step> out = new ArrayList<>();
+        int early = payments / 3;
+        out.addAll(pays.subList(0, early));                                       // before the invoice
+        out.add(new Issue(ref, amount));
+        out.addAll(pays.subList(early, payments));
+        for (int d = 0; d < 2; d++) {                                             // the same business payment, new event id
+            Pay original = pays.get(d * 5 % payments);
+            out.add(new Pay(prefix + "hot-" + k + "-evt-dup-" + d, original.paymentRef(), ref, original.amount(), true));
+        }
+        return out;
     }
 
     public List<Step> steps() {

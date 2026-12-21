@@ -2,6 +2,92 @@
 
 ## Stage 2: distributed workers (started 2026-12-19)
 
+### 2G: several independent worker processes in one consumer group (2026-12-20), accepted
+
+Built from approved commit 95a3a02. **Uncommitted**, stopped at the review gate. Decision record:
+[ADR-0022](decisions/0022-multi-replica-reconciliation-workers.md) (accepted). Runbook:
+[`replica-scaling.md`](runbooks/replica-scaling.md).
+
+No production code changed, no migration was added (V1 to V10 unchanged), no dependency was added. No benchmark was
+run and no throughput or scaling claim is made: comparative measurement is Stage 2H, which has not begun. The live
+`ledgerflow-postgres` was not touched: no build log contains `55432`, and no `ledgerflow-*` container was stopped or
+modified.
+
+**Done**
+- **`ReplicaScalingIT`** (worker module, 7 tests). Independent worker JVMs (`ChildProcess`, `-Xmx256m`) run the
+  production reconciliation worker through the passive test entry point `CrashWorkerMain`, which logs each handled
+  delivery per replica. A production relay feeds them. Each configuration has a new disposable database and consumer
+  group.
+  - **1, 2, 3 and 4 replicas** on the identical seeded workload: 6 tenants, 449 notifications, 10 hot invoices
+    (14 payments each, a third before their invoice, two repeated under new event ids), exact / partial / split /
+    over-paid / over-subscribed invoices, orphan payments, repeated business payments. While the run is active,
+    byte-identical duplicate Kafka deliveries are injected into their own partition, and copies of every third hot-invoice
+    payment notification into a different partition of its topic (56 copies in each stable run).
+  - **Membership and work are verified from several sources**: the broker's `describeConsumerGroups` (members,
+    assignments), each worker's own `assigned [...]` line (equal to the broker's), each replica's delivery log and final
+    counters (equal), and PostgreSQL. Every replica owns partitions and **completed work** (for example 165, 200 and
+    84 of 449 with three replicas); every notification was completed by exactly one replica; markers = outbox rows.
+  - **Membership change**: three replicas; one parked at its first offset commit (database work committed, nothing
+    acknowledged) while work keeps arriving, killed with SIGKILL (exit 137 confirmed); the two survivors own all 16
+    partitions 32.4 s later; everything the victim had completed comes back as `AlreadyComplete`; a replacement
+    is assigned its partitions 2.6 s after it starts and completes work; every record of the victim's partitions is
+    handled by someone else.
+  - **Final validation in every run**: committed offsets (stamp unchanged, at the end of every log, every record
+    marked), one marker per notification, nothing parked or quarantined, `LedgerValidation` for each tenant (exact
+    totals from the workload alone), both ledger audits, and cross-database checks for tenant isolation, duplicated
+    operations, one allocation per payment and over-allocation.
+  - **The five runs end with one identical order-independent fingerprint** (`7bfdcac7b08450d6…`).
+  - **The partition ceiling**: nine consumers with the production configuration on two topics of 8 partitions: eight
+    own partitions, one is idle.
+- **Test support** (test sources only): `CrashTestSupport` starts and removes its broker per test class, so a second
+  experiment class cannot find it stopped; `CrashWorkload` gains hot invoices (the old generator is unchanged for
+  `hot = 0`).
+- **Docs**: ADR-0022 (capacity: connections, JVM memory, partition ceilings; local processes versus independent
+  machines), the runbook, `testing.md`, `architecture.md`, README.
+
+**Review clarifications** (documentation only; approved, no code or strategy change): a hot invoice occupies one partition in each topic, the scheduler limits one record per partition, so concurrency on one invoice is made safe by PostgreSQL locks and the financial invariants; `MAX_BUFFERED_RECORDS` is a count of retained records, and 4096 bytes is the valid-payload contract limit, not a memory bound; assignments are snapshots, not continuous-ownership guarantees.
+
+**Findings.** No product defect. Observations worth knowing:
+- With the default `RangeAssignor` and two topics of 8 partitions, an invoice's two notification topics are
+  co-partitioned onto one member, so in the stable runs no hot invoice was handled by two replicas (0 of 10). Two
+  replicas race on one invoice only around a rebalance or for a copy delivered through another partition. Correctness
+  does not depend on this.
+- No notification was reported `Completed` twice, so a true simultaneous overlap on a misrouted copy was **not**
+  observed; the assertions allow it. That path is a reading of the code, not an observation.
+- Rebalances are eager; takeover of a dead member's partitions took about the 30 s session timeout.
+
+**Test-sensitivity check** (ADR-0022): M4, removing the processed-marker short circuit, makes `twoReplicas` fail
+("completed once"). The file was restored byte for byte (`cmp`), and `git diff` shows no production change.
+
+**Observations** (single runs, an Apple M3 laptop, not benchmarks)
+
+| Replicas | Group stable after the first start | DB connections, peak sampled | Worker RSS after the drain |
+|---|---|---|---|
+| 1 | 1.4 s | 5 | 245 MiB |
+| 2 | 1.8 s | 9 | 192 and 196 MiB |
+| 3 | 5.1 s | 12 | 187 to 202 MiB |
+| 4 | 5.5 s | 17 | 173 to 188 MiB |
+
+**Verification** (JDK 25, Docker 29.8.0, Apple M3, under `caffeinate -i`)
+- First targeted run of `ReplicaScalingIT`: 6 of 7 passed. The failure was a test error: the comparison test compared the
+  number of injected duplicates between the membership-change run (which injects later) and the stable runs. Corrected.
+- After the correction and the additions (misrouted copies, distribution assertion, connection breakdown): 7 of 7 in 170 s.
+- `./mvnw -B -ntp clean verify -Dledgerflow.python.expected=3.14`: **BUILD SUCCESS**, 21:54 min. 886 tests: 0 failures,
+  0 errors, 0 skipped. By module (surefire / failsafe): domain 118; events 27 / 12; persistence 20 / 416; worker 59 / 75
+  (was 68); api 31 / 128. `CrashRecoveryIT` (6) passed with its broker now per class.
+- LedgerSim: 85 tests, OK. LedgerBench: 52 tests, OK (`python3 -W error::ResourceWarning -m unittest discover -s ...`).
+- No Java process remained after the runs; the only `ledgerflow-*` container is the live `ledgerflow-postgres`, untouched.
+
+**Limitations** (ADR-0022)
+- No performance claim; one run per configuration, 449 notifications, timings dominated by group joins and the 30 s
+  session timeout.
+- Single broker, one machine. Nothing was run across machines; the runbook's by-hand procedure was not executed.
+- One crash window for the replica kill, with 2 completed and unacknowledged records. A kill during a rebalance, of two
+  replicas at once or of the broker's coordinator is not produced.
+- The simultaneous-overlap path on a misrouted copy is allowed by the assertions but was not observed.
+- The comparison fingerprint covers only order-independent figures.
+- `LedgerValidation` still mirrors `FinancialValidation` (ADR-0021's future task).
+
 ### 2F: crash recovery with real processes and deterministic barriers (2026-12-20), accepted
 
 Built from approved commit 7f659b5. Provisionally approved, then corrected as the review required, and committed

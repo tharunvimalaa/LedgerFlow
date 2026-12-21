@@ -81,6 +81,16 @@ order-independent figure are compared exactly, while the RECONCILED/NEEDS_REVIEW
 checked by exact sums and bounds (ADR-0016 section 6, `docs/testing.md`). Not yet: retry topics, parking (2E);
 no distributed benchmark.
 
+## Stage 2G: several worker processes in one group (accepted)
+
+ADR-0022. No architectural change. Independent worker JVMs share one consumer group; Kafka gives each partition one
+owner, and the processed-event markers and the database's unique keys keep the financial effect single when a partition
+changes hands. The experiments run 1, 2, 3 and 4 replicas on the same workload, kill one at a crash barrier, and add a
+replacement. Limits: 8 consumers can own a partition (two topics of 8, each assigned on its own), 16 records can be in
+flight, and one hot invoice is one key and so one lane. Database connections add up as `workers x CONCURRENCY x
+PROCESSING_THREADS` plus the other processes' pools. Local processes share one machine; nothing was run across machines.
+Reproduction and sizing: [`runbooks/replica-scaling.md`](runbooks/replica-scaling.md). No performance claim (Stage 2H).
+
 ## Stage 2F: crash recovery with real processes (accepted)
 
 ADR-0021. No architectural change. The relay, worker and recovery worker are killed as separate JVMs at their crash
