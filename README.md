@@ -4,7 +4,7 @@ An open-source, self-hosted financial reconciliation engine prototype. It import
 and payment events, matches transactions, explains discrepancies and keeps an auditable,
 balanced ledger despite duplicates, delays and worker failures.
 
-> **Status: Stage 1 complete (correct synchronous MVP and its baseline benchmark, 1A to 1H.1). Stage 2A (Kafka foundation and event contracts) is complete. Stage 2B (transactional outbox and lease-based relay) is complete: opt-in, off by default. Stage 2C.0 (a Kafka reconciliation worker that consumes the notifications and reuses the existing reconciliation code) is complete; the HTTP API still reconciles synchronously by default.** Invoices, idempotent payment
+> **Status: Stage 1 and Stage 2 complete.** Stage 1 is the correct synchronous MVP and its baseline benchmark (1A to 1H.1). Stage 2 is the distributed variant (2A to 2H.1): transactional outbox and lease-based relay, Kafka, replicated reconciliation workers, a recovery sweeper, retry and parking, crash-recovery and multi-replica experiments, and a paired synchronous-versus-distributed benchmark. The default API path is still synchronous; the distributed path is opt-in. Stage 3 (product and observability) has not started. Invoices, idempotent payment
 > ingestion, exact reconciliation and a double-entry ledger are reachable over a local REST API
 > ([`docs/api/`](docs/api/README.md)). This is a synthetic-data engineering prototype, not a real-money processor, accounting product or compliance guarantee.
 > The API has no authentication and binds to `127.0.0.1` only.
@@ -12,7 +12,38 @@ balanced ledger despite duplicates, delays and worker failures.
 The full plan is in [`LedgerFlow-Blueprint.md`](LedgerFlow-Blueprint.md). Progress and recorded test
 results are in [`docs/progress.md`](docs/progress.md).
 
-## Measured performance (synchronous baseline, Stage 1H.1)
+## Measured performance: synchronous versus distributed (Stage 2H.1)
+
+Report: [`docs/benchmark-report-2h1.md`](docs/benchmark-report-2h1.md). One Apple M3 laptop (AC power) hosting the generator,
+both systems and the observers, PostgreSQL 18.7 limited to 2 CPUs / 1 GiB, one commit, one 150,000-event synthetic
+dataset, 12 interleaved headline trials (3 per system and rate) at 200 and 250 events/s. All 26 trials of the series were
+valid; the headline split is 8 sustained and 4 not sustained (validity is not capacity). Medians of 3:
+
+| | Synchronous | Distributed (1 worker) |
+|---|---|---|
+| Committed effects/s at 200 / 250 offered | 286.5 / 358.2 | 286.7 / 358.2 (effectively equal) |
+| HTTP p50 from send at 200 / 250 | 5.3 / 6.2 ms | 4.0 / 5.3 ms |
+| HTTP p99 from send at 200 / 250 | 13.7 / 23 ms | 11.7 / 63 ms (ranges overlap) |
+| Completion after acceptance | the HTTP response | median 316 to 511 ms, p99 up to 5.9 s (start-time proxy) |
+| System CPU at 200 / 250 | 0.48 / 0.69 cores | 0.90 / 1.39 cores |
+| System memory (max) | about 0.9 GiB | about 2.2 GiB |
+
+- The distributed system did **not** outperform the synchronous one at these rates: committed throughput was effectively
+  equal, the median acknowledgement was lower at 200/s only, and it used about twice the CPU, 2.4 times the memory and
+  1.7 times the database block writes. Most of the extra CPU is in PostgreSQL.
+- At 300/s the 2-CPU database was the shared limit. Two or three worker replicas kept the backlog bounded; one
+  replica was inconsistent and four diverged in the one trial run. More replicas did not raise capacity beyond the database.
+- Across the 26 trials: 3,486,000 event deliveries and 4,993,468 financial effects (53,267 expected conflicts), with zero
+  unexpected failures, mismatches or financial validation findings. These are totals over repeated synthetic workloads in
+  26 separate disposable databases.
+
+Limitations: one host and one 2-CPU database; 3 trials per cell; **maximum capacity of neither system was measured**
+(the 300/s "not sustained" boundary comes from warm-up shedding and generator limits); completion latency is a
+transaction-start proxy, not commit latency; in-window stalls in the distributed trials are unexplained; a single RF 1
+broker; no fault injection in these trials. Stage 4 follow-ups: tenant-qualified allocation trigger queries, profiling the
+PostgreSQL write overhead, relay batching and concurrency tuning.
+
+## Measured performance (synchronous baseline, Stage 1H.1; historical reference)
 
 On one Apple M3 laptop (AC power) hosting the load generator, the API and PostgreSQL 18.7 (container limited to
 2 CPUs / 1 GiB, durability defaults on), with 92,500 synthetic events, a 60 s warm-up, a 300 s window and three trials
@@ -107,7 +138,7 @@ To discard only Kafka's data, stop Kafka and run `docker volume rm ledgerflow-ka
 | `worker/` | Stage 2B: the outbox relay (`OutboxPublisher`, `OutboxRelay`): leases outbox rows, publishes them to Kafka at least once ([runbook](docs/runbooks/outbox-relay.md)). Stage 2C.0: the reconciliation worker (`ReconciliationWorker`): consumes both topics with manual acknowledgment, verifies each notification against PostgreSQL, reconciles through the existing services, quarantines invalid records ([runbook](docs/runbooks/reconciliation-worker.md)). Stage 2C.1: the recovery sweeper (`RecoverySweeper`): scheduled, bounded, fair passes that reconcile pending work straight from PostgreSQL, without Kafka ([runbook](docs/runbooks/recovery-sweeper.md)). Stage 2E.1: the parked-notification recovery worker (`RecoveryWorker`) and its local operator command (`RecoveryAdmin`): leased retries of parked notifications from their stored bytes, one item at a time, bounded per round, ending recovered or in manual review ([runbook](docs/runbooks/recovery-worker.md)). Stage 2F: crash-recovery experiments with real process kills at each crash window, a broker restart and a database outage (test sources only; [runbook](docs/runbooks/crash-recovery.md), ADR-0021). Stage 2G: 1 to 4 independent worker processes in one consumer group, takeover of a killed replica's partitions and a replacement, with capacity limits documented (test sources only; [runbook](docs/runbooks/replica-scaling.md), ADR-0022). |
 | `api/` | Spring Boot 4 HTTP service: `/v1` REST API ([OpenAPI](docs/api/openapi.yaml)), `/actuator/health`, `/actuator/prometheus`. |
 | `ledgersim/` | Python standard-library dataset generator and replay CLI: deterministic synthetic workloads with independent ground truth ([README](ledgersim/README.md)). |
-| `benchmarks/` | LedgerBench: open-loop benchmark harness and the 1H.1 trial runner ([README](benchmarks/README.md), [method](docs/benchmarking.md)). |
+| `benchmarks/` | LedgerBench: open-loop benchmark harness, the 1H.1 and 2H.1 trial runners ([README](benchmarks/README.md), [method](docs/benchmarking.md)). |
 | `infra/` | Docker Compose for local infrastructure. |
 | `docs/` | Architecture, ADRs, progress log. |
 

@@ -1,6 +1,69 @@
 # LedgerFlow progress log
 
-## Stage 2: distributed workers (started 2026-12-19)
+## Stage 2: distributed workers (started 2026-12-19), complete (2026-12-21)
+
+### 2H.1: paired synchronous-versus-distributed benchmark series (2026-12-21), conditionally approved; conditions applied
+
+Run from approved commit `c801730` (clean tree for every trial). Conditionally approved on 2026-12-21; the review's
+conditions are applied below and the stage is committed locally (not pushed). **Stage 2 is complete.** Report: [`benchmark-report-2h1.md`](benchmark-report-2h1.md). Raw results (26) and
+runner logs: `docs/benchmark-results/2h1/`. Protocol: [`benchmark-protocol-2h1.md`](benchmark-protocol-2h1.md),
+decision record [ADR-0023](decisions/0023-paired-synchronous-distributed-benchmark.md).
+
+No production code, SQL, migration, database setting, live resource or benchmark methodology was changed. The live
+`ledgerflow-postgres` and the unrelated containers kept running. Preflight: AC power, Low Power Mode 0, 101 GiB free,
+clean tree, no leftovers; the whole series ran under `caffeinate -i -s -d` (plus one extra `caffeinate` I started and
+then stopped by pid).
+
+**Executed**: 26 trials, **all valid, none discarded or replaced**: 5 calibration, 12 official interleaved headline
+trials (6 pairs, all `valid pair`), 9 replica trials (1 to 4 replicas at 300/s plus a synchronous reference, with 1 and
+2 replicas repeated twice more under the protocol's repeat rule). Every integrity check of Phase E passed: cleanup
+verified, no sleep or wake event, first autoanalyze before the window, sweeper audit clean, 16 Kafka partitions
+verified, no parking, quarantine or retry. Afterwards the preflight was `ok`, with no benchmark container, volume or
+JVM left.
+
+**Review conditions applied**
+- **Aggregates**, summed over all 26 result files and independently re-derived: 3,486,000 cumulative event deliveries,
+  4,993,468 cumulative financial effects, 53,267 expected conflicts, 0 unexpected failures, 0 mismatches, 0 financial
+  validation findings. These are totals across repeated synthetic workloads and 26 separate disposable databases, not one
+  database or independent samples.
+- **Headline verdicts:** 12 valid trials, 8 sustained, 4 not sustained (3 generator behind schedule, 1 with 59 arrivals
+  shed in the warm-up). Validity (the measurement is trustworthy) is distinct from sustainable capacity.
+- **Throughput was effectively equal at the two offered rates tested**; this says nothing about equal maximum capacity,
+  which was not measured. The 300/s boundary includes warm-up shedding and generator limits.
+- **Completion and publication latency remain transaction-start proxies,** not commit latency.
+
+**What the measurements show** (medians of 3; details, ranges and limits in the report)
+- **Committed throughput: no difference.** 286.5 versus 286.7 effects/s at 200/s and 358.2 versus 358.2 at 250/s.
+- **HTTP acknowledgement:** distributed p50 lower at 200/s (3.98 versus 5.26 ms); no difference in the tail at 200/s;
+  at 250/s no p50 difference and a worse distributed tail in the medians (p99 63 versus 23 ms), with overlapping ranges.
+  In-window stalls occurred in 3 of 6 distributed headline trials and 0 of 6 synchronous ones; cause not measured.
+- **Completion** (distributed, start-time proxy): median 316 to 511 ms, p99 572 to 5,936 ms. Drain after the last
+  arrival 3.0 to 3.6 s versus 0.8 s.
+- **Cost:** about 1.9 to 2.0 times the CPU, 2.4 times the memory and 1.7 times the database block writes; effects per
+  core 318 versus 601 (200/s) and 257 versus 523 (250/s). About three quarters of the extra CPU is the database.
+- **Replicas at 300/s:** the 2-CPU database is the shared limit (2.00 and 1.95 cores in the two diverged trials). 1
+  replica gave three different outcomes in three trials; 2 replicas stayed bounded in 3 of 3 and 3 replicas in 1 of 1;
+  4 replicas diverged in 1 of 1, upstream of Kafka (the outbox). The synchronous reference held 430 effects/s on 0.76
+  database cores. No capacity ceiling was found for either system.
+
+**Deviations (none changes the methodology; section 2 of the report)**: two failed launch attempts before any trial
+(no resource created); calibration gap-fill (250/s pair, 200/s synchronous) because 300/s left no sustained lower bound;
+`R_rep` = 300; repeats of 1 and 2 replicas only, so 3 and 4 replicas have one trial each; the synchronous Phase D
+reference ran last; user desktop applications stayed open on the host.
+
+**Limitations**: one host and one 2-CPU database; 3 trials per cell; every "not sustained" shed arrival fell in the
+pre-autoanalyze warm-up (none in any window); in-window stalls unexplained; start-time latency proxies; RF 1 broker.
+
+**Stage 4 follow-ups (all retained)**
+- Tenant-qualified allocation-total trigger lookups (new append-only migration, ADR, before/after measurement); see the
+  earlier Stage 4 task in the 1H.1 entry.
+- Profile the PostgreSQL write overhead of the distributed path (about 2 times the database CPU, 1.7 times the block
+  writes).
+- Relay batching and concurrency tuning (the 4-replica backlog built up in the outbox).
+- Worker and pool sizing against the 2-CPU database; find the cause of the in-window stalls.
+
+**Not done (by instruction)**: any push, any code or SQL change, any benchmark rerun, Stage 3, any change to the live
+database.
 
 ### 2H.0: paired synchronous-versus-distributed benchmark harness (2026-12-20; review corrections 2026-12-21), accepted
 
