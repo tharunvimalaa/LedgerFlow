@@ -116,6 +116,9 @@ services:
   gateway:
     image: ledgerflow-gateway:1.30.9-local
     network_mode: "service:netns"
+    environment:
+      # Lists the same demo tenants in the console's selector as the API seeds (deploy/gateway/40-ui-config.sh).
+      LEDGERFLOW_DEMO_TENANTS: ${LEDGERFLOW_DEMO_TENANTS-demo-a,demo-b}
     depends_on:
       netns: { condition: service_started, restart: true }
     healthcheck:

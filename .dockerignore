@@ -18,3 +18,9 @@ datasets/
 **/*.pem
 **/*.key
 .mvn/wrapper/maven-wrapper.jar
+**/node_modules/
+frontend/dist/
+frontend/.playwright-browsers/
+frontend/test-results/
+frontend/playwright-report/
+frontend/e2e/

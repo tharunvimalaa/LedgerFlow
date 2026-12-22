@@ -1,6 +1,6 @@
 # LedgerFlow architecture
 
-Status: Stage 2C.0 (accepted with review corrections); 2B and 2A accepted. This describes the target shape and what exists today. The blueprint
+Status: Stage 3C (operations console) accepted after review corrections; Stage 2 and 3A to 3B accepted. This describes the target shape and what exists today. The blueprint
 (`LedgerFlow-Blueprint.md`, sections 3 to 5) is the detailed source.
 
 ## Shape: modular monolith first
@@ -34,6 +34,66 @@ flowchart TD
 
 Correctness never depends on the broker: duplicate prevention lives in PostgreSQL unique keys and
 atomic writes (outbox + idempotent consumer). Kafka delivery is at-least-once.
+
+## Stage 3C: the operations console (accepted)
+
+Decision record: [ADR-0026](decisions/0026-operations-console.md). The console is a read-only browser client of the
+existing `/v1` API. It adds no server module, no endpoint and no table; the only server-side parts are static files and
+two small gateway concerns.
+
+```
+ browser ── same origin, 127.0.0.1:${LEDGERFLOW_HTTP_PORT} ──▶ gateway (nginx)
+                                                               ├─ GET /, /invoices, /payments, /exceptions, /ledger,
+                                                               │  /operations (+ sub-paths)  → index.html (CSP nonce filled per request)
+                                                               ├─ /assets/*  (hashed, immutable)   /ui-config.json (demo tenants)
+                                                               ├─ /v1/*, health                     → api (loopback, unchanged)
+                                                               └─ everything else                   → JSON 404 (never the console)
+```
+
+**Layers inside `frontend/src`** (each depends only on those above it):
+
+| Layer | Folder | Responsibility |
+|---|---|---|
+| Pure helpers | `lib/` | exact money (`BigInt` and strings only), time formatting, id and path validation, unsafe-number detection. No React, no network. |
+| API | `api/` | `client.ts` (one `fetch` wrapper: tenant header, abort, typed `ApiError`), `types.ts` (wire shapes), `queries.ts` (one hook per endpoint, with its refresh policy). |
+| State | `state/` | tenant scope (configured list plus a validated custom id), the live-update switch (pause, idle stop), paging and URL filters. |
+| Components | `components/` | table, badge, freshness, error and evidence building blocks. |
+| Pages | `pages/` | one file per screen: Overview, Invoices, Payments, Exceptions, Ledger explorer, System operations. |
+
+**Data flow.** A page calls a hook; the hook builds a query key from the tenant, endpoint, filters and cursor, so a
+change of tenant or filter is a different cache entry and can never show another tenant's rows. Every response is
+validated at the edges that matter (amount strings are checked by `lib/money.ts` when drawn, not trusted).
+
+**Refresh policy (what updates by itself).** Everything automatic is gated by one switch (not paused, not idle for ten
+minutes, tab visible): the interval, the refresh on window focus and the refresh on network reconnect.
+
+| View | Automatic refresh | Label shown |
+|---|---|---|
+| Overview, Operations, an invoice or payment record, the first page of a list | every 10 s; after consecutive failures it doubles to 60 s and returns to 10 s after one success; a payment still `PENDING_EVALUATION` polls every 2 s for 2 minutes | "Live" |
+| A deeper list page | none | "Not refreshed automatically", with the reason |
+| A journal | none: a posted journal is immutable | "Not refreshed automatically", with the reason |
+| A timeline with one page loaded | as the first page of a list | "Live (first page)" |
+| A timeline with more pages loaded | none: an infinite query would re-read every loaded page | "N pages loaded, not refreshed automatically" |
+
+Every view has an explicit Refresh control, which works while paused. A timeline's control reads from the first page and
+drops the extra pages. Pausing stops the interval, the focus refresh and the reconnect refresh on the current view;
+navigating to another view still loads it.
+
+**Honest states.** A value is one of: a number (zero included), unavailable, not applicable, or stale (the last good data
+with its age after a failed refresh). The console shows no throughput, trend or worker-health figure, because no
+endpoint provides one, and it raises an alert only for unresolved recovery work, never for historical parked counts.
+
+**Exactness.** The API sends every amount as a decimal string. The console formats it with `BigInt` and shows the raw
+minor units beside very large figures. Evidence is free-form JSON, so any number the browser may have rounded (integers
+from 2^53, fractions) is flagged instead of shown as exact, and the "parsed JSON" view says it is not the original bytes.
+
+**Gateway.** The nginx image is built in two stages (Node builds `dist/`, nginx serves it), so a host needs only
+Docker. Static locations take GET and HEAD only. The Host, Origin and Sec-Fetch-Site rules of ADR-0024 apply to them
+unchanged. The Content-Security-Policy has no `unsafe-inline` or `unsafe-eval`; the one injected `<style>` (the dialog
+scroll lock) carries a per-request nonce that nginx writes into both the page and the header.
+
+**Tests.** Vitest (helpers, hooks, API client), strict TypeScript and lint, Playwright with axe against disposable
+synchronous and distributed stacks (`deploy/test/uitest.py`), and gateway serving checks in `deploy/test/stacktest.py`.
 
 ## Stage 2C.1: asynchronous acceptance and the recovery sweeper
 

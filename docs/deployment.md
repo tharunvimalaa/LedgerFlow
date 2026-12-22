@@ -5,6 +5,12 @@ prototype, not a production deployment: the API has no authentication and must s
 
 ## What you get
 
+The gateway also serves the operations console (Stage 3C, [ADR-0026](decisions/0026-operations-console.md)) at
+`http://127.0.0.1:18080/`, built into the same image. The demo tenant list it offers comes from
+`LEDGERFLOW_DEMO_TENANTS` (default `demo-a,demo-b`; ids that do not match the API pattern are dropped). Browser tests:
+`python3 -I deploy/test/uitest.py all` runs both modes in disposable `ledgerflow-st-ui*` projects, seeds a synthetic
+workload, checks results against SQL, and verifies that the live database container is untouched.
+
 ```
  host 127.0.0.1:${LEDGERFLOW_HTTP_PORT:-18080}
             │
@@ -101,7 +107,7 @@ gateway's address.
 - A request carrying `Origin` must be same-origin (`Origin` equal to `http://<Host>`), else 403.
 - `Sec-Fetch-Site`, when present, must be `same-origin` or `none`, else 403.
 
-curl, scripts and typed URLs send neither header and pass. The future frontend will be served from the same origin.
+curl, scripts and typed URLs send neither header and pass. The console (Stage 3C) is served from the same origin.
 
 ## Configure
 

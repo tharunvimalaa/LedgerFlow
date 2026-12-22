@@ -41,3 +41,12 @@ __pycache__/
 
 # Stage 3A stack-test reports (curated evidence goes in docs/)
 deploy/test/out/
+
+# Stage 3C frontend: installs, build output and browser-test artefacts (the lockfile IS committed)
+frontend/node_modules/
+frontend/dist/
+frontend/.playwright-browsers/
+frontend/test-results/
+frontend/playwright-report/
+frontend/.vite/
+*.tsbuildinfo

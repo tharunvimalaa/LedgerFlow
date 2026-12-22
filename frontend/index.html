@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light" />
+    <meta name="referrer" content="no-referrer" />
+    <!-- The gateway replaces the placeholder with a per-request nonce (deploy/gateway/nginx.conf) and puts the same nonce
+         in the Content-Security-Policy header, so the dialog library's scroll-lock <style> is allowed and nothing else is. -->
+    <meta name="csp-nonce" content="__CSP_NONCE__" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>LedgerFlow console</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <noscript>LedgerFlow console needs JavaScript. The API is still available at /v1/.</noscript>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

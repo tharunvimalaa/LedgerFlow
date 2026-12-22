@@ -4,7 +4,7 @@ An open-source, self-hosted financial reconciliation engine prototype. It import
 and payment events, matches transactions, explains discrepancies and keeps an auditable,
 balanced ledger despite duplicates, delays and worker failures.
 
-> **Status: Stage 1 and Stage 2 complete.** Stage 1 is the correct synchronous MVP and its baseline benchmark (1A to 1H.1). Stage 2 is the distributed variant (2A to 2H.1): transactional outbox and lease-based relay, Kafka, replicated reconciliation workers, a recovery sweeper, retry and parking, crash-recovery and multi-replica experiments, and a paired synchronous-versus-distributed benchmark. The default API path is still synchronous; the distributed path is opt-in. Stage 3 (product and observability) has not started. Invoices, idempotent payment
+> **Status: Stage 1 and Stage 2 complete.** Stage 1 is the correct synchronous MVP and its baseline benchmark (1A to 1H.1). Stage 2 is the distributed variant (2A to 2H.1): transactional outbox and lease-based relay, Kafka, replicated reconciliation workers, a recovery sweeper, retry and parking, crash-recovery and multi-replica experiments, and a paired synchronous-versus-distributed benchmark. The default API path is still synchronous; the distributed path is opt-in. Stage 3A (portable deployment), 3B (dashboard APIs) and 3C (operations console) are done; observability has not started. Invoices, idempotent payment
 > ingestion, exact reconciliation and a double-entry ledger are reachable over a local REST API
 > ([`docs/api/`](docs/api/README.md)). This is a synthetic-data engineering prototype, not a real-money processor, accounting product or compliance guarantee.
 > The API has no authentication and binds to `127.0.0.1` only.
@@ -159,7 +159,7 @@ To discard only Kafka's data, stop Kafka and run `docker volume rm ledgerflow-ka
 | `infra/` | Docker Compose for local infrastructure. |
 | `docs/` | Architecture, ADRs, progress log. |
 
-`frontend/` is added in the stage that needs it.
+`frontend/` (Stage 3C) is the operations console: React, TypeScript, Vite and Tailwind, built into the gateway image and served on the same loopback port (`http://127.0.0.1:18080/`). It is read-only, shows money exactly and is not an authenticated product. See [ADR-0026](docs/decisions/0026-operations-console.md). Run `cd frontend && npm ci && npm run typecheck && npm run lint && npm test && npm run build`; the browser tests are `python3 -I deploy/test/uitest.py all` (disposable stacks, needs Docker).
 
 ## Pinned versions
 

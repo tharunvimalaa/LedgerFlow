@@ -2,9 +2,69 @@
 
 ## Stage 3: product and observability (started 2026-12-21)
 
+### Stage 3C: operations console (2026-12-23; review corrections 2026-12-24), accepted
+Decision record: [ADR-0026](decisions/0026-operations-console.md) (accepted). Architecture:
+[`architecture.md`](architecture.md#stage-3c-the-operations-console-accepted). Committed locally, not pushed. The live
+database (`ledgerflow-postgres`) was not touched: every browser and stack test ran in disposable `ledgerflow-st-*`
+projects, and each run verified the live container unchanged and no leftover container, network or volume. No backend
+code changed, so `./mvnw verify` was not rerun.
+
+#### Verification (after the review corrections)
+| Check | Result |
+|---|---|
+| `tsc -b` (strict) and `eslint .` | clean |
+| Vitest | 29 passed (7 files: money, time, ids, API client, paging, refresh policy and backoff, unsafe numbers) |
+| Production build | 453 kB JS (139 kB gzip), 25 kB CSS |
+| Reproducible image | two `--no-cache` builds gave identical asset hashes (checked before the review corrections; the build recipe did not change) |
+| Browser suite, synchronous stack | 67 passed, 0 failed, 0 flaky, 3 skipped (the skips are the distributed-only tests) |
+| Browser suite, distributed stack | 68 passed, 0 failed, 0 flaky, 2 skipped (the skips are the synchronous-only tests), including the worker stop and start drain test |
+| `stacktest.py all` | exit 0, 198 checks ok, no failure. It ran before the final reference-column CSS change; the gateway configuration and image recipe were not touched by that change, only the built assets |
+| axe (WCAG 2 A/AA) | no violations on 9 screens, desktop and mobile |
+
+The browser suite covers exact large amounts (up to 2^63-1 and 2^53+1), tenant isolation, filter and tenant changes
+resetting pagination, journal drill-down through real timelines, empty, error, outage and stale states, polling that
+never overlaps, pause, and asynchronous reconciliation. Expected figures come from SQL, not from the API.
+
+#### Review corrections (conditional approval, 2026-12-24)
+| # | Correction | What changed | Test |
+|---|---|---|---|
+| 1 | Freshness labels and pause | A view that does not refresh itself (a deeper list page, a journal) says "Not refreshed automatically" and why, never "Live". Pausing stops the interval, the window-focus refresh and the reconnect refresh. Every view has a Refresh button that works while paused. Journals and delivery lookups no longer refetch on focus. | `queries.test.tsx` (pause gates all three); e2e: paused page fires no request on visibility, focus, offline or online, and Refresh still fetches once; deep page and journal labels, no polling |
+| 2 | Timeline polling | A timeline refreshes by itself only while one page is loaded (an infinite query re-reads every loaded page). With more pages loaded, automatic refresh is off, the header says so, and "Refresh from start" re-reads page one and drops the rest. The misleading comment in `queries.ts` is corrected. | e2e with two staged pages: no request after 13 s and a focus event; the refresh reads the first page only |
+| 3 | Backoff | Consecutive failures, counted from the last success, not the lifetime `errorUpdateCount`. A success restores 10 s. Found while testing: a retry of a query that never had data reports `pending`, and the counter must not treat that as recovery. | `queries.test.tsx`: fail, fail, succeed (10 s), fail (20 s again), and the pending case |
+| 4 | Evidence accuracy | "Show raw JSON" is now "Show parsed JSON" with a note that it is not the original bytes. Any number from 2^53, any fraction and any `*_minor` that arrives as a number is flagged in red, in the tree and in a summary. Lossless raw text was not attempted (it needs a custom JSON reader; amounts are strings). | `unsafe-numbers.test.ts`; e2e splices a literal 9007199254740993 into the response |
+| 5 | Reference columns | A typical `source/reference` stays on one line in desktop tables; only a pair over 40 characters wraps, in a 36-character cell. Wrapping uses `break-word`, which does not shrink the column, so the table scrolls horizontally instead of squeezing a reference into `PAY-` / `A-0001`. Mobile cards still break anywhere. | screenshots; mobile overflow, card and touch-target tests unchanged and passing |
+| 6 | Documentation | Failed-run cause recorded as unconfirmed (below). `architecture.md` has the console architecture. Screenshot inventory corrected (below). | n/a |
+| 7 | Screenshots | JPEG at quality 80, long lists cut after the first screens, distributed mode keeps only four representative screens. 19 MB became 4.9 MB. The oversized-money fixtures stay in the tests; realistic business-looking data for presentation screenshots is deferred to Stage 3E. | n/a |
+
+#### The failed distributed run: cause unconfirmed
+During the first full verification, a combined `all` run took 30 minutes and failed 6 distributed tests (timeouts, and
+one `docker` call that timed out). The laptop was on battery power at the time. Battery power or a host stall are
+plausible explanations; **neither was established**, and no code cause was found. The same distributed suite, rerun
+alone on AC power, passed 65 of 65 in 2.4 minutes, and the suites have since passed on every run (two more full runs).
+I changed nothing in response to that failure, so this is not a fix. If it recurs, the first step is to capture
+`docker` and host timings during the run.
+
+#### Screenshot inventory (corrected)
+`docs/ui-screenshots/sync/`: 10 desktop and 10 mobile JPEGs (overview, invoices, invoice detail, payments, payment
+detail, exceptions with evidence, ledger home, ledger record, journal, operations). `docs/ui-screenshots/distributed/`:
+4 desktop and 4 mobile JPEGs (overview, payment detail, exceptions, operations). An earlier note called the
+distributed set desktop-only and listed 8 files; that was wrong. The data is the synthetic test workload, including
+amounts up to 2^63-1, so the pictures are for review, not presentation.
+
+Defects the tests found and fixed along the way: the dialog scroll lock violated the CSP (fixed with a per-request
+nonce instead of `unsafe-inline`); returning to earlier filters resurrected a stale cursor (paging state is now reset,
+with a regression test); unlabelled scrollable tables were not keyboard reachable; links inside text relied on colour
+alone; dialog focus did not return to its button; mobile journal and evidence tables were clipped.
+
+Known limitations: the tenant list comes from configuration (no tenant endpoint); search is exact match only; there is
+no journal list; no time series, throughput or worker-health figures (the API has none); evidence numbers from 2^53 are
+flagged, not recovered (the original digits are lost once the browser parses them); percent bars are floored display
+proportions; a timeline with several pages is refreshed only on request; the Vite dev proxy has no CSP; Chromium only,
+verified on arm64 macOS; selection of a tenant is scope, not authentication.
+
 ### Stage 3B: dashboard backend and product-facing API readiness (2026-12-22; review corrections 2026-12-23), accepted
 Decision record: [ADR-0025](decisions/0025-dashboard-read-model-and-processing-status.md). API guide:
-[`api/README.md`](api/README.md). Nothing committed or pushed; the frontend is not started. The live database was not
+[`api/README.md`](api/README.md). Nothing committed or pushed; the frontend was not started in this stage (see Stage 3C). The live database was not
 touched (no migration was added; V8 to V10 were not applied to it; all checks ran on disposable Testcontainers
 databases).
 

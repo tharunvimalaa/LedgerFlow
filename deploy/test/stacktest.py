@@ -380,6 +380,73 @@ def check_browser_hardening(stack, scenario):
     evidence(scenario, "browser_hardening", results)
 
 
+def check_console_serving(stack, scenario):
+    """Stage 3C (ADR-0026): the gateway serves the operations console from the same origin and keeps every earlier rule.
+    The console is answered only for its own routes; unknown and restricted paths stay 404 (never the console), the
+    Host/Origin rules apply to the console too, and the security headers are present."""
+    def full(method, path, headers=None):
+        conn = http.client.HTTPConnection("127.0.0.1", stack.port, timeout=10)
+        try:
+            h = {"Host": "127.0.0.1:%d" % stack.port}
+            h.update(headers or {})
+            conn.request(method, path, headers=h)
+            r = conn.getresponse()
+            return r.status, {k.lower(): v for k, v in r.getheaders()}, r.read().decode(errors="replace")
+        finally:
+            conn.close()
+
+    results = {}
+    for path in ("/", "/invoices", "/payments/019b4a52-3c1e-7d2a-8f10-5a6b7c8d9e01", "/exceptions", "/ledger",
+                 "/ledger/journals/019b4a52-3c1f-7b35-8a46-7d8e9fa0b013", "/operations", "/index.html"):
+        status, headers, body = full("GET", path)
+        results[path] = status
+        check(status == 200 and "text/html" in headers.get("content-type", "") and "<div id=\"root\">" in body,
+              "console route %s served as HTML" % path, (status, headers.get("content-type")))
+    status, headers, body = full("GET", "/")
+    nonce = re.search(r'name="csp-nonce" content="([0-9a-f]{32})"', body)
+    check(nonce is not None and "'nonce-%s'" % nonce.group(1) in headers.get("content-security-policy", ""),
+          "index.html carries a per-request nonce that matches the Content-Security-Policy header")
+    _, _, body2 = full("GET", "/")
+    nonce2 = re.search(r'name="csp-nonce" content="([0-9a-f]{32})"', body2)
+    check(nonce2 is not None and nonce2.group(1) != nonce.group(1), "the nonce differs on every request")
+    csp = headers.get("content-security-policy", "")
+    for needle in ("default-src 'none'", "script-src 'self'", "connect-src 'self'", "frame-ancestors 'none'"):
+        check(needle in csp, "CSP contains %s" % needle)
+    check("unsafe-inline" not in csp and "unsafe-eval" not in csp, "CSP allows no unsafe-inline or unsafe-eval")
+    check(headers.get("x-content-type-options") == "nosniff" and headers.get("x-frame-options") == "DENY"
+          and headers.get("referrer-policy") == "no-referrer" and headers.get("cache-control") == "no-store",
+          "nosniff, X-Frame-Options, Referrer-Policy and no-store on the entry document")
+    asset = re.search(r'src="(/assets/[^"]+\.js)"', body)
+    status, headers, _ = full("GET", asset.group(1))
+    check(status == 200 and "javascript" in headers.get("content-type", "") and "immutable" in headers.get("cache-control", ""),
+          "hashed asset served with an immutable cache policy", (status, headers.get("content-type")))
+    status, _, body = full("GET", "/ui-config.json")
+    check(status == 200 and json.loads(body) == {"demo_tenants": ["demo-a", "demo-b"]},
+          "/ui-config.json lists the configured demo tenants", body)
+    # Never the console for anything else
+    for path in ("/actuator/prometheus", "/actuator/env", "/actuator/health-not", "/nope", "/assets/missing.js",
+                 "/payments.json", "/invoices/../actuator/env", "/v1/unknown", "/.git/config", "/favicon.ico"):
+        status, headers, body = full("GET", path)
+        results[path] = status
+        check(status == 404 and "text/html" not in headers.get("content-type", "") and "id=\"root\"" not in body,
+              "%s is 404 and not the console" % path, (status, headers.get("content-type")))
+    # Read-only: no writes to console routes
+    for method in ("POST", "PUT", "DELETE"):
+        status, _, _ = full(method, "/invoices")
+        results["%s /invoices" % method] = status
+        check(status in (403, 405), "%s on a console route refused" % method, status)
+    # Host and Origin rules apply to the console too
+    for what, headers_in, want in (("foreign Host (DNS rebinding)", {"Host": "rebind.example:%d" % stack.port}, 421),
+                                   ("cross-origin Origin", {"Origin": "http://evil.example"}, 403),
+                                   ("cross-site", {"Sec-Fetch-Site": "cross-site"}, 403),
+                                   ("same-origin browser load", {"Origin": "http://127.0.0.1:%d" % stack.port,
+                                                                  "Sec-Fetch-Site": "same-origin"}, 200)):
+        status, _, _ = full("GET", "/", headers_in)
+        results["console / " + what] = status
+        check(status == want, "console root: %s -> %d" % (what, want), status)
+    evidence(scenario, "console_serving", results)
+
+
 def await_health(stack, limit=90):
     t0 = time.monotonic()
     while time.monotonic() - t0 < limit:
@@ -745,6 +812,7 @@ def scenario_sync(keep):
         check_exposure(stack, sc)
         check_java_options(stack, sc, java_opts)
         check_browser_hardening(stack, sc)
+        check_console_serving(stack, sc)
         check_guards(stack, sc)
         check_migration_history(stack, sc)
         status, body = stack.http("GET", "/v1/dashboard/summary", tenant="demo-a")
