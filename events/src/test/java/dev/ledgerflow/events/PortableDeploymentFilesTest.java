@@ -181,4 +181,26 @@ class PortableDeploymentFilesTest {
                     .doesNotContain("ledgerflow-kafkadata");
         }
     }
+
+    @Test
+    void monitoringIsAnOptionalOverlayThatPublishesOnlyGrafanaOnLoopbackAndPinsItsImages() throws IOException {
+        // Stage 3D.1 (ADR-0028): the base files know nothing of monitoring; the overlay adds exactly two services.
+        for (String file : new String[] {"compose.yaml", "compose.distributed.yaml"}) {
+            String code = read("deploy", file).replaceAll("(?m)^\\s*#.*$", "").replace("/actuator/prometheus", "");
+            assertThat(code).as(file).doesNotContainIgnoringCase("grafana").doesNotContainIgnoringCase("prometheus");
+        }
+        String overlay = read("deploy", "compose.monitoring.yaml").replaceAll("(?m)^\\s*#.*$", "");
+        assertThat(overlay).contains("image: prom/prometheus:v").contains("image: grafana/grafana:");
+        assertThat(overlay).doesNotContain(":latest");
+        assertThat(publishedPorts(overlay)).containsExactly("127.0.0.1:${LEDGERFLOW_GRAFANA_PORT:-13000}:3000");
+        assertThat(serviceBlock(overlay, "prometheus")).doesNotContain("ports:").contains("networks: [backend]");
+        assertThat(overlay).doesNotContain("container_name:").doesNotContain("admin-api").doesNotContain("web.enable-lifecycle");
+        Matcher volumes = Pattern.compile("(?ms)^volumes:\\n(.*)\\z").matcher(overlay);
+        assertThat(volumes.find()).isTrue();
+        assertThat(volumes.group(1)).doesNotContain("name:");
+        // Dashboards, data source and rules are read-only mounts.
+        assertThat(overlay).contains("/etc/grafana/provisioning:ro").contains("/var/lib/grafana/dashboards:ro")
+                .contains("/etc/prometheus/rules:ro");
+        assertThat(overlay).contains("GF_AUTH_ANONYMOUS_ENABLED: \"false\"");
+    }
 }

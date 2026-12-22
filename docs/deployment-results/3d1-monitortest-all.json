@@ -1,0 +1,331 @@
+{
+  "evidence": {
+    "monitoring-distributed": {
+      "clean_start_seconds": 19.8,
+      "counter_reset": {
+        "increase_series_min": 0.0,
+        "raw_sum_after": 8.0,
+        "raw_sum_before": 19.0
+      },
+      "database_guards": {
+        "application_session": {
+          "can_disable_triggers_on_payments": false,
+          "current_user": "ledgerflow_runtime",
+          "default_transaction_read_only": "off",
+          "fsync": "on",
+          "full_page_writes": "on",
+          "is_superuser": "off",
+          "session_replication_role": "origin",
+          "synchronous_commit": "on"
+        },
+        "applied_migrations": 10,
+        "data_checksums": "on",
+        "failed_migrations": 0,
+        "fsync": "on",
+        "full_page_writes": "on",
+        "runtime_forbidden_privileges": [],
+        "runtime_owned_relations": 0,
+        "synchronous_commit": "on",
+        "triggers": 54
+      },
+      "drained_seconds_after_kafka": 0.1,
+      "drained_seconds_m1": 1.3,
+      "drained_seconds_m2": 1.3,
+      "grafana": {
+        "dashboards": [
+          "ledgerflow-api",
+          "ledgerflow-overview",
+          "ledgerflow-workers"
+        ]
+      },
+      "kafka_outage": {
+        "alert_states": [
+          "pending"
+        ],
+        "offset_distance_values": [
+          "NaN",
+          "NaN"
+        ]
+      },
+      "ledger_audit_after_monitoring": {
+        "compensations_not_exact_inverse": 0,
+        "cross_tenant_allocations": 0,
+        "cross_tenant_lines": 0,
+        "duplicate_operation_keys": 0,
+        "invoice_allocation_drift": 0,
+        "journals_with_fewer_than_two_lines": 0,
+        "non_contiguous_line_numbers": 0,
+        "over_allocated_invoices": 0,
+        "over_applied_payments": 0,
+        "payment_allocation_drift": 0,
+        "seal_metadata_mismatch": 0,
+        "tenant_trial_balance_off": 0,
+        "unbalanced_journals": 0,
+        "unsealed_journals": 0
+      },
+      "metric_names_missing": [],
+      "metrics_vs_sql": {
+        "effects": {
+          "allocation": 8.0,
+          "invoice_issued": 9.0,
+          "payment_received": 9.0
+        },
+        "expected": {
+          "allocations": 8,
+          "invoices": 9,
+          "payments": 9
+        },
+        "markers_sql": 19,
+        "notifications_completed": 19.0
+      },
+      "panel_queries_distributed": {
+        "executed": 61,
+        "no_series": [
+          "overview.json / Active alerts"
+        ]
+      },
+      "project": {
+        "grafana_port": 20688,
+        "http_port": 25470,
+        "name": "ledgerflow-st-mondist-dc763a"
+      },
+      "rules": 31,
+      "targets": {
+        "api": 1,
+        "kafka-lag-monitor": 1,
+        "outbox-relay": 1,
+        "prometheus": 1,
+        "reconciliation-worker": 2,
+        "recovery-sweeper": 1,
+        "recovery-worker": 1
+      },
+      "workload_m1": {
+        "expected": {
+          "allocations": 8,
+          "invoices": 9,
+          "payments": 9
+        },
+        "got": {
+          "allocations": 8,
+          "cross_tenant_invoice_allocated": 0,
+          "cross_tenant_payment_state": "AWAITING_INVOICE",
+          "invoices": 9,
+          "payments": 9,
+          "reconciled": 8
+        }
+      },
+      "workload_m2": {
+        "expected": {
+          "allocations": 6,
+          "invoices": 7,
+          "payments": 7
+        },
+        "got": {
+          "allocations": 6,
+          "cross_tenant_invoice_allocated": 0,
+          "cross_tenant_payment_state": "AWAITING_INVOICE",
+          "invoices": 7,
+          "payments": 7,
+          "reconciled": 6
+        }
+      }
+    },
+    "monitoring-sync": {
+      "clean_start_seconds": 15.1,
+      "effects_vs_sql": {
+        "allocation_metric": 8.0,
+        "allocations_sql": 8,
+        "invoice_issued_metric": 9.0,
+        "invoices_sql": 9
+      },
+      "grafana": {
+        "dashboards": [
+          "ledgerflow-api",
+          "ledgerflow-overview",
+          "ledgerflow-workers"
+        ]
+      },
+      "ledger_audit_after_monitoring": {
+        "compensations_not_exact_inverse": 0,
+        "cross_tenant_allocations": 0,
+        "cross_tenant_lines": 0,
+        "duplicate_operation_keys": 0,
+        "invoice_allocation_drift": 0,
+        "journals_with_fewer_than_two_lines": 0,
+        "non_contiguous_line_numbers": 0,
+        "over_allocated_invoices": 0,
+        "over_applied_payments": 0,
+        "payment_allocation_drift": 0,
+        "seal_metadata_mismatch": 0,
+        "tenant_trial_balance_off": 0,
+        "unbalanced_journals": 0,
+        "unsealed_journals": 0
+      },
+      "panel_queries_sync": {
+        "executed": 61,
+        "no_series": [
+          "overview.json / Workers reporting",
+          "overview.json / Workers not live",
+          "overview.json / Workers not ready",
+          "overview.json / Active alerts",
+          "overview.json / Workers: live",
+          "overview.json / Workers: ready",
+          "overview.json / Notifications completed per second (workers)",
+          "overview.json / Kafka offset distance by topic (backlog proxy)",
+          "overview.json / Offsets trusted?",
+          "overview.json / Kafka observation",
+          "workers.json / Dependencies: postgres / kafka",
+          "workers.json / Loop heartbeat age (seconds)",
+          "workers.json / Dependency probe duration, p95",
+          "workers.json / Database pool utilisation (0 to 1)",
+          "workers.json / Database pool: threads waiting for a connection",
+          "workers.json / Rows per second by result",
+          "workers.json / Round duration, p95 (by outcome)",
+          "workers.json / Failed rounds (increase over 5m)",
+          "workers.json / Notifications per second by result",
+          "workers.json / Handler duration, p95 (by result)",
+          "workers.json / Handler failures (increase over 5m)",
+          "workers.json / Partitions owned per replica",
+          "workers.json / Polls and backpressure (per second)",
+          "workers.json / Polls and backpressure (per second)",
+          "workers.json / Offset commits per second",
+          "workers.json / Sweep passes per second by outcome",
+          "workers.json / Payments per second handled by sweeps",
+          "workers.json / Last sweep stopped with work left?",
+          "workers.json / Parked notifications handled by recovery (increase over 15m)",
+          "workers.json / Observation duration, p95",
+          "workers.json / Observation age (seconds)"
+        ]
+      },
+      "project": {
+        "grafana_port": 25174,
+        "http_port": 29353,
+        "name": "ledgerflow-st-monsync-e340f3"
+      },
+      "rules": 12,
+      "targets": {
+        "api": 1,
+        "prometheus": 1
+      },
+      "workload_m1": {
+        "expected": {
+          "allocations": 8,
+          "invoices": 9,
+          "payments": 9
+        },
+        "got": {
+          "allocations": 8,
+          "cross_tenant_invoice_allocated": 0,
+          "cross_tenant_payment_state": "AWAITING_INVOICE",
+          "invoices": 9,
+          "payments": 9,
+          "reconciled": 8
+        }
+      }
+    },
+    "static": {
+      "metrics_used": [
+        "ledgerflow_api_acknowledgements_total",
+        "ledgerflow_consumer_commits_total",
+        "ledgerflow_consumer_crashes_total",
+        "ledgerflow_consumer_partitions_assigned",
+        "ledgerflow_consumer_paused_polls_total",
+        "ledgerflow_consumer_polls_total",
+        "ledgerflow_consumer_topic_identity_total",
+        "ledgerflow_db_pool_connections",
+        "ledgerflow_db_pool_utilization_ratio",
+        "ledgerflow_dependency_probe_seconds_bucket",
+        "ledgerflow_dependency_up",
+        "ledgerflow_financial_effects_committed_total",
+        "ledgerflow_health_live",
+        "ledgerflow_health_ready",
+        "ledgerflow_kafka_consumer_offset_distance",
+        "ledgerflow_kafka_lag_observation_age_seconds",
+        "ledgerflow_kafka_lag_observation_seconds_bucket",
+        "ledgerflow_kafka_lag_observation_up",
+        "ledgerflow_kafka_partitions_halted",
+        "ledgerflow_kafka_partitions_unverified",
+        "ledgerflow_loop_heartbeat_age_seconds",
+        "ledgerflow_notification_failures_total",
+        "ledgerflow_notification_processing_seconds_bucket",
+        "ledgerflow_notifications_total",
+        "ledgerflow_outbox_oldest_due_seconds",
+        "ledgerflow_outbox_pending_capped",
+        "ledgerflow_outbox_pending_rows",
+        "ledgerflow_outbox_round_failures_total",
+        "ledgerflow_outbox_round_seconds_bucket",
+        "ledgerflow_outbox_rows_total",
+        "ledgerflow_pipeline_observation_age_seconds",
+        "ledgerflow_pipeline_observation_up",
+        "ledgerflow_recovery_items_total",
+        "ledgerflow_recovery_state_capped",
+        "ledgerflow_recovery_state_rows",
+        "ledgerflow_sweeper_last_pass_more_work",
+        "ledgerflow_sweeper_passes_total",
+        "ledgerflow_sweeper_payments_total"
+      ],
+      "services": {
+        "base": [
+          "api",
+          "gateway",
+          "migrate",
+          "netns",
+          "postgres"
+        ],
+        "with_monitoring": [
+          "api",
+          "gateway",
+          "grafana",
+          "migrate",
+          "netns",
+          "postgres",
+          "prometheus"
+        ]
+      }
+    }
+  },
+  "images": {
+    "grafana/grafana:12.1.1": "grafana/grafana@sha256:a1701c2180249361737a99a01bc770db39381640e4d631825d38ff4535efa47d arm64",
+    "prom/prometheus:v3.5.0": "prom/prometheus@sha256:63805ebb8d2b3920190daf1cb14a60871b16fd38bed42b857a3182bc621f4996 arm64"
+  },
+  "leftover_test_resources": {
+    "containers": [],
+    "networks": [],
+    "volumes": []
+  },
+  "live_database_after": {
+    "id": "c5ff28b324b9",
+    "ports": {
+      "5432/tcp": [
+        {
+          "HostIp": "127.0.0.1",
+          "HostPort": "15432"
+        }
+      ]
+    },
+    "present": true,
+    "restarts": "0",
+    "started_at": "2026-12-22T00:31:09.598893505Z"
+  },
+  "live_database_before": {
+    "id": "c5ff28b324b9",
+    "ports": {
+      "5432/tcp": [
+        {
+          "HostIp": "127.0.0.1",
+          "HostPort": "15432"
+        }
+      ]
+    },
+    "present": true,
+    "restarts": "0",
+    "started_at": "2026-12-22T00:31:09.598893505Z"
+  },
+  "live_database_untouched": true,
+  "scenarios": {
+    "distributed": "PASS",
+    "static": "PASS",
+    "sync": "PASS"
+  },
+  "started": "2026-12-22T11:18:35Z"
+}

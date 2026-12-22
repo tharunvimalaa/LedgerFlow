@@ -1,0 +1,35 @@
+# LedgerFlow monitoring for the distributed stack (Stage 3D.1, ADR-0028): the API plus every worker role. Use with
+# compose.monitoring.yaml and compose.monitoring-distributed.yaml.
+#
+# Workers are found by Docker DNS: a service name resolves to the address of EVERY replica, so scaling the
+# reconciliation workers needs no change here. A replica that restarts gets a new address, hence a new `instance`
+# series; counters are always read through rate()/increase() and aggregated, never summed raw.
+global:
+  scrape_interval: 15s
+  scrape_timeout: 10s
+  evaluation_interval: 15s
+
+rule_files:
+  - /etc/prometheus/rules/api.yml
+  - /etc/prometheus/rules/pipeline.yml
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["127.0.0.1:9090"]
+
+  - job_name: api
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["netns:9091"]
+
+  - job_name: outbox-relay
+    dns_sd_configs: [{ names: ["outbox-relay"], type: A, port: 9400, refresh_interval: 15s }]
+  - job_name: reconciliation-worker
+    dns_sd_configs: [{ names: ["reconciliation-worker"], type: A, port: 9400, refresh_interval: 15s }]
+  - job_name: recovery-sweeper
+    dns_sd_configs: [{ names: ["recovery-sweeper"], type: A, port: 9400, refresh_interval: 15s }]
+  - job_name: recovery-worker
+    dns_sd_configs: [{ names: ["recovery-worker"], type: A, port: 9400, refresh_interval: 15s }]
+  - job_name: kafka-lag-monitor
+    dns_sd_configs: [{ names: ["kafka-lag-monitor"], type: A, port: 9400, refresh_interval: 15s }]

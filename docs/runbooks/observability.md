@@ -36,6 +36,8 @@ The public check that must stay true: `curl -s -o /dev/null -w '%{http_code}' ht
 
 A counter that drops to 0 is a restart of that process. Counters can also miss an effect committed just before a crash; the database is the record.
 
+Prometheus, Grafana and the alert rules that read these signals are in [`monitoring.md`](../monitoring.md) and [`monitoring.md` (runbook)](monitoring.md).
+
 ## Settings
 | Variable | Default | Meaning |
 |---|---|---|

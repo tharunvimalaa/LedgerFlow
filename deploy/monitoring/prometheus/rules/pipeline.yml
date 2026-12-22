@@ -1,0 +1,157 @@
+# Alert rules for the distributed pipeline (Stage 3D.1, ADR-0028): relay, reconciliation workers, sweeper, recovery
+# worker and the Kafka offset-distance exporter. Loaded only by prometheus.distributed.yml. Read the notes at the top of
+# api.yml first: unknown is not zero, counters reset, capped counts are floors.
+groups:
+  - name: ledgerflow-workers
+    rules:
+      - alert: WorkerTargetDown
+        expr: up{job=~"outbox-relay|reconciliation-worker|recovery-sweeper|recovery-worker|kafka-lag-monitor"} == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.job }} {{ $labels.instance }} cannot be scraped"
+          description: "Its figures are unknown (not zero) while this fires. The process may be down or its ops endpoint unreachable."
+          runbook: "docs/runbooks/monitoring.md#target-down"
+
+      - alert: WorkerRoleMissing
+        expr: |
+          (
+              label_replace(vector(1), "job", "outbox-relay", "", "")
+           or label_replace(vector(1), "job", "reconciliation-worker", "", "")
+           or label_replace(vector(1), "job", "recovery-sweeper", "", "")
+           or label_replace(vector(1), "job", "recovery-worker", "", "")
+           or label_replace(vector(1), "job", "kafka-lag-monitor", "", "")
+          ) unless on (job) up{job=~"outbox-relay|reconciliation-worker|recovery-sweeper|recovery-worker|kafka-lag-monitor"}
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "No {{ $labels.job }} target is discovered"
+          description: "A distributed stack expects at least one of every worker role. A role with no target has no `up` series, so WorkerTargetDown cannot see it; this rule can."
+
+      - alert: WorkerNotLive
+        expr: ledgerflow_health_live == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.component }} {{ $labels.instance }} is not making progress"
+          description: "A loop stopped beating or a required thread died: it should be restarted. Docker does not do this for an unhealthy container."
+
+      - alert: WorkerNotReady
+        expr: ledgerflow_health_ready == 0
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.component }} {{ $labels.instance }} is live but not ready"
+          description: "Usually a dependency is down, unobserved or stale (see the dependency alerts). It is retrying; do not restart it for this."
+
+      - alert: DependencyDown
+        expr: ledgerflow_dependency_up == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.component }} {{ $labels.instance }} cannot reach {{ $labels.dependency }}"
+
+      - alert: DependencyUnobserved
+        expr: ledgerflow_dependency_up != ledgerflow_dependency_up
+        for: 3m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.component }} {{ $labels.instance }} has no recent observation of {{ $labels.dependency }}"
+          description: "NaN: never observed since start, or the probe is stale or hung. That is not the same as up, and not the same as down."
+
+      - alert: WorkerDbPoolSaturated
+        expr: ledgerflow_db_pool_utilization_ratio > 0.9 and on (instance) ledgerflow_db_pool_connections{state="waiting"} > 0
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.component }} {{ $labels.instance }}: database pool saturated, callers are waiting"
+
+      - alert: OutboxRelayRoundFailures
+        expr: increase(ledgerflow_outbox_round_failures_total[10m]) > 0
+        labels: { severity: warning, component: outbox-relay }
+        annotations:
+          summary: "The outbox relay's claim is failing (database unreachable or similar)"
+
+      - alert: OutboxRowsUnrecorded
+        expr: increase(ledgerflow_outbox_rows_total{result="unrecorded"}[10m]) > 0
+        labels: { severity: warning, component: outbox-relay }
+        annotations:
+          summary: "Published rows could not be recorded as published"
+          description: "They stay leased and will be published again, so a duplicate notification is possible (never a loss). Consumers are idempotent."
+
+      - alert: NotificationHandlerFailures
+        expr: increase(ledgerflow_notification_failures_total[10m]) > 0
+        labels: { severity: warning, component: reconciliation-worker }
+        annotations:
+          summary: "A reconciliation worker's handler threw: the notification is retried, not acknowledged"
+
+      - alert: NotificationsParkedOrQuarantined
+        expr: increase(ledgerflow_notifications_total{result=~"parked|quarantined"}[15m]) > 0
+        labels: { severity: warning, component: reconciliation-worker }
+        annotations:
+          summary: "Notifications were {{ $labels.result }}"
+          description: "Parked ones go to recovery; quarantined ones are permanently invalid and keep their evidence. Neither has a financial effect."
+
+      - alert: ConsumerCrashesOrCommitFailures
+        expr: increase(ledgerflow_consumer_crashes_total[10m]) > 0 or increase(ledgerflow_consumer_commits_total{result="failure"}[10m]) > 0
+        labels: { severity: warning, component: reconciliation-worker }
+        annotations:
+          summary: "A consumer loop crashed or an offset commit failed"
+
+      - alert: ConsumerTopicHalted
+        expr: increase(ledgerflow_consumer_topic_identity_total{condition="halted"}[15m]) > 0 or ledgerflow_kafka_partitions_halted > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "A partition is halted after a topic or offset regression (ADR-0017)"
+          description: "Operator action is required; it will not resume by itself."
+
+      - alert: SweeperBehind
+        expr: ledgerflow_sweeper_last_pass_more_work == 1
+        for: 15m
+        labels: { severity: warning, component: recovery-sweeper }
+        annotations:
+          summary: "The recovery sweeper keeps stopping at its limits with payments left to evaluate"
+          description: "A bounded observation of backlog, not a count."
+
+      - alert: SweeperPassesFailing
+        expr: increase(ledgerflow_sweeper_passes_total{outcome="failed"}[10m]) > 0
+        labels: { severity: warning, component: recovery-sweeper }
+        annotations:
+          summary: "Recovery sweep passes are failing"
+
+      - alert: RecoveryItemsNeedOperator
+        expr: increase(ledgerflow_recovery_items_total{outcome=~"exhausted|rejected"}[15m]) > 0
+        labels: { severity: warning, component: recovery-worker }
+        annotations:
+          summary: "Parked notifications moved to manual review"
+
+      # As for the API's observer (api.yml): `observation_up` is the last attempt and can stay 1 while the data is stale.
+      # 50 s = 3 x LEDGERFLOW_LAG_INTERVAL_MS (15 s) + LEDGERFLOW_LAG_TIMEOUT_MS (5 s) in compose.distributed.yaml; a static
+      # test fails if those settings and this threshold disagree.
+      - alert: KafkaObservationUnavailable
+        expr: |
+          ledgerflow_kafka_lag_observation_up != 1
+          or ledgerflow_kafka_lag_observation_age_seconds > 50
+          or ledgerflow_kafka_lag_observation_age_seconds != ledgerflow_kafka_lag_observation_age_seconds
+          or (up{job="kafka-lag-monitor"} == 1 unless on (job) ledgerflow_kafka_lag_observation_up)
+        for: 3m
+        labels: { severity: warning, component: kafka-lag-monitor }
+        annotations:
+          summary: "Kafka offsets are unknown (failed, stale or missing), not zero"
+          description: "The latest observation failed (up 0), never succeeded (NaN), is older than 50 s (stale: up can still read 1), or the metrics are missing. The offset-distance gauges are NaN meanwhile, so OffsetDistanceHigh cannot fire."
+
+      - alert: KafkaOffsetsUntrusted
+        expr: ledgerflow_kafka_partitions_unverified > 0
+        for: 5m
+        labels: { severity: critical, component: kafka-lag-monitor }
+        annotations:
+          summary: "A committed offset cannot be trusted (regression, other incarnation, unstamped or halted)"
+          description: "The topic's offset distance is deliberately NaN, not 0. Offset regressions: ledgerflow_kafka_partitions_offset_regressed."
+
+      - alert: OffsetDistanceHigh
+        expr: ledgerflow_kafka_consumer_offset_distance > 1000 and delta(ledgerflow_kafka_consumer_offset_distance[10m]) >= 0
+        for: 10m
+        labels: { severity: warning, component: kafka-lag-monitor }
+        annotations:
+          summary: "The consumer group is not catching up on {{ $labels.topic }}"
+          description: "Offset distance is a backlog PROXY (offsets, not records; handled but uncommitted records count). PostgreSQL decides what is unprocessed."

@@ -1,0 +1,192 @@
+# promtool unit tests for rules/pipeline.yml (Stage 3D.1): unknown vs zero, counter resets, missing roles.
+rule_files:
+  - ../rules/pipeline.yml
+evaluation_interval: 15s
+
+tests:
+  - name: a missing worker role fires, a present one does not, and the other roles are named
+    interval: 15s
+    input_series:
+      - series: 'up{job="outbox-relay",instance="10.0.0.2:9400"}'
+        values: '1x60'
+      - series: 'up{job="reconciliation-worker",instance="10.0.0.3:9400"}'
+        values: '1x60'
+      - series: 'up{job="reconciliation-worker",instance="10.0.0.4:9400"}'
+        values: '1x60'
+      - series: 'up{job="recovery-sweeper",instance="10.0.0.5:9400"}'
+        values: '1x60'
+      - series: 'up{job="recovery-worker",instance="10.0.0.6:9400"}'
+        values: '1x60'
+      # kafka-lag-monitor has no series at all
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: WorkerRoleMissing
+        exp_alerts:
+          - exp_labels: { severity: critical, job: kafka-lag-monitor }
+            exp_annotations:
+              summary: "No kafka-lag-monitor target is discovered"
+              description: "A distributed stack expects at least one of every worker role. A role with no target has no `up` series, so WorkerTargetDown cannot see it; this rule can."
+      - eval_time: 10m
+        alertname: WorkerTargetDown
+        exp_alerts: []
+
+  - name: dependency down and dependency unobserved are different alerts
+    interval: 15s
+    input_series:
+      - series: 'ledgerflow_dependency_up{job="outbox-relay",component="outbox-relay",instance="a:9400",dependency="kafka"}'
+        values: '1x4 0x40'
+      - series: 'ledgerflow_dependency_up{job="outbox-relay",component="outbox-relay",instance="a:9400",dependency="postgres"}'
+        values: '1x4 NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: DependencyDown
+        exp_alerts:
+          - exp_labels: { severity: critical, job: outbox-relay, component: outbox-relay, instance: "a:9400", dependency: kafka }
+            exp_annotations:
+              summary: "outbox-relay a:9400 cannot reach kafka"
+      - eval_time: 8m
+        alertname: DependencyUnobserved
+        exp_alerts:
+          - exp_labels: { severity: warning, job: outbox-relay, component: outbox-relay, instance: "a:9400", dependency: postgres }
+            exp_annotations:
+              summary: "outbox-relay a:9400 has no recent observation of postgres"
+              description: "NaN: never observed since start, or the probe is stale or hung. That is not the same as up, and not the same as down."
+
+  - name: a worker that restarts (counter reset) is not a failure burst
+    interval: 15s
+    input_series:
+      # 3 earlier failures, then the process restarts: the counter resets to 0 and stays 0.
+      - series: 'ledgerflow_notification_failures_total{job="reconciliation-worker",instance="a:9400"}'
+        values: '3x20 0x40'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: NotificationHandlerFailures
+        exp_alerts: []
+
+  - name: a failure after a restart still fires (the reset is handled, not hidden)
+    interval: 15s
+    input_series:
+      - series: 'ledgerflow_notification_failures_total{job="reconciliation-worker",instance="a:9400"}'
+        values: '3x20 0x10 1x30'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: NotificationHandlerFailures
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: NotificationHandlerFailures
+        exp_alerts:
+          - exp_labels: { severity: warning, component: reconciliation-worker, job: reconciliation-worker, instance: "a:9400" }
+            exp_annotations:
+              summary: "A reconciliation worker's handler threw: the notification is retried, not acknowledged"
+
+  - name: unknown offset distance does not look healthy, and an untrusted offset alerts
+    interval: 15s
+    input_series:
+      - series: 'ledgerflow_kafka_consumer_offset_distance{job="kafka-lag-monitor",component="kafka-lag-monitor",topic="ledger.payment.v1"}'
+        values: 'NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN'
+      - series: 'ledgerflow_kafka_lag_observation_up{job="kafka-lag-monitor",component="kafka-lag-monitor"}'
+        values: '1x4 0x80'
+      - series: 'ledgerflow_kafka_partitions_unverified{job="kafka-lag-monitor",component="kafka-lag-monitor"}'
+        values: '0x4 1x80'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: OffsetDistanceHigh
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: KafkaObservationUnavailable
+        exp_alerts:
+          - exp_labels: { severity: warning, component: kafka-lag-monitor, job: kafka-lag-monitor }
+            exp_annotations:
+              summary: "Kafka offsets are unknown (failed, stale or missing), not zero"
+              description: "The latest observation failed (up 0), never succeeded (NaN), is older than 50 s (stale: up can still read 1), or the metrics are missing. The offset-distance gauges are NaN meanwhile, so OffsetDistanceHigh cannot fire."
+      - eval_time: 15m
+        alertname: KafkaOffsetsUntrusted
+        exp_alerts:
+          - exp_labels: { severity: critical, component: kafka-lag-monitor, job: kafka-lag-monitor }
+            exp_annotations:
+              summary: "A committed offset cannot be trusted (regression, other incarnation, unstamped or halted)"
+              description: "The topic's offset distance is deliberately NaN, not 0. Offset regressions: ledgerflow_kafka_partitions_offset_regressed."
+
+  - name: offset distance fires only while it is not shrinking
+    interval: 15s
+    input_series:
+      - series: 'ledgerflow_kafka_consumer_offset_distance{job="kafka-lag-monitor",component="kafka-lag-monitor",topic="a"}'
+        values: '2000x80'
+      - series: 'ledgerflow_kafka_consumer_offset_distance{job="kafka-lag-monitor",component="kafka-lag-monitor",topic="b"}'
+        values: '5000-50x80'
+    alert_rule_test:
+      - eval_time: 18m
+        alertname: OffsetDistanceHigh
+        exp_alerts:
+          - exp_labels: { severity: warning, component: kafka-lag-monitor, job: kafka-lag-monitor, topic: a }
+            exp_annotations:
+              summary: "The consumer group is not catching up on a"
+              description: "Offset distance is a backlog PROXY (offsets, not records; handled but uncommitted records count). PostgreSQL decides what is unprocessed."
+
+  - name: halted partitions are critical
+    interval: 15s
+    input_series:
+      - series: 'ledgerflow_kafka_partitions_halted{job="kafka-lag-monitor",component="kafka-lag-monitor"}'
+        values: '0x4 2x20'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: ConsumerTopicHalted
+        exp_alerts:
+          - exp_labels: { severity: critical, job: kafka-lag-monitor, component: kafka-lag-monitor }
+            exp_annotations:
+              summary: "A partition is halted after a topic or offset regression (ADR-0017)"
+              description: "Operator action is required; it will not resume by itself."
+
+  # ---- stale observations (3D.1 corrections) ----
+  - name: a stale Kafka observation fires although observation_up still reads 1
+    interval: 15s
+    input_series:
+      - series: 'ledgerflow_kafka_lag_observation_up{job="kafka-lag-monitor",component="kafka-lag-monitor",instance="a:9400"}'
+        values: '1x60'
+      - series: 'ledgerflow_kafka_lag_observation_age_seconds{job="kafka-lag-monitor",component="kafka-lag-monitor",instance="a:9400"}'
+        values: '5 5 5 5 65 80 95 110 125 140 155 170 185 200 215 230 245 260 275 290 305 320 335 350 365 380 395 410 425 440 455 470 485 500 515 530 545 560 575 590'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: KafkaObservationUnavailable
+        exp_alerts: []
+      - eval_time: 9m
+        alertname: KafkaObservationUnavailable
+        exp_alerts:
+          - exp_labels: { severity: warning, component: kafka-lag-monitor, job: kafka-lag-monitor, instance: "a:9400" }
+            exp_annotations:
+              summary: "Kafka offsets are unknown (failed, stale or missing), not zero"
+              description: "The latest observation failed (up 0), never succeeded (NaN), is older than 50 s (stale: up can still read 1), or the metrics are missing. The offset-distance gauges are NaN meanwhile, so OffsetDistanceHigh cannot fire."
+
+  - name: a Kafka observation at its limit (50 s) is fresh; 55 s is stale
+    interval: 15s
+    input_series:
+      - series: 'ledgerflow_kafka_lag_observation_up{job="kafka-lag-monitor",component="kafka-lag-monitor",instance="a:9400"}'
+        values: '1x60'
+      - series: 'ledgerflow_kafka_lag_observation_age_seconds{job="kafka-lag-monitor",component="kafka-lag-monitor",instance="a:9400"}'
+        values: '50x60'
+      - series: 'ledgerflow_kafka_lag_observation_up{job="kafka-lag-monitor",component="kafka-lag-monitor",instance="b:9400"}'
+        values: '1x60'
+      - series: 'ledgerflow_kafka_lag_observation_age_seconds{job="kafka-lag-monitor",component="kafka-lag-monitor",instance="b:9400"}'
+        values: '55x60'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: KafkaObservationUnavailable
+        exp_alerts:
+          - exp_labels: { severity: warning, component: kafka-lag-monitor, job: kafka-lag-monitor, instance: "b:9400" }
+            exp_annotations:
+              summary: "Kafka offsets are unknown (failed, stale or missing), not zero"
+              description: "The latest observation failed (up 0), never succeeded (NaN), is older than 50 s (stale: up can still read 1), or the metrics are missing. The offset-distance gauges are NaN meanwhile, so OffsetDistanceHigh cannot fire."
+
+  - name: a Kafka exporter that is up but exports no observation metrics is unknown, not healthy
+    interval: 15s
+    input_series:
+      - series: 'up{job="kafka-lag-monitor",instance="a:9400"}'
+        values: '1x40'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: KafkaObservationUnavailable
+        exp_alerts:
+          - exp_labels: { severity: warning, component: kafka-lag-monitor, job: kafka-lag-monitor, instance: "a:9400" }
+            exp_annotations:
+              summary: "Kafka offsets are unknown (failed, stale or missing), not zero"
+              description: "The latest observation failed (up 0), never succeeded (NaN), is older than 50 s (stale: up can still read 1), or the metrics are missing. The offset-distance gauges are NaN meanwhile, so OffsetDistanceHigh cannot fire."

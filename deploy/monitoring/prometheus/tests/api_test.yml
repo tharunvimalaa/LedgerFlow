@@ -1,0 +1,221 @@
+# promtool unit tests for rules/api.yml (Stage 3D.1). Run: python3 -I deploy/test/monitortest.py
+rule_files:
+  - ../rules/api.yml
+evaluation_interval: 15s
+
+tests:
+  - name: a down API target fires, and its figures are unknown
+    interval: 15s
+    input_series:
+      - series: 'up{job="api",instance="netns:9091"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 30s
+        alertname: LedgerFlowApiTargetDown
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: LedgerFlowApiTargetDown
+        exp_alerts:
+          - exp_labels: { severity: critical, component: api, job: api, instance: "netns:9091" }
+            exp_annotations:
+              summary: "The API's metrics cannot be scraped"
+              description: "Prometheus cannot reach the gateway's internal scrape listener or the API behind it. Every API figure is unknown (not zero) while this fires."
+              runbook: "docs/runbooks/monitoring.md#target-down"
+
+  - name: a missing API target is its own alert
+    interval: 15s
+    input_series:
+      - series: 'up{job="prometheus",instance="127.0.0.1:9090"}'
+        values: '1x60'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: LedgerFlowApiTargetMissing
+        exp_alerts:
+          - exp_labels: { severity: critical, component: api, job: api }
+            exp_annotations:
+              summary: "No API scrape target exists"
+              description: "There is no `up` series for the API at all: the scrape configuration is wrong or Prometheus was started without it."
+
+  - name: unknown (NaN) outbox figures never fire a threshold alert, and the observation alert says they are unknown
+    interval: 15s
+    input_series:
+      - series: 'ledgerflow_outbox_pending_rows{job="api",component="api"}'
+        values: 'NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN'
+      - series: 'ledgerflow_outbox_oldest_due_seconds{job="api",component="api"}'
+        values: 'NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN'
+      - series: 'ledgerflow_pipeline_observation_up{job="api",component="api"}'
+        values: 'NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: OutboxBacklogHigh
+        exp_alerts: []
+      - eval_time: 14m
+        alertname: OutboxOldestDueOld
+        exp_alerts: []
+      - eval_time: 14m
+        alertname: ApiPipelineObservationUnavailable
+        exp_alerts:
+          - exp_labels: { severity: warning, component: api, job: api }
+            exp_annotations:
+              summary: "The API's outbox and recovery state is unknown (failed, stale or missing), not zero"
+              description: "The latest database observation failed (up 0), never succeeded (NaN), is older than 45 s (stale: up can still read 1), or the metrics are missing. Every outbox and recovery gauge from the API is NaN meanwhile, so their threshold alerts cannot fire."
+
+  - name: a failed observation (0) also fires the unavailable alert
+    interval: 15s
+    input_series:
+      - series: 'ledgerflow_pipeline_observation_up{job="api",component="api"}'
+        values: '1x4 0x20'
+    alert_rule_test:
+      - eval_time: 30s
+        alertname: ApiPipelineObservationUnavailable
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: ApiPipelineObservationUnavailable
+        exp_alerts:
+          - exp_labels: { severity: warning, component: api, job: api }
+            exp_annotations:
+              summary: "The API's outbox and recovery state is unknown (failed, stale or missing), not zero"
+              description: "The latest database observation failed (up 0), never succeeded (NaN), is older than 45 s (stale: up can still read 1), or the metrics are missing. Every outbox and recovery gauge from the API is NaN meanwhile, so their threshold alerts cannot fire."
+
+  - name: a real backlog fires, a healthy zero does not, and the cap says it is a floor
+    interval: 15s
+    input_series:
+      - series: 'ledgerflow_outbox_pending_rows{job="api",component="api"}'
+        values: '0x10 1500x60'
+      - series: 'ledgerflow_outbox_pending_capped{job="api",component="api"}'
+        values: '0x10 1x60'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: OutboxBacklogHigh
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: OutboxBacklogCapped
+        exp_alerts: []
+      - eval_time: 14m
+        alertname: OutboxBacklogHigh
+        exp_alerts:
+          - exp_labels: { severity: warning, component: outbox, job: api }
+            exp_annotations:
+              summary: "More than 1000 outbox notifications are waiting to be published"
+              description: "The relay is down, behind, or Kafka is unavailable. Financial state is safe (it is in PostgreSQL). Counted up to a cap of 10000: see OutboxBacklogCapped."
+      - eval_time: 14m
+        alertname: OutboxBacklogCapped
+        exp_alerts:
+          - exp_labels: { severity: critical, component: outbox, job: api }
+            exp_annotations:
+              summary: "The outbox backlog reached its count cap (at least 10000)"
+              description: "The true backlog is unknown beyond the cap; any pending figure is a floor."
+
+  - name: manual review needs an operator, scheduled recovery alone does not
+    interval: 15s
+    input_series:
+      - series: 'ledgerflow_recovery_state_rows{job="api",component="api",status="manual_review"}'
+        values: '0x4 2x40'
+      - series: 'ledgerflow_recovery_state_rows{job="api",component="api",status="scheduled"}'
+        values: '5x44'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: RecoveryManualReviewPending
+        exp_alerts:
+          - exp_labels: { severity: warning, component: recovery, job: api, status: manual_review }
+            exp_annotations:
+              summary: "Parked notifications need an operator"
+              description: "They exhausted their retry budget or were rejected. Counted up to a cap of 10000 (see RecoveryCountCapped). See docs/runbooks/recovery-worker.md."
+      - eval_time: 10m
+        alertname: RecoveryScheduledBacklog
+        exp_alerts: []
+
+  - name: API 5xx ratio needs real traffic
+    interval: 15s
+    input_series:
+      # idle API: 1 failure in 1 request over the window must not fire
+      - series: 'http_server_requests_seconds_count{job="api",status="500"}'
+        values: '0x10 1x50'
+      - series: 'http_server_requests_seconds_count{job="api",status="200"}'
+        values: '0x60'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: ApiServerErrors
+        exp_alerts: []
+
+  # ---- stale observations (3D.1 corrections): up describes the last attempt and can stay 1 while the data is stale ----
+  - name: a stale API observation fires although observation_up still reads 1
+    interval: 15s
+    input_series:
+      - series: 'ledgerflow_pipeline_observation_up{job="api",component="api",instance="netns:9091"}'
+        values: '1x60'
+      # the observer hangs after the first minute: the age grows by 15 s per step, past the 45 s limit
+      - series: 'ledgerflow_pipeline_observation_age_seconds{job="api",component="api",instance="netns:9091"}'
+        values: '5 5 5 5 20 35 50 65 80 95 110 125 140 155 170 185 200 215 230 245 260 275 290 305 320 335 350 365 380 395 410 425 440 455 470 485 500 515 530 545'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: ApiPipelineObservationUnavailable
+        exp_alerts: []
+      - eval_time: 9m
+        alertname: ApiPipelineObservationUnavailable
+        exp_alerts:
+          - exp_labels: { severity: warning, component: api, job: api, instance: "netns:9091" }
+            exp_annotations:
+              summary: "The API's outbox and recovery state is unknown (failed, stale or missing), not zero"
+              description: "The latest database observation failed (up 0), never succeeded (NaN), is older than 45 s (stale: up can still read 1), or the metrics are missing. Every outbox and recovery gauge from the API is NaN meanwhile, so their threshold alerts cannot fire."
+
+  - name: a fresh API observation never fires, even at its age limit, and a recovered one clears
+    interval: 15s
+    input_series:
+      - series: 'ledgerflow_pipeline_observation_up{job="api",component="api",instance="netns:9091"}'
+        values: '1x80'
+      - series: 'ledgerflow_pipeline_observation_age_seconds{job="api",component="api",instance="netns:9091"}'
+        values: '14 14 14 14 14 14 14 14 14 14 14 14 14 14 14 14 14 14 14 14 45 45 45 45 45 45 45 45 45 45 45 45 45 45 45 45 45 45 45 45 45 45 45 45 45 45 45 45 45 45 45 45 45 45 45 45 45 45 45 45'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: ApiPipelineObservationUnavailable
+        exp_alerts: []
+
+  - name: a stale observation that recovers clears the alert
+    interval: 15s
+    input_series:
+      - series: 'ledgerflow_pipeline_observation_up{job="api",component="api",instance="netns:9091"}'
+        values: '1x80'
+      - series: 'ledgerflow_pipeline_observation_age_seconds{job="api",component="api",instance="netns:9091"}'
+        values: '5 5 20 35 50 65 80 95 110 125 140 155 170 185 200 215 230 245 260 275 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5 5'
+    alert_rule_test:
+      - eval_time: 4m30s
+        alertname: ApiPipelineObservationUnavailable
+        exp_alerts:
+          - exp_labels: { severity: warning, component: api, job: api, instance: "netns:9091" }
+            exp_annotations:
+              summary: "The API's outbox and recovery state is unknown (failed, stale or missing), not zero"
+              description: "The latest database observation failed (up 0), never succeeded (NaN), is older than 45 s (stale: up can still read 1), or the metrics are missing. Every outbox and recovery gauge from the API is NaN meanwhile, so their threshold alerts cannot fire."
+      - eval_time: 9m
+        alertname: ApiPipelineObservationUnavailable
+        exp_alerts: []
+
+  - name: observation_up 1 with a NaN age (no good observation) is unknown
+    interval: 15s
+    input_series:
+      - series: 'ledgerflow_pipeline_observation_up{job="api",component="api",instance="netns:9091"}'
+        values: '1x40'
+      - series: 'ledgerflow_pipeline_observation_age_seconds{job="api",component="api",instance="netns:9091"}'
+        values: 'NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: ApiPipelineObservationUnavailable
+        exp_alerts:
+          - exp_labels: { severity: warning, component: api, job: api, instance: "netns:9091" }
+            exp_annotations:
+              summary: "The API's outbox and recovery state is unknown (failed, stale or missing), not zero"
+              description: "The latest database observation failed (up 0), never succeeded (NaN), is older than 45 s (stale: up can still read 1), or the metrics are missing. Every outbox and recovery gauge from the API is NaN meanwhile, so their threshold alerts cannot fire."
+
+  - name: an API target that is up but exports no observation metrics is unknown, not healthy
+    interval: 15s
+    input_series:
+      - series: 'up{job="api",instance="netns:9091"}'
+        values: '1x40'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: ApiPipelineObservationUnavailable
+        exp_alerts:
+          - exp_labels: { severity: warning, component: api, job: api, instance: "netns:9091" }
+            exp_annotations:
+              summary: "The API's outbox and recovery state is unknown (failed, stale or missing), not zero"
+              description: "The latest database observation failed (up 0), never succeeded (NaN), is older than 45 s (stale: up can still read 1), or the metrics are missing. Every outbox and recovery gauge from the API is NaN meanwhile, so their threshold alerts cannot fire."

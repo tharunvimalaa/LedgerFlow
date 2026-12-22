@@ -1,0 +1,89 @@
+# LedgerFlow monitoring overlay (Stage 3D.1, ADR-0028). OPTIONAL: the portable deployment works without it, and nothing
+# in compose.yaml or compose.distributed.yaml refers to it. Synthetic data only; a local prototype.
+#
+#   docker compose -f deploy/compose.yaml -f deploy/compose.monitoring.yaml up -d --build --wait
+#   docker compose -f deploy/compose.yaml -f deploy/compose.distributed.yaml \
+#                  -f deploy/compose.monitoring.yaml -f deploy/compose.monitoring-distributed.yaml up -d --build --wait
+#
+# Grafana: http://127.0.0.1:${LEDGERFLOW_GRAFANA_PORT:-13000} (the only published port, loopback only; login admin /
+# ${LEDGERFLOW_GRAFANA_ADMIN_PASSWORD}). Prometheus has NO host port: it lives on the internal `backend` network and is
+# reached by Grafana. Neither modifies anything: they only read metrics. Alerts are Prometheus rules (no Alertmanager:
+# there is no notification destination for a local demo); their state is shown in Grafana.
+#
+# Images are pinned by version. Dashboards, data source and alert rules are provisioned from files and are read-only.
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=2d
+      - --storage.tsdb.retention.size=512MB
+      - --web.listen-address=0.0.0.0:9090
+      - --log.level=info
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/prometheus/prometheus.distributed.yml:/etc/prometheus/prometheus.distributed.yml:ro
+      - ./monitoring/prometheus/rules:/etc/prometheus/rules:ro
+      - promdata:/prometheus
+    networks: [backend]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/-/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    deploy:
+      resources:
+        limits: { cpus: "1", memory: 512m }
+    logging: *logging
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:12.1.1
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${LEDGERFLOW_GRAFANA_ADMIN_PASSWORD:-ledgerflow-local-only}
+      GF_SERVER_HTTP_ADDR: 0.0.0.0
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_SECURITY_DISABLE_GRAVATAR: "true"
+      GF_SECURITY_COOKIE_SAMESITE: strict
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_PLUGINS_PLUGIN_ADMIN_ENABLED: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/overview.json
+      GF_LOG_MODE: console
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafanadata:/var/lib/grafana
+    ports:
+      - "127.0.0.1:${LEDGERFLOW_GRAFANA_PORT:-13000}:3000"
+    networks: [edge, backend]
+    depends_on:
+      prometheus: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    deploy:
+      resources:
+        limits: { cpus: "1", memory: 512m }
+    logging: *logging
+    restart: unless-stopped
+
+volumes:
+  promdata: {}
+  grafanadata: {}

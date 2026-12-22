@@ -40,7 +40,19 @@ how to read them in [`runbooks/observability.md`](runbooks/observability.md)). N
   `/health/ready` on port 9400 of the internal `backend` network. Their container healthcheck is **liveness**, which
   ignores dependencies: stopping PostgreSQL or Kafka makes workers not ready (as does a dependency never observed or
   stale) but neither unhealthy nor restarted.
-- Not installed: Prometheus, Grafana, alert rules (Stage 3D.1).
+- Prometheus, Grafana, dashboards and alert rules are an **optional overlay** (Stage 3D.1, below); the deployment works
+  without it.
+
+### Optional monitoring (Stage 3D.1)
+[ADR-0028](decisions/0028-monitoring-stack.md), [`monitoring.md`](monitoring.md), [`runbooks/monitoring.md`](runbooks/monitoring.md).
+```bash
+docker compose -f deploy/compose.yaml -f deploy/compose.monitoring.yaml up -d --build --wait          # synchronous
+docker compose -f deploy/compose.yaml -f deploy/compose.distributed.yaml \
+  -f deploy/compose.monitoring.yaml -f deploy/compose.monitoring-distributed.yaml up -d --build --wait  # distributed
+```
+Grafana is the only addition published to the host, on `127.0.0.1:13000` (`LEDGERFLOW_GRAFANA_PORT`), login required
+(`LEDGERFLOW_GRAFANA_ADMIN_PASSWORD`). Prometheus (pinned `v3.5.0`) has no host port. Use the same file list for every later command.
+Alert rules are evaluated by Prometheus; there is no Alertmanager, so nothing is notified.
 
 | Configuration | Files | Processing |
 |---|---|---|
@@ -239,6 +251,7 @@ The JSON report goes to `deploy/test/out/` (git-ignored).
 | `preflight` | the env-file isolation above |
 | `sync` | clean start; the migration gate; exposure (only `netns` publishes, on 127.0.0.1; gateway and API in its namespace; the API port closed from the Docker network; backend internal); `LEDGERFLOW_JAVA_OPTS` (an override) in every Java container's environment and JVM command line; the gateway's Host and Origin rules (12 cases, including a cross-origin POST that stores nothing); the benchmark's durability, role and trigger guards; migration checksums; a workload with a replay, a duplicate delivery and a cross-tenant reference; the 14 `LedgerAudit` checks; gateway and API restarts and recreation, and the holder-restart recovery command; graceful stop (exit codes, clean-stop log lines); identical state after `stop`/`start` and after `down`/`up`; a failed migration blocking the API |
 | `distributed` | as above where it applies (with the default `LEDGERFLOW_JAVA_OPTS`), plus `kafka-init`'s verification; 3 replicas, then `--scale` to 1, then 4, then a graceful stop and a restart with 2. Each phase waits for a settled group (every member owns partitions, disjoint, all 16, identical in two samples), drains a workload, checks that the assignment did not change and that every replica completed work. Kafka topic ids and database rows are unchanged across the restart |
+| `monitoring` (separate driver, `python3 -I deploy/test/monitortest.py`) | promtool config, rule and rule-unit tests; dashboards against the metric contract; sync and distributed stacks with the overlay (targets, rules, Grafana login, read-only provisioning, exposure, counters against SQL, worker restart, Kafka and API outages) |
 | `observability` | (Stage 3D.0, distributed, 2 replicas) the internal scrape surface (only the API's Prometheus path is forwarded, read-only; the public port still 404s); all containers healthy; idle workers live, ready and still polling; counters equal the SQL counts for a known workload (invoices, payments, allocations, acknowledgements, notifications, published rows); the outbox backlog gauge equals the SQL count while the relay is stopped; the Kafka offset distance (a backlog proxy) equals the SQL count of published rows while the workers are stopped, in this controlled case; a Kafka outage and a PostgreSQL outage (workers stay live, become not ready, no container restarts, unknown values are `NaN`, the API keeps accepting while Kafka is down, everything recovers); a restarted worker's counters start from 0 and totals stay exact; a scan of every exposition for identifier-like labels and for tenant, reference, payload and credential text. The `sync` scenario also checks the scrape surface and counter accuracy |
 | `gates` | a pre-existing topic with 4 partitions, then one with a wrong `retention.ms`: each time `up` fails, `kafka-init` exits 1 naming the difference, the relay and the workers are not started, and the wrong topic is left unchanged. After the wrong topic is removed, the stack starts |
 

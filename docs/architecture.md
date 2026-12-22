@@ -1,6 +1,6 @@
 # LedgerFlow architecture
 
-Status: Stage 3D.0 (service instrumentation and health) at review; Stage 3C (operations console) accepted after review corrections; Stage 2 and 3A to 3B accepted. This describes the target shape and what exists today. The blueprint
+Status: Stage 3D.1 (optional Prometheus, Grafana, dashboards, alert rules) accepted; Stage 3D.0 (service instrumentation and health) accepted; Stage 3C (operations console) accepted after review corrections; Stage 2 and 3A to 3B accepted. This describes the target shape and what exists today. The blueprint
 (`LedgerFlow-Blueprint.md`, sections 3 to 5) is the detailed source.
 
 ## Shape: modular monolith first
@@ -35,7 +35,15 @@ flowchart TD
 Correctness never depends on the broker: duplicate prevention lives in PostgreSQL unique keys and
 atomic writes (outbox + idempotent consumer). Kafka delivery is at-least-once.
 
-## Stage 3D.0: instrumentation and operational health (at review)
+## Stage 3D.1: optional monitoring (accepted)
+
+Decision: [ADR-0028](decisions/0028-monitoring-stack.md). Reference: [`monitoring.md`](monitoring.md). An overlay adds
+Prometheus (internal network only, no host port) and Grafana (`127.0.0.1` only). Prometheus scrapes the API through the
+gateway's internal listener and every worker replica by Docker DNS, evaluates alert rules (no Alertmanager), and Grafana
+shows three provisioned, read-only dashboards. Unknown (NaN, absent) is never shown or alerted as zero; counters are read
+through `rate()`/`increase()`; capped counts are floors. Nothing in the application changed.
+
+## Stage 3D.0: instrumentation and operational health (accepted)
 
 Decision: [ADR-0027](decisions/0027-service-instrumentation-and-operational-health.md). Contract: [`metrics.md`](metrics.md).
 Runbook: [`runbooks/observability.md`](runbooks/observability.md).

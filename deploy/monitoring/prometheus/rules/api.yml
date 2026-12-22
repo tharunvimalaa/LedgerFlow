@@ -1,0 +1,123 @@
+# Alert rules for the API and for Prometheus itself (Stage 3D.1, ADR-0028). Metric contract: docs/metrics.md.
+#
+# How to read these rules (they apply to every alert in this directory):
+#   * UNKNOWN IS NOT ZERO. A gauge that cannot be observed is NaN. A NaN never satisfies `> x` or `== 0`, so a plain
+#     threshold alert stays silent when the source is down. Every threshold alert therefore has a sibling that fires on
+#     "not observed" (`!= 1` is true for NaN and for 0; `x != x` is true only for NaN). Silence is never read as health.
+#   * COUNTERS RESET when a process restarts. Counters are only ever used through rate()/increase(), which handle a
+#     reset; they are never summed raw, never compared with SQL, and never used to compute money.
+#   * CAPPED COUNTS (outbox pending, recovery states) stop at 10000. A value at the cap means "at least". Thresholds
+#     below the cap still fire; a separate alert says the figure is a floor.
+#   * Outbox ages are measured from the writing transaction's START, so they over-state; they are not latency.
+#   * Thresholds are starting points for a synthetic local stack, not measured SLOs. Tune them with real data.
+groups:
+  - name: ledgerflow-platform
+    rules:
+      - alert: LedgerFlowApiTargetDown
+        expr: up{job="api"} == 0
+        for: 1m
+        labels: { severity: critical, component: api }
+        annotations:
+          summary: "The API's metrics cannot be scraped"
+          description: "Prometheus cannot reach the gateway's internal scrape listener or the API behind it. Every API figure is unknown (not zero) while this fires."
+          runbook: "docs/runbooks/monitoring.md#target-down"
+
+      - alert: LedgerFlowApiTargetMissing
+        expr: absent(up{job="api"})
+        for: 5m
+        labels: { severity: critical, component: api }
+        annotations:
+          summary: "No API scrape target exists"
+          description: "There is no `up` series for the API at all: the scrape configuration is wrong or Prometheus was started without it."
+
+      - alert: PrometheusRuleEvaluationFailing
+        expr: increase(prometheus_rule_evaluation_failures_total[10m]) > 0
+        for: 0m
+        labels: { severity: warning, component: prometheus }
+        annotations:
+          summary: "Prometheus failed to evaluate alert rules"
+          description: "Some alerts may not be firing when they should. See the Prometheus log."
+
+      - alert: ApiServerErrors
+        expr: |
+          sum(rate(http_server_requests_seconds_count{status=~"5.."}[5m]))
+            / sum(rate(http_server_requests_seconds_count[5m])) > 0.05
+          and sum(rate(http_server_requests_seconds_count[5m])) > 0.05
+        for: 5m
+        labels: { severity: warning, component: api }
+        annotations:
+          summary: "More than 5% of API requests fail with 5xx"
+          description: "Needs at least 0.05 requests/s so that a single failure on an idle API does not fire it. A failed request is not a lost financial effect: see PostgreSQL."
+
+      # `observation_up` describes the LAST ATTEMPT: it stays 1 while the observer hangs or stops, even though the
+      # gauges it guards have turned NaN (data older than 3 intervals = 45 s at the default 15 s interval). So the alert
+      # also reads the age. Four ways to be unknown, one alert: the last attempt failed or never ran (up != 1), the data is
+      # stale (age > 45), the age is itself NaN (never a good observation), or the metrics are missing from a target that
+      # is up. 45 s is 3 x the default `ledgerflow.ops.observe-interval`; keep it in step if that is changed.
+      - alert: ApiPipelineObservationUnavailable
+        expr: |
+          ledgerflow_pipeline_observation_up != 1
+          or ledgerflow_pipeline_observation_age_seconds > 45
+          or ledgerflow_pipeline_observation_age_seconds != ledgerflow_pipeline_observation_age_seconds
+          or (up{job="api"} == 1 unless on (job) ledgerflow_pipeline_observation_up)
+        for: 3m
+        labels: { severity: warning, component: api }
+        annotations:
+          summary: "The API's outbox and recovery state is unknown (failed, stale or missing), not zero"
+          description: "The latest database observation failed (up 0), never succeeded (NaN), is older than 45 s (stale: up can still read 1), or the metrics are missing. Every outbox and recovery gauge from the API is NaN meanwhile, so their threshold alerts cannot fire."
+
+      - alert: ApiPoolSaturated
+        expr: |
+          max(hikaricp_connections_active{job="api"}) / max(hikaricp_connections_max{job="api"}) > 0.9
+          and max(hikaricp_connections_pending{job="api"}) > 0
+        for: 5m
+        labels: { severity: warning, component: api }
+        annotations:
+          summary: "The API's database pool is saturated and requests are waiting"
+
+      - alert: OutboxBacklogHigh
+        expr: ledgerflow_outbox_pending_rows > 1000
+        for: 10m
+        labels: { severity: warning, component: outbox }
+        annotations:
+          summary: "More than 1000 outbox notifications are waiting to be published"
+          description: "The relay is down, behind, or Kafka is unavailable. Financial state is safe (it is in PostgreSQL). Counted up to a cap of 10000: see OutboxBacklogCapped."
+
+      - alert: OutboxBacklogCapped
+        expr: ledgerflow_outbox_pending_capped == 1
+        for: 5m
+        labels: { severity: critical, component: outbox }
+        annotations:
+          summary: "The outbox backlog reached its count cap (at least 10000)"
+          description: "The true backlog is unknown beyond the cap; any pending figure is a floor."
+
+      - alert: OutboxOldestDueOld
+        expr: ledgerflow_outbox_oldest_due_seconds > 300
+        for: 5m
+        labels: { severity: warning, component: outbox }
+        annotations:
+          summary: "The oldest pending outbox row has been due for over 5 minutes"
+          description: "Measured from the writing transaction's start time, so it over-states by that transaction's duration. It is not delivery latency."
+
+      - alert: RecoveryManualReviewPending
+        expr: ledgerflow_recovery_state_rows{status="manual_review"} > 0
+        for: 5m
+        labels: { severity: warning, component: recovery }
+        annotations:
+          summary: "Parked notifications need an operator"
+          description: "They exhausted their retry budget or were rejected. Counted up to a cap of 10000 (see RecoveryCountCapped). See docs/runbooks/recovery-worker.md."
+
+      - alert: RecoveryScheduledBacklog
+        expr: ledgerflow_recovery_state_rows{status="scheduled"} > 100
+        for: 15m
+        labels: { severity: warning, component: recovery }
+        annotations:
+          summary: "More than 100 parked notifications wait for a recovery attempt"
+
+      - alert: RecoveryCountCapped
+        expr: ledgerflow_recovery_state_capped == 1
+        for: 5m
+        labels: { severity: warning, component: recovery }
+        annotations:
+          summary: "A recovery-state count reached its cap (at least 10000)"
+          description: "The `status` label says which count; the figure is a floor."

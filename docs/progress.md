@@ -2,6 +2,86 @@
 
 ## Stage 3: product and observability (started 2026-12-21)
 
+### Stage 3D.1: optional Prometheus, Grafana, dashboards and alert rules (2026-12-26; review corrections 2026-12-27), accepted
+Decision record: [ADR-0028](decisions/0028-monitoring-stack.md). Reference: [`monitoring.md`](monitoring.md). Runbook:
+[`runbooks/monitoring.md`](runbooks/monitoring.md). Nothing is committed or pushed. No service, financial logic, migration
+(V1 to V10 unchanged), benchmark or live-database change; the live container `ledgerflow-postgres` was verified unchanged by
+every stack run, and no test container, network or volume was left behind.
+
+**Built.** An optional overlay (`deploy/compose.monitoring.yaml`, `compose.monitoring-distributed.yaml`) with Prometheus
+`v3.5.0` (`sha256:63805ebb8d2b3920190daf1cb14a60871b16fd38bed42b857a3182bc621f4996`, internal network only, no host port,
+bounded retention) and Grafana `12.1.1` (`sha256:a1701c2180249361737a99a01bc770db39381640e4d631825d38ff4535efa47d`,
+`127.0.0.1:13000` only, login required); API and worker targets (every replica, by Docker DNS); 31 alert rules in two
+files; three generated, provisioned, read-only dashboards (Overview, Workers, API and JVM). No Alertmanager (no receiver
+exists).
+
+**Semantics, and how each was checked.**
+- *Unknown is not zero*: every threshold alert has an "unobserved" sibling (promtool tests: NaN never fires the
+  threshold alert, does fire the unobserved one; a missing worker role fires). Panels map NaN to Unknown and absent series
+  to No data; value panels use `last` and gaps are not bridged. Live: during a Kafka outage the offset distance was NaN,
+  not 0, and the API-down case left the gauges absent.
+- *Counter resets*: counters are only read through `rate()`/`increase()` (static test over every rule and panel). Live: a
+  restarted reconciliation worker took the raw sum from 19 to 8 while `increase()` stayed non-negative and no failure or
+  liveness alert fired; promtool tests show a reset is not a burst and a later real failure still fires.
+- *Capped observations*: capped flags have their own stat panels and alerts, and descriptions say "at least". Unit-tested
+  for the outbox cap; **no live test drives a count to the 10 000 cap** (that is covered by the 3D.0 persistence tests).
+
+**Evidence** (this machine, macOS arm64, Docker Desktop; reports `docs/deployment-results/3d1-monitortest-all.json`,
+`3d1-stacktest-all.json`):
+- `promtool check config/rules` and `test rules`: pass (both configs, both rule files, and the rule and tile unit-test files `api_test.yml`, `pipeline_test.yml`, `tiles_test.yml`).
+- `python3 -I deploy/test/monitortest.py all`: static, sync and distributed pass, 286 checks, 0 failures (after the review corrections below; 181 before them). Distributed: 8
+  targets up including 2 reconciliation replicas, 31 rules healthy, Prometheus effect counters equal the SQL counts (9
+  invoices, 9 payments, 8 allocations) and notifications completed equal the processed markers (19) for a known workload with
+  no restart in the window; every one of the 60 dashboard expressions executes and every metric name used exists; only the
+  gateway and Grafana publish host ports, both on 127.0.0.1; provisioned dashboards cannot be overwritten through the API;
+  the ledger audit and database guards pass afterwards.
+- `python3 -I deploy/test/stacktest.py all` (regression of the stack without the overlay): exit 0, 345 checks, 0 failures,
+  live database untouched, nothing left over.
+- `PortableDeploymentFilesTest` has a new guard for the overlay (10 tests, pass).
+- Browser check: Playwright Chromium screenshots of the three dashboards on a healthy stack and during a Kafka outage, read by
+  eye (not committed, no automated visual regression).
+
+**Problems found and fixed during the stage.**
+1. The screenshot showed two real defects that the API-level tests did not: stat and legend panels used `lastNotNull`, so
+   during the Kafka outage the legend still showed the pre-outage 0 instead of NaN (an unknown shown as zero), and tiles
+   printed their query text. Fixed (`last`, value-only text), regenerated, re-screenshotted, and the full `monitortest all`
+   re-run on the corrected dashboards.
+2. The 5xx-share panel showed No data on a healthy API; it now reads 0 when requests were served and none failed, and stays a
+   gap when there were no requests.
+3. In the first full `./mvnw verify`, `RecoveryWorkerIT.theWorkerRecoversParkedNotificationsOnItsOwnAndStopsCleanly` failed
+   once (`worker.total(RECOVERED)` was 0 where 3 was expected) although the database, allocations and the worker's own log all
+   showed 3 recoveries. The test waited for the rows to read RECOVERED and then read a counter that is added when the pass
+   ends (`RecoveryWorker.java`, after the item commits), a window of milliseconds. Production code was not changed in this
+   stage and that ordering predates it; passed 3 of 3 reruns in isolation. The test now waits for the counter too (a test-only
+   change). This is a pre-existing intermittent race, reported rather than hidden.
+
+**Review corrections (2026-12-27), conditional approval.**
+1. *Stale observations.* `ledgerflow_pipeline_observation_up` and `ledgerflow_kafka_lag_observation_up` describe the last attempt and
+   can stay 1 while the guarded gauges have already turned NaN (data older than 3 intervals). `ApiPipelineObservationUnavailable` and
+   `KafkaObservationUnavailable` now also fire when `age_seconds` exceeds the limit (45 s API; 50 s Kafka = 3 x 15 s + 5 s), when the age
+   is NaN, or when the metrics are missing from a target that is up. The "Database observation" and "Kafka observation" tiles are
+   tri-state: Observed, STALE, FAILED, Unknown. Promtool regression tests: stale with `up` 1 fires (and does not before the limit),
+   exactly at the limit is fresh, a recovered observation clears, `up` 1 with NaN age fires, a target with no metrics fires, and the
+   tile expressions give 1 / 2 / 0 / NaN as intended (`tests/tiles_test.yml`; NaN is asserted by selecting `x != x`, because promtool
+   cannot compare NaN samples). A static test ties both limits to the real configuration (compose interval and timeout; the API
+   observer's default interval). **Not tested live:** a stale-but-still-scraped observer cannot be produced without changing or
+   freezing application code (pausing a container makes the scrape fail instead), so that case rests on the promtool tests.
+2. *No data versus an observed zero.* "Workers not live", "Workers not ready" and "Targets down" now read `count(bad) or (count(all) * 0)`;
+   "Alerts firing/pending" use `sum(prometheus_rule_group_rules) * 0`; none uses `or vector(0)` (a static test rejects it, except the 5xx
+   share, which is 0 only when requests were served). A "Workers reporting" tile was added. Live: in the synchronous stack the worker tiles
+   are No data, in the distributed stack they read observed zeros and 6 reporting workers, and during the Kafka outage the Kafka tile
+   reads FAILED. The panel queries of every dashboard still execute.
+3. *Replica discovery limit documented* (ADR-0028, `monitoring.md`, runbook): DNS discovery finds only existing replicas, so a role
+   with none is detected (`WorkerRoleMissing`) but a single missing replica of several is not, because the desired count lives in
+   `--scale`, not in anything Prometheus can see. No rule was added for it.
+4. `RecoveryWorkerIT` timing correction approved as is. No Java changed in this round, so the full Maven suite was not repeated; its last
+   full pass (22 min 50 s) stands.
+
+**Not verified / limits.** Thresholds are starting values for a synthetic stack, not measured SLOs. Nothing notifies anyone.
+Rule behaviour on the real stack was exercised for the Kafka-outage, API-outage, worker-restart and healthy cases only;
+other alerts are covered by promtool unit tests on synthetic series. Browser checks were done on a desktop viewport only.
+Full Maven verification: `./mvnw -B -o verify` BUILD SUCCESS in 22 min 50 s (all five modules; the first attempt failed on the test race above and, as the reactor stopped at the worker module, did not reach the API module, so it was repeated in full after the test fix).
+
 ### Stage 3D.0: service instrumentation and operational health (2026-12-25; review corrections 2026-12-26)
 Decision record: [ADR-0027](decisions/0027-service-instrumentation-and-operational-health.md). Conditionally approved; the four corrections below are applied and verified, and the work is committed locally (not pushed).
 Metric contract: [`metrics.md`](metrics.md). Runbook: [`runbooks/observability.md`](runbooks/observability.md). Nothing is

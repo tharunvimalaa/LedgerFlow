@@ -1,0 +1,147 @@
+# promtool tests of the dashboard health-tile expressions (Stage 3D.1 corrections). monitortest.py (static) requires that
+# every `expr` below appears verbatim in a committed dashboard, so these tests are of the expressions users actually see.
+#
+# Health tiles: value 1 = observed and fresh, 2 = STALE (up still 1, data older than the limit), 0 = FAILED, NaN = Unknown.
+# "Not live/ready/down" count tiles: no series = No data (nothing reporting), 0 = an observed zero, n = n workers.
+evaluation_interval: 15s
+
+tests:
+  - name: the API database-observation tile separates observed, stale, failed and unknown
+    interval: 15s
+    input_series:
+      - { series: 'ledgerflow_pipeline_observation_up{i="fresh"}',  values: '1 1' }
+      - { series: 'ledgerflow_pipeline_observation_age_seconds{i="fresh"}', values: '10 10' }
+      - { series: 'ledgerflow_pipeline_observation_up{i="edge"}',   values: '1 1' }
+      - { series: 'ledgerflow_pipeline_observation_age_seconds{i="edge"}',  values: '45 45' }
+      - { series: 'ledgerflow_pipeline_observation_up{i="stale"}',  values: '1 1' }
+      - { series: 'ledgerflow_pipeline_observation_age_seconds{i="stale"}', values: '60 60' }
+      - { series: 'ledgerflow_pipeline_observation_up{i="failed"}', values: '0 0' }
+      - { series: 'ledgerflow_pipeline_observation_age_seconds{i="failed"}', values: '60 60' }
+      - { series: 'ledgerflow_pipeline_observation_up{i="never"}',  values: 'NaN NaN' }
+      - { series: 'ledgerflow_pipeline_observation_age_seconds{i="never"}', values: 'NaN NaN' }
+      - { series: 'ledgerflow_pipeline_observation_up{i="noage"}',  values: '1 1' }
+      - { series: 'ledgerflow_pipeline_observation_age_seconds{i="noage"}', values: 'NaN NaN' }
+    promql_expr_test:
+      # promtool cannot compare NaN samples, so known states are asserted through a filter that drops NaN ...
+      - expr: (ledgerflow_pipeline_observation_up * (1 + (ledgerflow_pipeline_observation_age_seconds > bool 45)) + 0 * ledgerflow_pipeline_observation_age_seconds) >= 0
+        eval_time: 15s
+        exp_samples:
+          - { labels: '{i="fresh"}',  value: 1 }
+          - { labels: '{i="edge"}',   value: 1 }
+          - { labels: '{i="stale"}',  value: 2 }
+          - { labels: '{i="failed"}', value: 0 }
+      # ... and the unknown ones (never observed; up 1 with no age) by selecting NaN (x != x) and counting them
+      - expr: count((ledgerflow_pipeline_observation_up * (1 + (ledgerflow_pipeline_observation_age_seconds > bool 45)) + 0 * ledgerflow_pipeline_observation_age_seconds) != (ledgerflow_pipeline_observation_up * (1 + (ledgerflow_pipeline_observation_age_seconds > bool 45)) + 0 * ledgerflow_pipeline_observation_age_seconds))
+        eval_time: 15s
+        exp_samples:
+          - { labels: '{}', value: 2 }
+
+  - name: the Kafka observation tile uses its own 50 s limit
+    interval: 15s
+    input_series:
+      - { series: 'ledgerflow_kafka_lag_observation_up{i="edge"}',  values: '1 1' }
+      - { series: 'ledgerflow_kafka_lag_observation_age_seconds{i="edge"}',  values: '50 50' }
+      - { series: 'ledgerflow_kafka_lag_observation_up{i="stale"}', values: '1 1' }
+      - { series: 'ledgerflow_kafka_lag_observation_age_seconds{i="stale"}', values: '55 55' }
+      - { series: 'ledgerflow_kafka_lag_observation_up{i="failed"}', values: '0 0' }
+      - { series: 'ledgerflow_kafka_lag_observation_age_seconds{i="failed"}', values: '5 5' }
+    promql_expr_test:
+      - expr: ledgerflow_kafka_lag_observation_up * (1 + (ledgerflow_kafka_lag_observation_age_seconds > bool 50)) + 0 * ledgerflow_kafka_lag_observation_age_seconds
+        eval_time: 15s
+        exp_samples:
+          - { labels: '{i="edge"}',   value: 1 }
+          - { labels: '{i="stale"}',  value: 2 }
+          - { labels: '{i="failed"}', value: 0 }
+
+  - name: workers not live, observed zero versus no data
+    interval: 15s
+    input_series:
+      - { series: 'ledgerflow_health_live{job="a",instance="1"}', values: '1 1 1 1' }
+      - { series: 'ledgerflow_health_live{job="a",instance="2"}', values: '1 1 1 0' }
+      - { series: 'ledgerflow_health_ready{job="a",instance="1"}', values: '1 1 1 1' }
+    promql_expr_test:
+      - expr: count(ledgerflow_health_live == 0) or (count(ledgerflow_health_live) * 0)
+        eval_time: 15s
+        exp_samples:
+          - { labels: '{}', value: 0 }
+      - expr: count(ledgerflow_health_live == 0) or (count(ledgerflow_health_live) * 0)
+        eval_time: 45s
+        exp_samples:
+          - { labels: '{}', value: 1 }
+      - expr: count(ledgerflow_health_ready == 0) or (count(ledgerflow_health_ready) * 0)
+        eval_time: 15s
+        exp_samples:
+          - { labels: '{}', value: 0 }
+      # a metric nobody exports: no data, never a healthy 0
+      - expr: count(ledgerflow_health_nothing == 0) or (count(ledgerflow_health_nothing) * 0)
+        eval_time: 15s
+        exp_samples: []
+      - expr: count(ledgerflow_health_live)
+        eval_time: 15s
+        exp_samples:
+          - { labels: '{}', value: 2 }
+
+  - name: targets down and alert counts show an observed zero only when the thing was observed
+    interval: 15s
+    input_series:
+      - { series: 'up{job="api"}', values: '1 1' }
+      - { series: 'up{job="w"}', values: '1 0' }
+      - { series: 'prometheus_rule_group_rules{rule_group="g"}', values: '5 5' }
+      - { series: 'ALERTS{alertname="X",alertstate="firing"}', values: '_ 1' }
+    promql_expr_test:
+      - expr: count(up == 0) or (count(up) * 0)
+        eval_time: 0s
+        exp_samples:
+          - { labels: '{}', value: 0 }
+      - expr: count(up == 0) or (count(up) * 0)
+        eval_time: 15s
+        exp_samples:
+          - { labels: '{}', value: 1 }
+      - expr: count(ALERTS{alertstate="firing"}) or (sum(prometheus_rule_group_rules) * 0)
+        eval_time: 0s
+        exp_samples:
+          - { labels: '{}', value: 0 }
+      - expr: count(ALERTS{alertstate="firing"}) or (sum(prometheus_rule_group_rules) * 0)
+        eval_time: 15s
+        exp_samples:
+          - { labels: '{}', value: 1 }
+      # no rules loaded and no alerts: unknown, not a healthy zero
+      - expr: count(ALERTS{alertstate="pending"}) or (sum(prometheus_rule_group_nothing) * 0)
+        eval_time: 15s
+        exp_samples: []
+      # the exact "Alerts pending" tile: an observed 0 while rules are loaded and nothing is pending, a count when something is
+      - expr: count(ALERTS{alertstate="pending"}) or (sum(prometheus_rule_group_rules) * 0)
+        eval_time: 0s
+        exp_samples:
+          - { labels: '{}', value: 0 }
+      - expr: count(ALERTS{alertstate="pending"}) or (sum(prometheus_rule_group_rules) * 0)
+        eval_time: 15s
+        exp_samples:
+          - { labels: '{}', value: 0 }
+
+  - name: the alerts-pending tile counts pending alerts and is No data when no rules are loaded
+    interval: 15s
+    input_series:
+      - { series: 'prometheus_rule_group_rules{rule_group="g"}', values: '5 5' }
+      - { series: 'ALERTS{alertname="Y",alertstate="pending"}', values: '_ 1' }
+    promql_expr_test:
+      - expr: count(ALERTS{alertstate="pending"}) or (sum(prometheus_rule_group_rules) * 0)
+        eval_time: 0s
+        exp_samples:
+          - { labels: '{}', value: 0 }
+      - expr: count(ALERTS{alertstate="pending"}) or (sum(prometheus_rule_group_rules) * 0)
+        eval_time: 15s
+        exp_samples:
+          - { labels: '{}', value: 1 }
+
+  - name: with no rule group loaded the alert tiles are No data, not a healthy zero
+    interval: 15s
+    input_series:
+      - { series: 'up{job="api"}', values: '1 1' }
+    promql_expr_test:
+      - expr: count(ALERTS{alertstate="firing"}) or (sum(prometheus_rule_group_rules) * 0)
+        eval_time: 15s
+        exp_samples: []
+      - expr: count(ALERTS{alertstate="pending"}) or (sum(prometheus_rule_group_rules) * 0)
+        eval_time: 15s
+        exp_samples: []

@@ -146,6 +146,9 @@ class RecoveryWorkerIT extends WorkerTestSupport {
                 awaitCondition("every parked notification recovered", Duration.ofSeconds(30), () ->
                         recoveries(db).size() == 3 && recoveries(db).stream().allMatch(s -> s.status() == Status.RECOVERED));
                 assertThat(worker.isHealthy()).isTrue();
+                // The rows are committed per item but the totals are added when the pass ends, a moment later.
+                awaitCondition("the pass has reported its three recoveries", Duration.ofSeconds(10),
+                        () -> worker.total(ParkedRecovery.ItemOutcome.RECOVERED) == 3);
                 assertThat(worker.total(ParkedRecovery.ItemOutcome.RECOVERED)).isEqualTo(3);
             }
             assertThat(allocations(db, t)).isEqualTo(3);

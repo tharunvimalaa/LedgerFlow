@@ -1,0 +1,11 @@
+# Monitoring for the distributed stack (Stage 3D.1, ADR-0028): switches Prometheus to the configuration that also finds
+# every worker role (by Docker DNS, so every replica) and loads the pipeline alert rules. Use after compose.monitoring.yaml.
+services:
+  prometheus:
+    command:
+      - --config.file=/etc/prometheus/prometheus.distributed.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=2d
+      - --storage.tsdb.retention.size=512MB
+      - --web.listen-address=0.0.0.0:9090
+      - --log.level=info
