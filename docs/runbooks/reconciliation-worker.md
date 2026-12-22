@@ -39,7 +39,7 @@ Configuration (environment; defaults are the local, disposable values of `infra/
 | Variable | Default | Meaning |
 |---|---|---|
 | `LEDGERFLOW_DB_URL`, `LEDGERFLOW_DB_USER`, `LEDGERFLOW_DB_PASSWORD` | as for the relay | the restricted runtime role, never the owner |
-| `LEDGERFLOW_KAFKA_BOOTSTRAP` | `127.0.0.1:59092` | broker |
+| `LEDGERFLOW_KAFKA_BOOTSTRAP` | `127.0.0.1:19092` | broker |
 | `LEDGERFLOW_WORKER_NAME` | `reconciler-<pid>` | thread names, client ids, pool name |
 | `LEDGERFLOW_RECON_GROUP` | `ledgerflow.reconciliation.v1` | consumer group and the scope of processed-event markers |
 | `LEDGERFLOW_RECON_CONCURRENCY` | 1 | consumers (one `KafkaConsumer` and one poll thread each), 1 to 8 |

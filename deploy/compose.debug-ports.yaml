@@ -1,0 +1,11 @@
+# Opt-in only (Stage 3A, ADR-0024): publishes the demo's PostgreSQL on the host's loopback for psql or an IDE.
+#   docker compose -f deploy/compose.yaml [-f deploy/compose.distributed.yaml] -f deploy/compose.debug-ports.yaml up -d
+# Off by default: the portable configuration publishes no database or broker port. The default host port (15433)
+# differs from the development database's (15432) and lies below the ranges Docker draws automatic host ports from
+# (Linux 32768-60999, macOS and Windows 49152-65535). Another program, or a Windows reserved port range, can still
+# hold it: set LEDGERFLOW_DEMO_DB_PORT. Kafka is not published: use
+#   docker compose -f deploy/compose.yaml -f deploy/compose.distributed.yaml exec kafka /opt/kafka/bin/kafka-topics.sh ...
+services:
+  postgres:
+    ports:
+      - "127.0.0.1:${LEDGERFLOW_DEMO_DB_PORT:-15433}:5432"

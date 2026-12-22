@@ -33,3 +33,5 @@ Source of truth: `LedgerFlow-Blueprint.md`. Progress log: `docs/progress.md`. De
 - Unit tests only: `./mvnw test`
 - Database: `docker compose -f infra/compose.yaml up -d --wait` / `... down`
 - Run API: `./mvnw -pl api -am package -DskipTests && java -jar api/target/ledgerflow-api-0.1.0-SNAPSHOT.jar`
+- Portable demo (Stage 3A, separate project `ledgerflow-demo`): `docker compose -f deploy/compose.yaml [-f deploy/compose.distributed.yaml] up -d --build --wait`
+- Stack tests (isolated `ledgerflow-st-*` projects): `python3 -I deploy/test/stacktest.py all`

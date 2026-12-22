@@ -39,8 +39,8 @@ class EventsInfrastructureTest {
         }
         assertThat(serviceBlock(c, "postgres")).doesNotContain("profiles:");
         String kafka = serviceBlock(c, "kafka");
-        assertThat(kafka).contains("\"127.0.0.1:${LEDGERFLOW_KAFKA_PORT:-59092}:9094\"")
-                .contains("EXTERNAL://127.0.0.1:${LEDGERFLOW_KAFKA_PORT:-59092}")
+        assertThat(kafka).contains("\"127.0.0.1:${LEDGERFLOW_KAFKA_PORT:-19092}:9094\"")
+                .contains("EXTERNAL://127.0.0.1:${LEDGERFLOW_KAFKA_PORT:-19092}")
                 .contains("KAFKA_PROCESS_ROLES: broker,controller")
                 .contains("KAFKA_AUTO_CREATE_TOPICS_ENABLE: \"false\"")
                 .contains("cpus:").contains("memory: 1g");

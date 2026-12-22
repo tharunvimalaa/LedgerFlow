@@ -122,10 +122,10 @@ public final class ReconciliationWorker implements AutoCloseable {
                     millis(env, "LEDGERFLOW_DB_IDLE_IN_TRANSACTION_TIMEOUT_MS", db.idleInTransactionTimeout()),
                     millis(env, "LEDGERFLOW_DB_POOL_TIMEOUT_MS", db.poolTimeout()));
             return new Config(
-                    env.getOrDefault("LEDGERFLOW_DB_URL", "jdbc:postgresql://127.0.0.1:55432/ledgerflow"),
+                    env.getOrDefault("LEDGERFLOW_DB_URL", "jdbc:postgresql://127.0.0.1:15432/ledgerflow"),
                     env.getOrDefault("LEDGERFLOW_DB_USER", "ledgerflow_runtime"),
                     env.getOrDefault("LEDGERFLOW_DB_PASSWORD", "ledgerflow-runtime-local-only"),
-                    env.getOrDefault("LEDGERFLOW_KAFKA_BOOTSTRAP", "127.0.0.1:59092"),
+                    env.getOrDefault("LEDGERFLOW_KAFKA_BOOTSTRAP", "127.0.0.1:19092"),
                     env.getOrDefault("LEDGERFLOW_WORKER_NAME", "reconciler-" + ProcessHandle.current().pid()),
                     settings, database);
         }

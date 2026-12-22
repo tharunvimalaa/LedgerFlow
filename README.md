@@ -72,14 +72,31 @@ limitations before quoting any of these numbers.
 | Docker | Docker Desktop / Engine with Compose v2+ | Needed for PostgreSQL and integration tests |
 | Maven | Not needed | Use the included wrapper (`./mvnw`, pins Maven 3.10.3 with SHA-256) |
 
-## Quick start
+## Run the whole system in Docker (Stage 3A)
+
+Only Docker is needed: images build locally, for your machine's architecture, from pinned public base images.
+
+```sh
+docker compose -f deploy/compose.yaml up -d --build --wait                                   # synchronous
+docker compose -f deploy/compose.yaml -f deploy/compose.distributed.yaml up -d --build --wait # Kafka + workers
+curl -s http://127.0.0.1:18080/actuator/health
+```
+
+Only the gateway is reachable from the host, on `127.0.0.1:${LEDGERFLOW_HTTP_PORT:-18080}`. It refuses foreign `Host`
+headers and cross-origin browser requests. The API listens on loopback inside the gateway's namespace. PostgreSQL and
+Kafka publish no port. Verified on macOS arm64; amd64 was exercised only under emulation; Windows and Linux hosts are
+intended but not verified. See
+[`docs/deployment.md`](docs/deployment.md) for configuration, worker replicas, resources, troubleshooting and the
+stack tests, and [ADR-0024](docs/decisions/0024-portable-compose-deployment.md) for the design.
+
+## Quick start (development: host JVM)
 
 ```bash
 export JAVA_HOME=$(/usr/libexec/java_home -v 25)   # macOS; elsewhere point JAVA_HOME at JDK 25
 
 ./mvnw verify                                       # unit + Testcontainers integration tests
 
-docker compose -f infra/compose.yaml up -d --wait   # PostgreSQL 18.7 on 127.0.0.1:55432
+docker compose -f infra/compose.yaml up -d --wait   # PostgreSQL 18.7 on 127.0.0.1:15432
 # volume created before 1E.0 only, once, after review: infra/db/bootstrap-existing-volume.sh
 ./mvnw -pl api -am package -DskipTests
 java -jar api/target/ledgerflow-api-0.1.0-SNAPSHOT.jar
@@ -119,7 +136,7 @@ infra/kafka-up.sh        # starts Kafka, then exits non-zero unless the kafka-in
 docker compose -f infra/compose.yaml --profile distributed stop kafka kafka-init   # stop; the volume keeps messages
 ```
 
-One Apache Kafka 4.4.0 broker (KRaft, combined controller and broker) on `127.0.0.1:59092`
+One Apache Kafka 4.4.0 broker (KRaft, combined controller and broker) on `127.0.0.1:19092`
 (`LEDGERFLOW_KAFKA_PORT` overrides), limited to 1 CPU / 1 GiB. **A single broker is not highly available**:
 it is a local development setup, PLAINTEXT, no authentication. Topics `ledger.invoice.v1` and
 `ledger.payment.v1` have 8 partitions and time/size retention. Retention is **not a disk quota**: Kafka deletes only closed

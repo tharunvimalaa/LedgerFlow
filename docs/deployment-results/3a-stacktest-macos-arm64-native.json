@@ -1,0 +1,656 @@
+{
+  "compose": "5.5.1",
+  "docker": "29.8.0 linux/arm64",
+  "images": {
+    "ledgerflow-app:0.1.0-local": "sha256:049a74e44158313c1fe55c41397719513ceaea74789bcf686509ac93b59b64b3 arm64",
+    "ledgerflow-gateway:1.30.9-local": "sha256:6bc6349c4bed5caacd1f1f6162c150c9790091b970fb3effcebeee189d7f289f arm64",
+    "ledgerflow-postgres:18.7-local": "sha256:f5650d5be49b8b39e878e2e7ef23c3658298e28919a527318c550e9111b5f21a arm64"
+  },
+  "leftover_test_projects": [],
+  "live_database_after": {
+    "id": "4f1d3616eff4",
+    "ports": {
+      "5432/tcp": [
+        {
+          "HostIp": "127.0.0.1",
+          "HostPort": "55432"
+        }
+      ]
+    },
+    "present": true,
+    "restarts": "0",
+    "started_at": "2026-12-19T06:08:59.714559133Z"
+  },
+  "live_database_before": {
+    "id": "4f1d3616eff4",
+    "ports": {
+      "5432/tcp": [
+        {
+          "HostIp": "127.0.0.1",
+          "HostPort": "55432"
+        }
+      ]
+    },
+    "present": true,
+    "restarts": "0",
+    "started_at": "2026-12-19T06:08:59.714559133Z"
+  },
+  "live_database_untouched": true,
+  "scenarios": {
+    "distributed": {
+      "assignment_1_replicas": {
+        "reconciler-reconciler-2c01ec48d5fe-0": [
+          "ledger.invoice.v1:0",
+          "ledger.invoice.v1:1",
+          "ledger.invoice.v1:2",
+          "ledger.invoice.v1:3",
+          "ledger.invoice.v1:4",
+          "ledger.invoice.v1:5",
+          "ledger.invoice.v1:6",
+          "ledger.invoice.v1:7",
+          "ledger.payment.v1:0",
+          "ledger.payment.v1:1",
+          "ledger.payment.v1:2",
+          "ledger.payment.v1:3",
+          "ledger.payment.v1:4",
+          "ledger.payment.v1:5",
+          "ledger.payment.v1:6",
+          "ledger.payment.v1:7"
+        ]
+      },
+      "assignment_2_replicas": {
+        "reconciler-reconciler-2c01ec48d5fe-0": [
+          "ledger.invoice.v1:0",
+          "ledger.invoice.v1:1",
+          "ledger.invoice.v1:2",
+          "ledger.invoice.v1:3",
+          "ledger.payment.v1:0",
+          "ledger.payment.v1:1",
+          "ledger.payment.v1:2",
+          "ledger.payment.v1:3"
+        ],
+        "reconciler-reconciler-d18bdc616ea4-0": [
+          "ledger.invoice.v1:4",
+          "ledger.invoice.v1:5",
+          "ledger.invoice.v1:6",
+          "ledger.invoice.v1:7",
+          "ledger.payment.v1:4",
+          "ledger.payment.v1:5",
+          "ledger.payment.v1:6",
+          "ledger.payment.v1:7"
+        ]
+      },
+      "assignment_3_replicas": {
+        "reconciler-reconciler-2c01ec48d5fe-0": [
+          "ledger.invoice.v1:0",
+          "ledger.invoice.v1:1",
+          "ledger.invoice.v1:2",
+          "ledger.payment.v1:0",
+          "ledger.payment.v1:1",
+          "ledger.payment.v1:2"
+        ],
+        "reconciler-reconciler-75014a58d00a-0": [
+          "ledger.invoice.v1:3",
+          "ledger.invoice.v1:4",
+          "ledger.invoice.v1:5",
+          "ledger.payment.v1:3",
+          "ledger.payment.v1:4",
+          "ledger.payment.v1:5"
+        ],
+        "reconciler-reconciler-8262923c0650-0": [
+          "ledger.invoice.v1:6",
+          "ledger.invoice.v1:7",
+          "ledger.payment.v1:6",
+          "ledger.payment.v1:7"
+        ]
+      },
+      "assignment_4_replicas": {
+        "reconciler-reconciler-030c4ee0aef9-0": [
+          "ledger.invoice.v1:0",
+          "ledger.invoice.v1:1",
+          "ledger.payment.v1:0",
+          "ledger.payment.v1:1"
+        ],
+        "reconciler-reconciler-2c01ec48d5fe-0": [
+          "ledger.invoice.v1:2",
+          "ledger.invoice.v1:3",
+          "ledger.payment.v1:2",
+          "ledger.payment.v1:3"
+        ],
+        "reconciler-reconciler-91fadf7c2131-0": [
+          "ledger.invoice.v1:4",
+          "ledger.invoice.v1:5",
+          "ledger.payment.v1:4",
+          "ledger.payment.v1:5"
+        ],
+        "reconciler-reconciler-d18bdc616ea4-0": [
+          "ledger.invoice.v1:6",
+          "ledger.invoice.v1:7",
+          "ledger.payment.v1:6",
+          "ledger.payment.v1:7"
+        ]
+      },
+      "clean_start_seconds": 20.6,
+      "container_architectures": {
+        "api": "aarch64",
+        "gateway": "aarch64",
+        "kafka": "aarch64",
+        "outbox-relay": "aarch64",
+        "postgres": "aarch64",
+        "reconciliation-worker": "aarch64",
+        "recovery-sweeper": "aarch64",
+        "recovery-worker": "aarch64"
+      },
+      "database_guards": {
+        "application_session": {
+          "can_disable_triggers_on_payments": false,
+          "current_user": "ledgerflow_runtime",
+          "default_transaction_read_only": "off",
+          "fsync": "on",
+          "full_page_writes": "on",
+          "is_superuser": "off",
+          "session_replication_role": "origin",
+          "synchronous_commit": "on"
+        },
+        "applied_migrations": 10,
+        "data_checksums": "on",
+        "failed_migrations": 0,
+        "fsync": "on",
+        "full_page_writes": "on",
+        "runtime_forbidden_privileges": [],
+        "runtime_owned_relations": 0,
+        "synchronous_commit": "on",
+        "triggers": 54
+      },
+      "drained_seconds_d1": 1.2,
+      "drained_seconds_d2": 1.2,
+      "drained_seconds_d3": 1.2,
+      "drained_seconds_d4": 1.3,
+      "durable_state": {
+        "after": {
+          "counts": "{\"invoices\" : 103, \"payments\" : 103, \"journals\" : 306, \"allocations\" : 100, \"tenants\" : 2}",
+          "system_identifier": "7721916874731495467",
+          "topic_ids": {
+            "ledger.invoice.v1": "ZUu6f5V8RRmQFzvdzIEnmQ",
+            "ledger.payment.v1": "mApjtF8DSIumw0Q1pLqDwg"
+          }
+        },
+        "before": {
+          "counts": "{\"invoices\" : 103, \"payments\" : 103, \"journals\" : 306, \"allocations\" : 100, \"tenants\" : 2}",
+          "system_identifier": "7721916874731495467",
+          "topic_ids": {
+            "ledger.invoice.v1": "ZUu6f5V8RRmQFzvdzIEnmQ",
+            "ledger.payment.v1": "mApjtF8DSIumw0Q1pLqDwg"
+          }
+        }
+      },
+      "from_backend_network": [
+        "8080:open",
+        "8081:closed"
+      ],
+      "graceful_stop_stop": {
+        "containers": {
+          "ledgerflow-st-dist-b16fb4-api-1": {
+            "exit": 143,
+            "marker": "2026-12-22T00:22:57.467Z  INFO 1 --- [ledgerflow-api] [tomcat-shutdown] o.s.boot.tomcat.GracefulShutdown         : Graceful shutdown complete",
+            "oom": false,
+            "unclean": false
+          },
+          "ledgerflow-st-dist-b16fb4-gateway-1": {
+            "exit": 0,
+            "marker": "2026/12/22 00:22:57 [notice] 1#1: exit",
+            "oom": false,
+            "unclean": false
+          },
+          "ledgerflow-st-dist-b16fb4-kafka-1": {
+            "exit": 143,
+            "marker": "[2026-12-22 00:22:58,510] INFO [RaftManager id=1] Graceful shutdown completed (org.apache.kafka.raft.KafkaRaftClient)",
+            "oom": false,
+            "unclean": false
+          },
+          "ledgerflow-st-dist-b16fb4-outbox-relay-1": {
+            "exit": 143,
+            "marker": "-0] d.l.worker.outbox.OutboxRelay - outbox relay relay-03feb9391c07 stopped: Stats[batches=160, published=209, retried=0, lost=0, unrecorded=0, failedBatches=0]",
+            "oom": false,
+            "unclean": false
+          },
+          "ledgerflow-st-dist-b16fb4-postgres-1": {
+            "exit": 0,
+            "marker": "2026-12-22 00:22:58.131 UTC [1] LOG:  database system is shut down",
+            "oom": false,
+            "unclean": false
+          },
+          "ledgerflow-st-dist-b16fb4-reconciliation-worker-1": {
+            "exit": 143,
+            "marker": "ityChanges=0, unstampedOffsets=0, halted=0, dispatched=88, staleCompletions=0, abandoned=0, pausedPolls=0, maxBuffered=32, maxInFlight=4, refetched=0, parked=0]",
+            "oom": false,
+            "unclean": false
+          },
+          "ledgerflow-st-dist-b16fb4-reconciliation-worker-2": {
+            "exit": 143,
+            "marker": "ityChanges=0, unstampedOffsets=0, halted=0, dispatched=36, staleCompletions=0, abandoned=0, pausedPolls=0, maxBuffered=19, maxInFlight=4, refetched=0, parked=0]",
+            "oom": false,
+            "unclean": false
+          },
+          "ledgerflow-st-dist-b16fb4-reconciliation-worker-3": {
+            "exit": 143,
+            "marker": "ityChanges=0, unstampedOffsets=0, halted=0, dispatched=15, staleCompletions=0, abandoned=0, pausedPolls=0, maxBuffered=12, maxInFlight=4, refetched=0, parked=0]",
+            "oom": false,
+            "unclean": false
+          },
+          "ledgerflow-st-dist-b16fb4-reconciliation-worker-4": {
+            "exit": 143,
+            "marker": "ityChanges=0, unstampedOffsets=0, halted=0, dispatched=19, staleCompletions=0, abandoned=0, pausedPolls=0, maxBuffered=10, maxInFlight=4, refetched=0, parked=0]",
+            "oom": false,
+            "unclean": false
+          },
+          "ledgerflow-st-dist-b16fb4-recovery-sweeper-1": {
+            "exit": 143,
+            "marker": ".l.worker.sweeper.RecoverySweeper - recovery sweeper sweeper-0e24e1532ea5 stopped: passes=19 skipped=0 failed_passes=0 examined=0 evaluated=0 payment_failures=0",
+            "oom": false,
+            "unclean": false
+          },
+          "ledgerflow-st-dist-b16fb4-recovery-worker-1": {
+            "exit": 143,
+            "marker": "-56dcbbbbabb9 stopped: passes=19 failed_passes=0 recovered=0 retry_scheduled=0 infrastructure_retry=0 exhausted=0 rejected=0 released=0 lease_lost=0 uncertain=0",
+            "oom": false,
+            "unclean": false
+          }
+        },
+        "seconds": 1.6
+      },
+      "ledger_audit_after_restart": {
+        "compensations_not_exact_inverse": 0,
+        "cross_tenant_allocations": 0,
+        "cross_tenant_lines": 0,
+        "duplicate_operation_keys": 0,
+        "invoice_allocation_drift": 0,
+        "journals_with_fewer_than_two_lines": 0,
+        "non_contiguous_line_numbers": 0,
+        "over_allocated_invoices": 0,
+        "over_applied_payments": 0,
+        "payment_allocation_drift": 0,
+        "seal_metadata_mismatch": 0,
+        "tenant_trial_balance_off": 0,
+        "unbalanced_journals": 0,
+        "unsealed_journals": 0
+      },
+      "ledger_audit_replicas_1": {
+        "compensations_not_exact_inverse": 0,
+        "cross_tenant_allocations": 0,
+        "cross_tenant_lines": 0,
+        "duplicate_operation_keys": 0,
+        "invoice_allocation_drift": 0,
+        "journals_with_fewer_than_two_lines": 0,
+        "non_contiguous_line_numbers": 0,
+        "over_allocated_invoices": 0,
+        "over_applied_payments": 0,
+        "payment_allocation_drift": 0,
+        "seal_metadata_mismatch": 0,
+        "tenant_trial_balance_off": 0,
+        "unbalanced_journals": 0,
+        "unsealed_journals": 0
+      },
+      "ledger_audit_replicas_2": {
+        "compensations_not_exact_inverse": 0,
+        "cross_tenant_allocations": 0,
+        "cross_tenant_lines": 0,
+        "duplicate_operation_keys": 0,
+        "invoice_allocation_drift": 0,
+        "journals_with_fewer_than_two_lines": 0,
+        "non_contiguous_line_numbers": 0,
+        "over_allocated_invoices": 0,
+        "over_applied_payments": 0,
+        "payment_allocation_drift": 0,
+        "seal_metadata_mismatch": 0,
+        "tenant_trial_balance_off": 0,
+        "unbalanced_journals": 0,
+        "unsealed_journals": 0
+      },
+      "ledger_audit_replicas_3": {
+        "compensations_not_exact_inverse": 0,
+        "cross_tenant_allocations": 0,
+        "cross_tenant_lines": 0,
+        "duplicate_operation_keys": 0,
+        "invoice_allocation_drift": 0,
+        "journals_with_fewer_than_two_lines": 0,
+        "non_contiguous_line_numbers": 0,
+        "over_allocated_invoices": 0,
+        "over_applied_payments": 0,
+        "payment_allocation_drift": 0,
+        "seal_metadata_mismatch": 0,
+        "tenant_trial_balance_off": 0,
+        "unbalanced_journals": 0,
+        "unsealed_journals": 0
+      },
+      "ledger_audit_replicas_4": {
+        "compensations_not_exact_inverse": 0,
+        "cross_tenant_allocations": 0,
+        "cross_tenant_lines": 0,
+        "duplicate_operation_keys": 0,
+        "invoice_allocation_drift": 0,
+        "journals_with_fewer_than_two_lines": 0,
+        "non_contiguous_line_numbers": 0,
+        "over_allocated_invoices": 0,
+        "over_applied_payments": 0,
+        "payment_allocation_drift": 0,
+        "seal_metadata_mismatch": 0,
+        "tenant_trial_balance_off": 0,
+        "unbalanced_journals": 0,
+        "unsealed_journals": 0
+      },
+      "markers_by_replica_1": {
+        "reconciler-reconciler-2c01ec48d5fe-0": 43
+      },
+      "markers_by_replica_2": {
+        "reconciler-reconciler-2c01ec48d5fe-0": 18,
+        "reconciler-reconciler-d18bdc616ea4-0": 25
+      },
+      "markers_by_replica_3": {
+        "reconciler-reconciler-2c01ec48d5fe-0": 32,
+        "reconciler-reconciler-75014a58d00a-0": 31,
+        "reconciler-reconciler-8262923c0650-0": 20
+      },
+      "markers_by_replica_4": {
+        "reconciler-reconciler-030c4ee0aef9-0": 19,
+        "reconciler-reconciler-2c01ec48d5fe-0": 13,
+        "reconciler-reconciler-91fadf7c2131-0": 15,
+        "reconciler-reconciler-d18bdc616ea4-0": 36
+      },
+      "memory_after_drain_1_replicas": {
+        "api-1": "173.1MiB / 768MiB",
+        "gateway-1": "2.945MiB / 64MiB",
+        "kafka-1": "471.4MiB / 1GiB",
+        "outbox-relay-1": "93.95MiB / 384MiB",
+        "postgres-1": "89.98MiB / 1GiB",
+        "reconciliation-worker-1": "112.4MiB / 384MiB",
+        "recovery-sweeper-1": "65.4MiB / 320MiB",
+        "recovery-worker-1": "65.02MiB / 320MiB"
+      },
+      "memory_after_drain_2_replicas": {
+        "api-1": "165.8MiB / 768MiB",
+        "gateway-1": "2.969MiB / 64MiB",
+        "kafka-1": "355.4MiB / 1GiB",
+        "outbox-relay-1": "86.23MiB / 384MiB",
+        "postgres-1": "100.9MiB / 1GiB",
+        "reconciliation-worker-1": "114.9MiB / 384MiB",
+        "reconciliation-worker-2": "111.2MiB / 384MiB",
+        "recovery-sweeper-1": "65.33MiB / 320MiB",
+        "recovery-worker-1": "65.92MiB / 320MiB"
+      },
+      "memory_after_drain_3_replicas": {
+        "api-1": "172.6MiB / 768MiB",
+        "gateway-1": "2.691MiB / 64MiB",
+        "kafka-1": "437.3MiB / 1GiB",
+        "outbox-relay-1": "93.36MiB / 384MiB",
+        "postgres-1": "127MiB / 1GiB",
+        "reconciliation-worker-1": "110.5MiB / 384MiB",
+        "reconciliation-worker-2": "107MiB / 384MiB",
+        "reconciliation-worker-3": "109.4MiB / 384MiB",
+        "recovery-sweeper-1": "65.63MiB / 320MiB",
+        "recovery-worker-1": "65.5MiB / 320MiB"
+      },
+      "memory_after_drain_4_replicas": {
+        "api-1": "174.2MiB / 768MiB",
+        "gateway-1": "2.445MiB / 64MiB",
+        "kafka-1": "618.5MiB / 1GiB",
+        "outbox-relay-1": "94.39MiB / 384MiB",
+        "postgres-1": "152.2MiB / 1GiB",
+        "reconciliation-worker-1": "113.4MiB / 384MiB",
+        "reconciliation-worker-2": "114.8MiB / 384MiB",
+        "reconciliation-worker-3": "110.2MiB / 384MiB",
+        "reconciliation-worker-4": "112.2MiB / 384MiB",
+        "recovery-sweeper-1": "65.23MiB / 320MiB",
+        "recovery-worker-1": "65.06MiB / 320MiB"
+      },
+      "project": {
+        "http_port": 23655,
+        "name": "ledgerflow-st-dist-b16fb4"
+      },
+      "published_ports": {
+        "gateway": [
+          "127.0.0.1:23655"
+        ]
+      },
+      "restart_after_stop_seconds": 25.3,
+      "result": "PASS",
+      "scale_to_1_seconds": 14.1,
+      "scale_to_4_seconds": 13.1,
+      "topics": {
+        "ledger.invoice.v1": "ZUu6f5V8RRmQFzvdzIEnmQ",
+        "ledger.payment.v1": "mApjtF8DSIumw0Q1pLqDwg"
+      },
+      "workload_d1": {
+        "expected": {
+          "allocations": 40,
+          "invoices": 41,
+          "payments": 41
+        },
+        "got": {
+          "allocations": 40,
+          "cross_tenant_invoice_allocated": 0,
+          "cross_tenant_payment_state": "AWAITING_INVOICE",
+          "invoices": 41,
+          "payments": 41,
+          "reconciled": 40
+        }
+      },
+      "workload_d2": {
+        "expected": {
+          "allocations": 20,
+          "invoices": 21,
+          "payments": 21
+        },
+        "got": {
+          "allocations": 20,
+          "cross_tenant_invoice_allocated": 0,
+          "cross_tenant_payment_state": "AWAITING_INVOICE",
+          "invoices": 21,
+          "payments": 21,
+          "reconciled": 20
+        }
+      },
+      "workload_d3": {
+        "expected": {
+          "allocations": 40,
+          "invoices": 41,
+          "payments": 41
+        },
+        "got": {
+          "allocations": 40,
+          "cross_tenant_invoice_allocated": 0,
+          "cross_tenant_payment_state": "AWAITING_INVOICE",
+          "invoices": 41,
+          "payments": 41,
+          "reconciled": 40
+        }
+      },
+      "workload_d4": {
+        "expected": {
+          "allocations": 20,
+          "invoices": 21,
+          "payments": 21
+        },
+        "got": {
+          "allocations": 20,
+          "cross_tenant_invoice_allocated": 0,
+          "cross_tenant_payment_state": "AWAITING_INVOICE",
+          "invoices": 21,
+          "payments": 21,
+          "reconciled": 20
+        }
+      }
+    },
+    "sync": {
+      "clean_start_seconds": 12.9,
+      "container_architectures": {
+        "api": "aarch64",
+        "gateway": "aarch64",
+        "postgres": "aarch64"
+      },
+      "database_guards": {
+        "application_session": {
+          "can_disable_triggers_on_payments": false,
+          "current_user": "ledgerflow_runtime",
+          "default_transaction_read_only": "off",
+          "fsync": "on",
+          "full_page_writes": "on",
+          "is_superuser": "off",
+          "session_replication_role": "origin",
+          "synchronous_commit": "on"
+        },
+        "applied_migrations": 10,
+        "data_checksums": "on",
+        "failed_migrations": 0,
+        "fsync": "on",
+        "full_page_writes": "on",
+        "runtime_forbidden_privileges": [],
+        "runtime_owned_relations": 0,
+        "synchronous_commit": "on",
+        "triggers": 54
+      },
+      "durable_state": {
+        "after_down_up": {
+          "counts": "{\"invoices\" : 11, \"payments\" : 11, \"journals\" : 32, \"allocations\" : 10, \"tenants\" : 2}",
+          "system_identifier": "7721916651253919787"
+        },
+        "before": {
+          "counts": "{\"invoices\" : 11, \"payments\" : 11, \"journals\" : 32, \"allocations\" : 10, \"tenants\" : 2}",
+          "system_identifier": "7721916651253919787"
+        }
+      },
+      "from_backend_network": [
+        "8080:open",
+        "8081:closed"
+      ],
+      "graceful_stop_stop": {
+        "containers": {
+          "ledgerflow-st-sync-c88475-api-1": {
+            "exit": 143,
+            "marker": "2026-12-22T00:20:39.523Z  INFO 1 --- [ledgerflow-api] [tomcat-shutdown] o.s.boot.tomcat.GracefulShutdown         : Graceful shutdown complete",
+            "oom": false,
+            "unclean": false
+          },
+          "ledgerflow-st-sync-c88475-gateway-1": {
+            "exit": 0,
+            "marker": "2026/12/22 00:20:39 [notice] 1#1: exit",
+            "oom": false,
+            "unclean": false
+          },
+          "ledgerflow-st-sync-c88475-postgres-1": {
+            "exit": 0,
+            "marker": "2026-12-22 00:20:39.597 UTC [1] LOG:  database system is shut down",
+            "oom": false,
+            "unclean": false
+          }
+        },
+        "seconds": 0.3
+      },
+      "ledger_audit_after_restart": {
+        "compensations_not_exact_inverse": 0,
+        "cross_tenant_allocations": 0,
+        "cross_tenant_lines": 0,
+        "duplicate_operation_keys": 0,
+        "invoice_allocation_drift": 0,
+        "journals_with_fewer_than_two_lines": 0,
+        "non_contiguous_line_numbers": 0,
+        "over_allocated_invoices": 0,
+        "over_applied_payments": 0,
+        "payment_allocation_drift": 0,
+        "seal_metadata_mismatch": 0,
+        "tenant_trial_balance_off": 0,
+        "unbalanced_journals": 0,
+        "unsealed_journals": 0
+      },
+      "ledger_audit_after_workload": {
+        "compensations_not_exact_inverse": 0,
+        "cross_tenant_allocations": 0,
+        "cross_tenant_lines": 0,
+        "duplicate_operation_keys": 0,
+        "invoice_allocation_drift": 0,
+        "journals_with_fewer_than_two_lines": 0,
+        "non_contiguous_line_numbers": 0,
+        "over_allocated_invoices": 0,
+        "over_applied_payments": 0,
+        "payment_allocation_drift": 0,
+        "seal_metadata_mismatch": 0,
+        "tenant_trial_balance_off": 0,
+        "unbalanced_journals": 0,
+        "unsealed_journals": 0
+      },
+      "live_dev_migration_history_read_only": "1:189266098,2:-750000593,3:-1738439536,4:-992227413,5:-332725770,6:2102566050,7:-1713017898",
+      "migrate_first_start": "2026-12-22T00:20:30.942Z INFO  [main] d.l.worker.ops.DatabaseMigrationMain - schema current: version 10 (10 migration(s) applied now, checksums validated)",
+      "migration_gate": {
+        "api_state": "exited",
+        "migrate_exit": 1,
+        "stderr_tail": [
+          " Container ledgerflow-st-sync-c88475-migrate-1 Error service \"migrate\" didn't complete successfully: exit 1",
+          "service \"migrate\" didn't complete successfully: exit 1"
+        ],
+        "up_exit": 1
+      },
+      "migration_history": "1:189266098,2:-750000593,3:-1738439536,4:-992227413,5:-332725770,6:2102566050,7:-1713017898,8:571443432,9:1683159556,10:-1061143241",
+      "project": {
+        "http_port": 24798,
+        "name": "ledgerflow-st-sync-c88475"
+      },
+      "published_ports": {
+        "gateway": [
+          "127.0.0.1:24798"
+        ]
+      },
+      "restart_after_down_seconds": 12.5,
+      "restart_after_stop_seconds": 12.3,
+      "result": "PASS",
+      "services": {
+        "api": [
+          "running",
+          "healthy"
+        ],
+        "gateway": [
+          "running",
+          "healthy"
+        ],
+        "migrate": [
+          "exited",
+          ""
+        ],
+        "postgres": [
+          "running",
+          "healthy"
+        ]
+      },
+      "workload_s1": {
+        "expected": {
+          "allocations": 10,
+          "invoices": 11,
+          "payments": 11
+        },
+        "got": {
+          "allocations": 10,
+          "cross_tenant_invoice_allocated": 0,
+          "cross_tenant_payment_state": "AWAITING_INVOICE",
+          "invoices": 11,
+          "payments": 11,
+          "reconciled": 10
+        }
+      },
+      "workload_s2": {
+        "expected": {
+          "allocations": 6,
+          "invoices": 7,
+          "payments": 7
+        },
+        "got": {
+          "allocations": 6,
+          "cross_tenant_invoice_allocated": 0,
+          "cross_tenant_payment_state": "AWAITING_INVOICE",
+          "invoices": 7,
+          "payments": 7,
+          "reconciled": 6
+        }
+      }
+    }
+  },
+  "started": "2026-12-22T00:20:23Z"
+}

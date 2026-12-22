@@ -38,3 +38,6 @@ backups/
 # Python
 __pycache__/
 *.pyc
+
+# Stage 3A stack-test reports (curated evidence goes in docs/)
+deploy/test/out/

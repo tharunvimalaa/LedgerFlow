@@ -92,7 +92,7 @@ public final class RecoveryWorker implements AutoCloseable {
                             intValue(env, "LEDGERFLOW_RECON_WAKE_ROUNDS", p.maxWakeRounds()),
                             p.wakeAttempts(), p.processingAttempts()));
             return new Config(
-                    env.getOrDefault("LEDGERFLOW_DB_URL", "jdbc:postgresql://127.0.0.1:55432/ledgerflow"),
+                    env.getOrDefault("LEDGERFLOW_DB_URL", "jdbc:postgresql://127.0.0.1:15432/ledgerflow"),
                     env.getOrDefault("LEDGERFLOW_DB_USER", "ledgerflow_runtime"),
                     env.getOrDefault("LEDGERFLOW_DB_PASSWORD", "ledgerflow-runtime-local-only"),
                     env.getOrDefault("LEDGERFLOW_RECOVERY_NAME", "recovery-" + ProcessHandle.current().pid()),

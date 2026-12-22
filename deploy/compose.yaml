@@ -1,0 +1,172 @@
+# LedgerFlow portable demo: the whole system in Docker (Stage 3A, ADR-0024). Synthetic data only.
+#
+#   Synchronous (default):  docker compose -f deploy/compose.yaml up -d --build --wait
+#   Distributed:            docker compose -f deploy/compose.yaml -f deploy/compose.distributed.yaml up -d --build --wait
+#   Stop (keeps data):      docker compose -f deploy/compose.yaml -f deploy/compose.distributed.yaml stop
+#   Remove (keeps data):    docker compose -f deploy/compose.yaml -f deploy/compose.distributed.yaml down
+#
+# This is a separate compose project ("ledgerflow-demo") from the development database in infra/compose.yaml
+# ("ledgerflow"). Its containers, network and volumes are its own: it never uses ledgerflow-postgres or the
+# ledgerflow-pgdata volume, and it publishes no database or broker port.
+#
+# Network design (ADR-0024):
+#   - `backend` is an internal network (no route out of Docker). PostgreSQL, Kafka and every worker live only there.
+#   - `netns` holds one network namespace and does nothing else (as a pod's pause container does). It is the only
+#     container with a host port, published on 127.0.0.1 only (LEDGERFLOW_HTTP_PORT).
+#   - The gateway (nginx) and the API both join that namespace. The API listens on 127.0.0.1:8081 inside it, so its
+#     loopback guard is unchanged and only the gateway reaches it. The gateway serves port 8080 of the namespace,
+#     forwards /v1/ and health only, and refuses unexpected Host headers and cross-origin browser requests.
+#     Because neither of them owns the namespace, either can crash, restart or be recreated without cutting the
+#     other off (tested by deploy/test/stacktest.py; recovery for the holder itself: docs/deployment.md).
+#
+# Volumes are named by the project (ledgerflow-demo_pgdata, ...), so `-p <other name>` gives fully separate
+# resources; that is how the stack tests run (deploy/test/stacktest.py). Volume names are deliberately not fixed.
+name: ledgerflow-demo
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+# Connection settings shared by the services that connect as the restricted runtime role (ADR-0008). Fixed
+# in-network values: the host's LEDGERFLOW_DB_URL (the development database) is never interpolated here.
+x-runtime-db: &runtime-db
+  LEDGERFLOW_DB_URL: jdbc:postgresql://postgres:5432/ledgerflow
+  LEDGERFLOW_DB_USER: ledgerflow_runtime
+  LEDGERFLOW_DB_PASSWORD: ${LEDGERFLOW_DB_PASSWORD:-ledgerflow-runtime-local-only}
+
+# JVM options of every Java container, read by the image's entry point. Compose passes a host variable into a
+# container only when it is listed, so it is listed here explicitly (and in compose.distributed.yaml).
+x-java: &java
+  LEDGERFLOW_JAVA_OPTS: ${LEDGERFLOW_JAVA_OPTS:--XX:MaxRAMPercentage=60 -XX:+ExitOnOutOfMemoryError}
+
+services:
+  postgres:
+    build:
+      context: ..
+      dockerfile: deploy/postgres/Dockerfile
+    image: ledgerflow-postgres:18.7-local
+    environment:
+      POSTGRES_DB: ledgerflow
+      # Bootstrap administrator: creates the roles once, on a fresh volume. No service connects as it.
+      POSTGRES_USER: ${LEDGERFLOW_DB_ADMIN_USER:-ledgerflow}
+      POSTGRES_PASSWORD: ${LEDGERFLOW_DB_ADMIN_PASSWORD:-ledgerflow-local-only}
+      LEDGERFLOW_MIGRATOR_PASSWORD: ${LEDGERFLOW_MIGRATION_PASSWORD:-ledgerflow-migrator-local-only}
+      LEDGERFLOW_RUNTIME_PASSWORD: ${LEDGERFLOW_DB_PASSWORD:-ledgerflow-runtime-local-only}
+      POSTGRES_INITDB_ARGS: --data-checksums
+    # Durability settings are PostgreSQL defaults (fsync, synchronous_commit, full_page_writes on). No ports.
+    volumes:
+      - pgdata:/var/lib/postgresql
+    networks: [backend]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d ledgerflow"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 20s
+    stop_grace_period: 60s
+    deploy:
+      resources:
+        limits: { cpus: "2", memory: 1g }
+    logging: *logging
+    restart: unless-stopped
+
+  # One-shot: validates checksums and applies pending migrations as the migration role, then exits.
+  # Everything that touches the schema waits for it to exit 0 (service_completed_successfully).
+  migrate:
+    build:
+      context: ..
+      dockerfile: deploy/app/Dockerfile
+    image: ledgerflow-app:0.1.0-local
+    command: ["migrate"]
+    environment:
+      <<: *java
+      LEDGERFLOW_MIGRATION_URL: jdbc:postgresql://postgres:5432/ledgerflow
+      LEDGERFLOW_MIGRATION_USER: ledgerflow_migrator
+      LEDGERFLOW_MIGRATION_PASSWORD: ${LEDGERFLOW_MIGRATION_PASSWORD:-ledgerflow-migrator-local-only}
+    depends_on:
+      postgres: { condition: service_healthy }
+    networks: [backend]
+    deploy:
+      resources:
+        limits: { cpus: "1", memory: 384m }
+    logging: *logging
+    restart: "no"
+
+  # Holds the network namespace that the gateway and the API share, and the only host-facing port. Runs `sleep`
+  # under an init process (it has nothing to crash and stops on SIGTERM at once).
+  netns:
+    build:
+      context: ..
+      dockerfile: deploy/gateway/Dockerfile
+    image: ledgerflow-gateway:1.30.9-local
+    entrypoint: ["sleep", "infinity"]
+    init: true
+    stop_signal: SIGTERM
+    ports:
+      - "127.0.0.1:${LEDGERFLOW_HTTP_PORT:-18080}:8080"
+    networks: [edge, backend]
+    deploy:
+      resources:
+        limits: { cpus: "0.1", memory: 16m }
+    logging: *logging
+    restart: unless-stopped
+
+  gateway:
+    image: ledgerflow-gateway:1.30.9-local
+    network_mode: "service:netns"
+    depends_on:
+      netns: { condition: service_started, restart: true }
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/gateway/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 64m }
+    logging: *logging
+    restart: unless-stopped
+
+  api:
+    image: ledgerflow-app:0.1.0-local
+    command: ["api"]
+    # Shares the netns holder's namespace: 127.0.0.1 here is reachable only by the gateway in the same namespace.
+    network_mode: "service:netns"
+    environment:
+      <<: [*runtime-db, *java]
+      # Loopback inside the shared namespace (LoopbackGuard); the gateway forwards to it.
+      SERVER_ADDRESS: 127.0.0.1
+      LEDGERFLOW_API_PORT: "8081"
+      # The migrate service owns the schema changes; the API container holds no migration-role password.
+      SPRING_FLYWAY_ENABLED: "false"
+      LEDGERFLOW_PROCESSING_MODE: synchronous
+      LEDGERFLOW_NOTIFICATIONS_MODE: none
+      # Creates these tenants if absent (no financial data). Unset: demo-a,demo-b. Set but empty: none.
+      LEDGERFLOW_DEMO_SEEDTENANTS: ${LEDGERFLOW_DEMO_TENANTS-demo-a,demo-b}
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      netns: { condition: service_started, restart: true }
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/ledgerflow", "health", "http://127.0.0.1:8081/actuator/health/readiness"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    stop_grace_period: 30s
+    deploy:
+      resources:
+        limits: { cpus: "2", memory: 768m }
+    logging: *logging
+    restart: unless-stopped
+
+networks:
+  # No external connectivity for the data tier.
+  backend:
+    internal: true
+  edge: {}
+
+volumes:
+  pgdata: {}

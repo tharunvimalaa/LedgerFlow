@@ -36,3 +36,10 @@ Until then the API is loopback-only and holds only synthetic data.
   observability profile need their own limits and a memory check before benchmarks.
 - Health details are shown in full because the API is loopback-only. Revisit if authentication
   or any non-local exposure is ever added.
+
+## Amendment (Stage 3A, 2026-12-22; ADR-0024)
+The development PostgreSQL moved from `127.0.0.1:55432` to `127.0.0.1:15432`, and the development Kafka listener from
+`127.0.0.1:59092` to `127.0.0.1:19092`. The old ports lie inside Docker's ephemeral host-port range, and on 2026-12-20
+Docker handed 55432 to Testcontainers' Ryuk (`docs/testing.md`). The container was recreated with its volume; identity,
+rows, roles, grants and migration history were verified unchanged (`docs/progress.md`, Stage 3A review corrections).
+Both are still overridable (`LEDGERFLOW_DB_PORT`, `LEDGERFLOW_KAFKA_PORT`); the API port is unchanged.

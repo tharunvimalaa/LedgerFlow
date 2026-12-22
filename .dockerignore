@@ -1,0 +1,20 @@
+# Build context for deploy/*/Dockerfile (Stage 3A). Keep it small and free of local data and secrets.
+**/target/
+.git/
+.github/
+.idea/
+.vscode/
+.claude/
+backups/
+benchmarks/
+ledgersim/
+docs/
+data/
+datasets/
+**/__pycache__/
+**/.DS_Store
+.env
+.env.*
+**/*.pem
+**/*.key
+.mvn/wrapper/maven-wrapper.jar

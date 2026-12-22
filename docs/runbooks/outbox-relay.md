@@ -31,9 +31,9 @@ Configuration (environment; defaults are the local, disposable values of `infra/
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `LEDGERFLOW_DB_URL` | `jdbc:postgresql://127.0.0.1:55432/ledgerflow` | database |
+| `LEDGERFLOW_DB_URL` | `jdbc:postgresql://127.0.0.1:15432/ledgerflow` | database |
 | `LEDGERFLOW_DB_USER` / `LEDGERFLOW_DB_PASSWORD` | `ledgerflow_runtime` / local demo password | the restricted runtime role, never the owner |
-| `LEDGERFLOW_KAFKA_BOOTSTRAP` | `127.0.0.1:59092` | broker |
+| `LEDGERFLOW_KAFKA_BOOTSTRAP` | `127.0.0.1:19092` | broker |
 | `LEDGERFLOW_RELAY_NAME` | `relay-<pid>` | thread, client id and pool name |
 | `LEDGERFLOW_OUTBOX_BATCH_SIZE` | 100 | rows per claim (1 to 1000) |
 | `LEDGERFLOW_OUTBOX_LEASE_MS` | 60000 | lease; must exceed max block + delivery timeout + margin |

@@ -297,7 +297,7 @@ behave exactly as in Stage 1, migrations V1 to V5 and the live database are unto
 
 ```
 infra/compose.yaml --profile distributed
-  kafka       apache/kafka:4.4.0, KRaft combined broker+controller, 127.0.0.1:59092, 1 CPU / 1 GiB, volume ledgerflow-kafkadata
+  kafka       apache/kafka:4.4.0, KRaft combined broker+controller, 127.0.0.1:19092 (59092 before Stage 3A), 1 CPU / 1 GiB, volume ledgerflow-kafkadata
   kafka-init  one-shot: creates ledger.invoice.v1 and ledger.payment.v1 (8 partitions, RF 1, 7 d / 64 MiB per partition)
 
 events/ (new module: domain + kafka-clients + Jackson 3; no persistence, no api)
@@ -469,7 +469,7 @@ Additions in 1B: `Postings` (domain), migration V3 (journal sealing, ADR-0005), 
 | Migration V2 | Core schema with database-enforced integrity (ADR-0004). |
 | Repositories | Tenant-scoped JDBC insert/lookup for every table. No services yet. |
 | API | Boots, runs Flyway, exposes `/actuator/health` (with DB check) and `/actuator/prometheus`. |
-| Local infra | PostgreSQL 18.7 in Compose: loopback port 55432, data checksums on, default durability, 2 CPU / 1 GiB limit. |
+| Local infra | PostgreSQL 18.7 in Compose: loopback port 15432 (55432 before Stage 3A, ADR-0024), data checksums on, default durability, 2 CPU / 1 GiB limit. |
 | CI | GitHub Actions workflow defined, not yet run (no remote exists). |
 
 ## Local deployment rules

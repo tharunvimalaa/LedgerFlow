@@ -77,7 +77,7 @@ class RecoverySettingsTest {
     @Test
     void configurationComesFromTheEnvironmentWithoutPrintingThePassword() {
         RecoveryWorker.Config c = RecoveryWorker.Config.fromEnvironment(Map.of(
-                "LEDGERFLOW_DB_URL", "jdbc:postgresql://127.0.0.1:55432/ledgerflow?password=hunter2",
+                "LEDGERFLOW_DB_URL", "jdbc:postgresql://127.0.0.1:15432/ledgerflow?password=hunter2",
                 "LEDGERFLOW_DB_PASSWORD", "hunter2",
                 "LEDGERFLOW_RECOVERY_NAME", "r1",
                 "LEDGERFLOW_RECOVERY_BUSINESS_ATTEMPTS", "7",
@@ -97,7 +97,7 @@ class RecoverySettingsTest {
 
     @Test
     void theOperatorCommandIsLocalOnly() {
-        for (String ok : new String[] {"jdbc:postgresql://127.0.0.1:55432/ledgerflow",
+        for (String ok : new String[] {"jdbc:postgresql://127.0.0.1:15432/ledgerflow",
                 "jdbc:postgresql://localhost:5432/x?sslmode=disable", "jdbc:postgresql://[::1]:5432/x",
                 "jdbc:postgresql://localhost/ledgerflow", "jdbc:postgresql://127.0.0.1:65535/relay_1-2",
                 "jdbc:postgresql://localhost:5432/x?sslmode=require&gssEncMode=disable"}) {

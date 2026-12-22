@@ -1,0 +1,159 @@
+# LedgerFlow portable demo, distributed overlay (Stage 3A, ADR-0024). Use together with compose.yaml:
+#
+#   docker compose -f deploy/compose.yaml -f deploy/compose.distributed.yaml up -d --build --wait
+#   ... --scale reconciliation-worker=3     (or LEDGERFLOW_RECON_REPLICAS=3; at most 8 do useful work, ADR-0022)
+#
+# Adds one Kafka broker (internal network only, no host port), the one-shot topic provisioning and verification, the outbox relay, the
+# reconciliation workers, the recovery sweeper and the parked-notification recovery worker, and switches the API to
+# asynchronous processing (ADR-0016). Kafka carries notifications only; PostgreSQL holds every financial fact.
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-runtime-db: &runtime-db
+  LEDGERFLOW_DB_URL: jdbc:postgresql://postgres:5432/ledgerflow
+  LEDGERFLOW_DB_USER: ledgerflow_runtime
+  LEDGERFLOW_DB_PASSWORD: ${LEDGERFLOW_DB_PASSWORD:-ledgerflow-runtime-local-only}
+
+# Same as in compose.yaml (anchors do not cross files): JVM options of every Java container.
+x-java: &java
+  LEDGERFLOW_JAVA_OPTS: ${LEDGERFLOW_JAVA_OPTS:--XX:MaxRAMPercentage=60 -XX:+ExitOnOutOfMemoryError}
+
+# Services that need the schema and both topics before they start.
+x-needs-schema-and-topics: &needs-schema-and-topics
+  migrate: { condition: service_completed_successfully }
+  kafka-init: { condition: service_completed_successfully }
+
+services:
+  api:
+    environment:
+      LEDGERFLOW_PROCESSING_MODE: ${LEDGERFLOW_PROCESSING_MODE:-asynchronous}
+      LEDGERFLOW_NOTIFICATIONS_MODE: outbox
+
+  # Same broker settings as infra/compose.yaml, minus the host listener. Keep the tag equal to ledgerflow.kafka.image.
+  kafka:
+    image: apache/kafka:4.4.0
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      CLUSTER_ID: MQQrT4QWTA6p5Cfg5UrkdA
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENERS: INTERNAL://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_OFFSETS_TOPIC_NUM_PARTITIONS: 8
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_LOG_SEGMENT_BYTES: 16777216
+      KAFKA_LOG_RETENTION_HOURS: 168
+      KAFKA_HEAP_OPTS: -Xms256m -Xmx512m
+    volumes:
+      - kafkadata:/var/lib/kafka/data
+    networks: [backend]
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server kafka:9092 >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 15s
+      retries: 12
+      start_period: 30s
+    stop_grace_period: 60s
+    deploy:
+      resources:
+        limits: { cpus: "1", memory: 1g }
+    logging: *logging
+    restart: unless-stopped
+
+  # One-shot: TopicProvisioningMain (worker jar) creates each contract topic if absent and then VERIFIES it, whether
+  # new or pre-existing: partitions, the replicas of every partition and every LedgerTopics setting. Any difference
+  # exits 1, so the relay and the workers are not started. It never alters an existing topic (ADR-0017).
+  kafka-init:
+    image: ledgerflow-app:0.1.0-local
+    command: ["provision-topics"]
+    depends_on:
+      kafka: { condition: service_healthy }
+    environment:
+      <<: *java
+      LEDGERFLOW_KAFKA_BOOTSTRAP: kafka:9092
+    networks: [backend]
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 256m }
+    logging: *logging
+    restart: "no"
+
+  outbox-relay:
+    image: ledgerflow-app:0.1.0-local
+    command: ["outbox-relay"]
+    environment:
+      <<: [*runtime-db, *java]
+      LEDGERFLOW_KAFKA_BOOTSTRAP: kafka:9092
+    depends_on: *needs-schema-and-topics
+    networks: [backend]
+    stop_grace_period: 45s
+    deploy:
+      resources:
+        limits: { cpus: "1", memory: 384m }
+    logging: *logging
+    restart: unless-stopped
+
+  reconciliation-worker:
+    image: ledgerflow-app:0.1.0-local
+    command: ["reconciliation-worker"]
+    environment:
+      <<: [*runtime-db, *java]
+      LEDGERFLOW_KAFKA_BOOTSTRAP: kafka:9092
+      # Every replica in one group (ADR-0022). Names come from the container hostname (entry point).
+      LEDGERFLOW_RECON_GROUP: ledgerflow.reconciliation.v1
+    depends_on: *needs-schema-and-topics
+    networks: [backend]
+    stop_grace_period: 45s
+    deploy:
+      replicas: ${LEDGERFLOW_RECON_REPLICAS:-2}
+      resources:
+        limits: { cpus: "1", memory: 384m }
+    logging: *logging
+    restart: unless-stopped
+
+  recovery-sweeper:
+    image: ledgerflow-app:0.1.0-local
+    command: ["recovery-sweeper"]
+    environment:
+      <<: [*runtime-db, *java]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    networks: [backend]
+    stop_grace_period: 45s
+    deploy:
+      resources:
+        limits: { cpus: "1", memory: 320m }
+    logging: *logging
+    restart: unless-stopped
+
+  recovery-worker:
+    image: ledgerflow-app:0.1.0-local
+    command: ["recovery-worker"]
+    environment:
+      <<: [*runtime-db, *java]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    networks: [backend]
+    stop_grace_period: 45s
+    deploy:
+      resources:
+        limits: { cpus: "1", memory: 320m }
+    logging: *logging
+    restart: unless-stopped
+
+volumes:
+  kafkadata: {}

@@ -2,12 +2,12 @@
 
 A trial creates containers, volumes, a Kafka consumer group and several child processes. Every one of them must be
 disposable, uniquely named for the trial and provably not part of the live local environment (`infra/compose.yaml`):
-the `ledgerflow-postgres` / `ledgerflow-kafka` containers, their volumes, ports 55432 / 59092 and the production
+the `ledgerflow-postgres` / `ledgerflow-kafka` containers, their volumes, ports 15432 / 19092 (55432 / 59092 before Stage 3A) and the production
 consumer group. The checks here run BEFORE anything is created or launched and raise `IsolationError`; nothing is
 "corrected" silently.
 
-Why child environments matter: the worker-jar processes fall back to the live defaults (`127.0.0.1:55432`,
-`127.0.0.1:59092`, group `ledgerflow.reconciliation.v1`) when a variable is missing. A child therefore never inherits
+Why child environments matter: the worker-jar processes fall back to the live defaults (`127.0.0.1:15432`,
+`127.0.0.1:19092`, group `ledgerflow.reconciliation.v1`) when a variable is missing. A child therefore never inherits
 a `LEDGERFLOW_*` variable from the shell, every variable it needs is given explicitly, and the explicit values are
 checked against this trial's own resources.
 """
@@ -20,7 +20,8 @@ COMPONENT_LABEL = "ledgerflow.bench.component"
 LIVE_CONTAINERS = frozenset({"ledgerflow-postgres", "ledgerflow-kafka", "ledgerflow-kafka-init"})
 LIVE_VOLUMES = frozenset({"ledgerflow-pgdata", "ledgerflow-kafkadata"})
 LIVE_NAMES = LIVE_CONTAINERS | LIVE_VOLUMES
-LIVE_PORTS = frozenset({55432, 59092})
+# 15432/19092 since Stage 3A (ADR-0024); 55432/59092 before, still refused in case an old .env names them.
+LIVE_PORTS = frozenset({15432, 19092, 55432, 59092})
 LIVE_GROUPS = frozenset({"ledgerflow.reconciliation.v1"})
 GROUP_PREFIX = "ledgerflow.bench."
 _RUN_ID = re.compile(r"^[0-9]{8}t[0-9]{6}-[0-9a-f]{4}$")

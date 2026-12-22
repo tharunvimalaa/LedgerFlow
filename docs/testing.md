@@ -216,12 +216,12 @@ See `docs/benchmarking.md`. `BenchmarkVerification` (api tests) is the benchmark
 
 ## Limitations
 
-- **Port collision with the live database (known, deferred).** `ledgerflow-postgres` listens on 127.0.0.1:55432,
-  inside Docker's ephemeral host-port range. On 2026-12-20 Docker gave that port to Testcontainers' Ryuk reaper, so
-  Ryuk's handshake reached PostgreSQL. All API integration tests then failed at container setup ("Can not connect to
-  Ryuk at localhost:55432"). PostgreSQL rejected every such connection before authentication: no session, read or
-  write. Re-running the build is enough. The live port stays unchanged until the Stage 3 portable-deployment work
-  (configurable host ports, ADR-0023 Limitations).
+- **Port collision with the live database (resolved in Stage 3A, ADR-0024).** Until 2026-12-22 `ledgerflow-postgres`
+  listened on 127.0.0.1:55432, inside Docker's ephemeral host-port range. On 2026-12-20 Docker gave that port to
+  Testcontainers' Ryuk reaper, and all API integration tests failed at container setup ("Can not connect to Ryuk at
+  localhost:55432"); PostgreSQL rejected every such connection before authentication. The development defaults are
+  now 15432 (PostgreSQL) and 19092 (Kafka), below the ranges Docker draws automatic ports from. The guards refuse
+  both the old and the new live ports.
 - The oracle encodes the documented rules; an error in the rules would be shared by truth and system.
 - Keyed replay preserves per-scenario order only; arbitrary cross-delivery races are covered by the engine's own
   concurrency tests, not by LedgerSim.

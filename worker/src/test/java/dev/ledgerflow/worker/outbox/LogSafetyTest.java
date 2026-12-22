@@ -34,8 +34,8 @@ class LogSafetyTest {
 
     @Test
     void credentialsAreRedacted() {
-        assertThat(LogSafety.safe("jdbc:postgresql://u:s3cret@127.0.0.1:55432/ledgerflow?user=u&password=s3cret"))
-                .isEqualTo("jdbc:postgresql://***@127.0.0.1:55432/ledgerflow?user=u&password=***")
+        assertThat(LogSafety.safe("jdbc:postgresql://u:s3cret@127.0.0.1:15432/ledgerflow?user=u&password=s3cret"))
+                .isEqualTo("jdbc:postgresql://***@127.0.0.1:15432/ledgerflow?user=u&password=***")
                 .doesNotContain("s3cret");
         assertThat(LogSafety.safe("FATAL: password authentication failed for user \"x\" (password: 'hunter2')"))
                 .doesNotContain("hunter2");
@@ -52,7 +52,7 @@ class LogSafetyTest {
     @Test
     void theConfigurationNeverPrintsThePasswordEvenInsideTheUrl() {
         OutboxRelay.Config c = OutboxRelay.Config.fromEnvironment(Map.of(
-                "LEDGERFLOW_DB_URL", "jdbc:postgresql://127.0.0.1:55432/ledgerflow?password=in-url",
+                "LEDGERFLOW_DB_URL", "jdbc:postgresql://127.0.0.1:15432/ledgerflow?password=in-url",
                 "LEDGERFLOW_DB_PASSWORD", "from-env"));
         assertThat(c.toString()).doesNotContain("in-url").doesNotContain("from-env");
     }

@@ -1,5 +1,128 @@
 # LedgerFlow progress log
 
+## Stage 3: product and observability (started 2026-12-21)
+
+### Stage 3A: portable deployment and infrastructure hardening (2026-12-21; review corrections 2026-12-22), accepted
+Decision record: [ADR-0024](decisions/0024-portable-compose-deployment.md) (accepted after the verification below).
+Guide: [`deployment.md`](deployment.md). Committed locally, not pushed. The frontend is not started.
+
+#### Review corrections (conditional approval, 2026-12-22)
+| # | Correction | What changed | Evidence (actual runs, 2026-12-22) |
+|---|---|---|---|
+| 1 | Development ports to 15432 / 19092 | Both were checked free first, then backed up (`pg_dumpall --globals-only`, `pg_dump -Fc`, Kafka volume record), then `docker compose -f infra/compose.yaml up -d --wait postgres` recreated the container on the same volume. Changed together: `.env.example`, `api/application.yaml`, the 5 worker defaults, their tests, `EventsInfrastructureTest`, the benchmark guard (`LIVE_PORTS` = 15432, 19092, 55432, 59092, with refusal tests), `DisposableDatabasesTest` (refuses 15432), runbooks, README, architecture, ADR-0003 amendment. Historical benchmark evidence unchanged | Before and after equal in every field: system identifier `7720893227907395627`; row counts (business tables 0, history 7); 3 roles and their attributes; memberships; 24 table and 323 column grants; ownership; 38 enabled triggers; history V1 to V7, so **V8 to V10 not applied**. Container `4f1d3616eff4` became `c5ff28b324b9`. Runtime login works, not superuser. Kafka on 19092: topic ids unchanged (`3uVpSoauT2Oz6h4PutGDOg`, `VbvlsGV1S1ODUkDt7v3hPA`), then stopped again as before. Nothing listens on 55432 or 59092 |
+| 2 | Kafka provisioning enforces existing topics | `kafka-init` runs the new `TopicProvisioningMain`, which calls the existing `TopicProvisioner.ensure` for each topic: create if absent, then verify partitions, replicas and every `LedgerTopics` setting. It never alters a topic. The shell `--create --if-not-exists` is gone | `TopicProvisioningMainIT` 4/4 on real Kafka: creates and verifies, idempotent; a 4-partition topic is refused ("ledger.invoice.v1 has 4 partitions, contract says 8") and left at 4; `retention.ms=1000` is refused and left unchanged; no default bootstrap. Stack `gates`: both cases make `up` exit 1 and `kafka-init` exit 1 with that line, relay and worker stay `created`; after removing the topic, the stack starts in 4.6 s |
+| 3 | Stack-test isolation and cleanup | Each compose call gets an explicit `--env-file` (so `deploy/.env` is not read) and a scrubbed environment. A preflight proves it. A scenario fails if `down -v` fails or leaves any container, network or volume of its project (by label and by name). The run refuses to start with, and fails with, any `ledgerflow-st-*` resource left | Preflight: plain compose read a poisoned `.env` (project `ledgerflow-poisoned`, port 1, tenants `poisoned`); with the test's env file: its own project, its port, default tenants. Every scenario logged "cleanup ... verified"; final `leftover_test_resources` empty |
+| 4 | Gateway resilience; Host and Origin | A `netns` holder owns the namespace and the only port; gateway and API both join it. nginx refuses a foreign `Host` (421), a cross-origin `Origin` (403) and a cross-site `Sec-Fetch-Site` (403). The API stays on 127.0.0.1:8081 (`LoopbackGuard` unchanged) | Old design, tested first: gateway `docker restart`, `--force-recreate` and a following `up -d` all gave 502 until the API was restarted. New design: nginx exit (restart policy), `docker restart` gateway, `up -d --force-recreate --no-deps gateway`, `compose restart gateway` each back in 1.0 s; API `docker restart` 3.1 s. A holder `docker restart` drops requests (connection reset); the documented `up -d --wait --force-recreate --no-deps gateway api` restores them. 8081 closed from the backend network before and after. 12 Host and Origin cases as expected, including a cross-origin `POST /v1/invoices`: 403, 0 rows |
+| 5 | Explicit migration URL | `DatabaseMigrationMain` requires `LEDGERFLOW_MIGRATION_URL`: no default and no fallback to `LEDGERFLOW_DB_URL` | `DatabaseMigrationMainTest.itRequiresAnExplicitMigrationUrl`: an empty environment, `LEDGERFLOW_DB_URL` only, a blank value, and user and password only all refuse |
+| 6 | `LEDGERFLOW_JAVA_OPTS`; port wording | One `x-java` anchor passes it to every Java service in both files (the first pass never passed it). Port texts now say the defaults lie below Docker's automatic ranges, and that other programs or Windows reserved ranges can still hold them | `PortableDeploymentFilesTest.everyJavaServiceReceivesTheJavaOptions`. Stack `sync`: override `-XX:MaxRAMPercentage=55 ...` in api and migrate env and in the API JVM's `/proc/1/cmdline`. `distributed`: default in all 7 Java services, in every running JVM |
+| 7 | Re-run everything | | below |
+
+Regression after the corrections:
+- `./mvnw -B clean verify`: BUILD SUCCESS in 21:55 min. Domain 118. Events 34 unit + 12 IT. Persistence 20 + 416.
+  Worker 68 + 84. API 31 + 128. 0 failures, errors or skipped. The log contains none of 15432, 19092, 55432 or 59092.
+- The run before it **failed**: 413 of 414 persistence ITs errored with "Could not connect to Ryuk at
+  localhost:62862". Docker had published Ryuk on the wildcard 0.0.0.0:62862, an automatic port. The Claude Code CLI
+  on the host was already listening on 127.0.0.1:62862 (`lsof`), and macOS allows both binds, so `localhost` reached
+  the wrong process. This is the same collision class as 55432, with an automatic port LedgerFlow does not choose.
+  The re-run, with nothing changed, passed. Recorded in ADR-0024.
+- Python: benchmark harness 106 tests OK; LedgerSim 85 OK.
+- Targeted: `PortableDeploymentFilesTest` 7 (updated for the new layout), `EventsInfrastructureTest` 4,
+  `TopicProvisioningMainIT` 4, `DatabaseMigrationMainIT` 2, `DatabaseMigrationMainTest` 3.
+- Stack test, native arm64 (Docker Desktop 29.8.0, Compose 5.5.1): `stacktest.py all` exit 0, 163 checks, 274 s
+  (preflight, sync, distributed, gates). This was the second of two identical passing native runs (the first, 272 s,
+  ran before the native images were rebuilt after the amd64 run).
+  - Clean start: sync 14.6 s, distributed 14.6 s. Restart after stop: 13.6 s and 13.8 s. Restart after `down`/`up`
+    (sync): 13.8 s.
+  - Graceful stop: sync 4 containers in 0.4 s, distributed 12 in 1.5 s. Exits were 0 or 143 only; the holder exits
+    143 with no log.
+  - Replicas 3, then 1, 4 and 2: settled, disjoint groups. Markers per owner: 32/31/20, 43, 19/13/15/36, 18/25,
+    equal to the first pass because the workload keys and range assignment are deterministic.
+  - Every workload matched, and all 14 `LedgerAudit` checks were 0 in every phase.
+  - The development database (`c5ff28b324b9`, 127.0.0.1:15432, 0 restarts) was the same before and after.
+  - Report: [`deployment-results/3a-review-stacktest-macos-arm64-native.json`](deployment-results/3a-review-stacktest-macos-arm64-native.json).
+- Stack test, linux/amd64 **under emulation** on the same Mac (images built with
+  `DOCKER_DEFAULT_PLATFORM=linux/amd64`, Kafka pulled for amd64; every container's `uname -m` was `x86_64`): exit 0,
+  163 checks, 720 s. Clean start: sync 25.4 s, distributed 46.8 s. Gateway recoveries 1.0 s, API restart 10.4 s,
+  holder recovery command worked. `gates` passed. Same markers per owner. This is not a native amd64 host. Report:
+  [`deployment-results/3a-review-stacktest-macos-amd64-emulated.json`](deployment-results/3a-review-stacktest-macos-amd64-emulated.json).
+  Afterwards the native images were rebuilt and confirmed arm64.
+- Still unverified: Windows hosts, Linux hosts, native amd64.
+
+The first-pass results below are kept as recorded. They describe the design before these corrections: the API in
+the gateway's namespace, and shell topic creation.
+
+#### Done
+- `deploy/compose.yaml` (synchronous, the default) and `deploy/compose.distributed.yaml` (Kafka, outbox relay,
+  reconciliation workers × `LEDGERFLOW_RECON_REPLICAS`, recovery sweeper, recovery worker; API asynchronous). One
+  command each. Separate project `ledgerflow-demo`, project-scoped volumes, no fixed container names.
+- Images built locally from pinned multi-arch bases: `deploy/app/Dockerfile` (Temurin 25.0.5.1+2; Maven inside the
+  build; user 10001; one image for API and workers), `deploy/postgres/Dockerfile` (bootstrap baked in),
+  `deploy/gateway/Dockerfile` (nginx 1.30.9).
+- Networking: internal `backend` network; no database or broker port; the gateway is the only host port (127.0.0.1,
+  configurable). The API joins the gateway's network namespace and listens on 127.0.0.1:8081, so `LoopbackGuard` is
+  unchanged. The gateway forwards `/v1/` and health only. The future frontend will be served by the same origin.
+  Database access is opt-in through `deploy/compose.debug-ports.yaml`.
+- One-shot gates: `migrate` (new `DatabaseMigrationMain`, validating Flyway as the migration role) and `kafka-init`.
+  Dependents use `service_completed_successfully`. The API container has Flyway off and no migration-role password.
+- Tests: `DatabaseMigrationMainTest` (2), `DatabaseMigrationMainIT` (2: same history and checksums as the reference
+  path, idempotent, refuses a checksum mismatch and changes nothing), `PortableDeploymentFilesTest` (5: images equal
+  the pinned ones, topic spec equals `LedgerTopics`, only loopback gateway port, gates, project-scoped volumes), and
+  `deploy/test/stacktest.py` (isolated compose projects, see `deployment.md`).
+- Docs: ADR-0024, `docs/deployment.md` (install, platforms, resources, configuration, troubleshooting, tests, the
+  port proposal), README section, CLAUDE.md commands.
+
+#### Found and fixed during the stage
+- The Maven wrapper in the JDK image fell back to `.tar.gz` without `unzip` and then failed the pinned `.zip` SHA-256.
+  Fixed by installing `unzip` in the build stage. Checksum validation stays on.
+- `COPY --chmod=0644` gave the directory it created mode 0644, so `/ledgerflow/bootstrap.sql` was unreadable and the
+  fresh volume's role bootstrap failed. On restart, the postgres entrypoint skipped initialisation, leaving a database
+  without roles (ADR-0024 Limitations). Fixed by creating directories explicitly. The same latent issue in the app
+  image was fixed the same way.
+- The first replica check accepted a mid-rebalance snapshot: one member held 16 partitions and the others held none,
+  but the sum was 16. It was replaced by a settled-group wait (every member owns partitions, disjoint, all 16,
+  identical in two samples), an unchanged-assignment check over each drain, and per-replica work from markers.
+
+#### Exit criteria and evidence, first pass (actual runs, 2026-12-21)
+Host: macOS, Apple M3 arm64, Docker Desktop 29.8.0 (linux/arm64), Compose 5.5.1. Reports:
+[`deployment-results/3a-stacktest-macos-arm64-native.json`](deployment-results/3a-stacktest-macos-arm64-native.json),
+[`deployment-results/3a-stacktest-macos-amd64-emulated.json`](deployment-results/3a-stacktest-macos-amd64-emulated.json).
+
+| Requirement | Result | Evidence |
+|---|---|---|
+| One-command startup | Pass | `up -d --wait` from clean (new project, new volumes, built images): synchronous 12.9 s, distributed 20.6 s (native) |
+| ARM64 | Pass (native) | every container's `uname -m` = aarch64; `stacktest.py all`: exit 0, 114 checks |
+| AMD64 | Pass under emulation only | images built with `DOCKER_DEFAULT_PLATFORM=linux/amd64` (Maven step ran: 33.2 s); every container's `uname -m` = x86_64, Kafka included; `stacktest.py all`: exit 0, 114 checks. Not a native amd64 host |
+| macOS / Windows / Linux | macOS verified; Windows and Linux **not verified** | no such host available; intended support documented |
+| Services containerised | Pass | api, migrate, outbox-relay, reconciliation-worker, recovery-sweeper, recovery-worker from one image; all ran in the distributed scenario |
+| Internal networking, no DB/broker port | Pass | only `gateway` publishes, `127.0.0.1:<random port>`; `backend` `Internal: true`; from the backend network the gateway's port 8080 is open and the API's 8081 is closed; `/actuator/prometheus` returns 404 through the gateway |
+| Configurable host ports | Pass | every run used a random `LEDGERFLOW_HTTP_PORT` in 20000 to 32000 |
+| Migrations and topics before dependents | Pass | `migrate` exited 0 ("schema current: version 10 (10 migration(s) applied now, checksums validated)"); `kafka-init` exited 0; wrong migration password: `up` exit 1, `migrate` exit 1, API not started |
+| Durability, checksums, roles, triggers | Pass | the benchmark's `require_guards`, unchanged, in both scenarios: fsync, synchronous_commit, full_page_writes, data_checksums on; 10 migrations, 0 failed; 54 triggers enabled; runtime role owns nothing, no forbidden privilege, not superuser, `session_replication_role` origin |
+| Migration checksums | Pass | history equals the development database's for its 7 versions (read in a read-only transaction); `DatabaseMigrationMainIT` |
+| Tenant isolation and financial invariants | Pass | every workload: replay and duplicate delivery gave one payment and one allocation each; a cross-tenant reference stayed `AWAITING_INVOICE` and the other tenant's invoice stayed unallocated; the 14 `LedgerAudit` checks were 0 after every phase; at most one marker per (group, event) |
+| Graceful shutdown | Pass | `compose stop`: synchronous 3 containers in 0.3 s, distributed 11 in 1.6 s; exit 143 (JVM after its hooks) or 0 (PostgreSQL, nginx); no 137, no OOM, no "did not stop cleanly"; each container logged its own stop line (`Graceful shutdown complete`, `relay-… stopped: Stats[…]`, `database system is shut down`, Kafka `Graceful shutdown completed`, nginx `exit`) |
+| Restart persistence | Pass | synchronous: `stop`/`start` and `down`/`up` kept `system_identifier` and every count; `migrate` re-ran as a no-op ("0 migration(s) applied now"). Distributed: after `stop` and `up`, the same rows and the same Kafka topic ids |
+| Configurable worker replicas | Pass | `LEDGERFLOW_RECON_REPLICAS=3`, then `--scale` 1, 4, and 2 after the restart. Each phase reached a settled group with every member owning partitions; the assignment was unchanged across the drain; markers by owner: 3 replicas 32/31/20, 1 replica 43, 4 replicas 19/13/15/36, 2 replicas 18/25 |
+| Live data untouched | Pass | `ledgerflow-postgres`: same id, start time (2026-12-19T06:08:59Z), 0 restarts, port 55432 before and after every run; no leftover `ledgerflow-st-*` project |
+| Regression | Pass | `./mvnw -B clean verify`: BUILD SUCCESS in 17:54 min; domain 118; events 32 unit + 12 IT; persistence 20 unit + 416 IT; worker 67 unit + 80 IT; api 31 unit + 128 IT; 0 failures, errors or skipped. The build log contains no `55432` |
+
+Observed memory, one `docker stats` sample after the 4-replica drain (native): 1,623 MiB across 11 containers. That is
+Kafka 619, API 174, PostgreSQL 152, each worker 110 to 115, relay 94, sweeper 65, recovery worker 65, gateway 2.4.
+This is one sample of a tiny workload, not sizing guidance. All timings above are from a single run; they are
+not benchmarks.
+
+#### Known issues and limitations (first pass; items 2 and 4 resolved by the review corrections)
+- Windows and Linux hosts and native amd64 are unverified (see the table).
+- The gateway-restart path (API without a namespace) is reasoned about, not tested. Workers have no container
+  healthcheck (ADR-0024 Limitations).
+- `infra/kafka-up.sh` is still needed for the development profile. The portable stack does not need it.
+- The development database still listens on 55432 and holds V1 to V7. **A move to 15432/19092 is proposed,
+  not applied** (`deployment.md`, "Proposed change to the development database"). Waiting for approval.
+
+#### Review gate (first pass)
+Stopped for review: nothing committed, nothing pushed, no live container changed. The review's corrections are in
+the table at the top of this section.
+
 ## Stage 2: distributed workers (started 2026-12-19), complete (2026-12-21)
 
 ### 2H.1: paired synchronous-versus-distributed benchmark series (2026-12-21), conditionally approved; conditions applied

@@ -74,9 +74,9 @@ class PublisherSettingsTest {
     @Test
     void relayConfigurationComesFromTheEnvironmentWithLocalDefaults() {
         OutboxRelay.Config d = OutboxRelay.Config.fromEnvironment(Map.of());
-        assertThat(d.jdbcUrl()).isEqualTo("jdbc:postgresql://127.0.0.1:55432/ledgerflow");
+        assertThat(d.jdbcUrl()).isEqualTo("jdbc:postgresql://127.0.0.1:15432/ledgerflow");
         assertThat(d.dbUser()).isEqualTo("ledgerflow_runtime");
-        assertThat(d.kafkaBootstrap()).isEqualTo("127.0.0.1:59092");
+        assertThat(d.kafkaBootstrap()).isEqualTo("127.0.0.1:19092");
         assertThat(d.settings()).isEqualTo(PublisherSettings.defaults());
         assertThat(d.toString()).doesNotContain(d.dbPassword());
         OutboxRelay.Config c = OutboxRelay.Config.fromEnvironment(Map.of("LEDGERFLOW_OUTBOX_BATCH_SIZE", "7",

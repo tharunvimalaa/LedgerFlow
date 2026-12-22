@@ -81,6 +81,10 @@ class IsolationTest(unittest.TestCase):
         self.refused("worker", dict(good_env("worker"), LEDGERFLOW_DB_URL="jdbc:postgresql://127.0.0.1:55432/ledgerflow"),
                      "live port")
         self.refused("relay", dict(good_env("relay"), LEDGERFLOW_KAFKA_BOOTSTRAP="127.0.0.1:59092"), "live port")
+        # The live ports since Stage 3A (ADR-0024).
+        self.refused("worker", dict(good_env("worker"), LEDGERFLOW_DB_URL="jdbc:postgresql://127.0.0.1:15432/ledgerflow"),
+                     "live port")
+        self.refused("relay", dict(good_env("relay"), LEDGERFLOW_KAFKA_BOOTSTRAP="127.0.0.1:19092"), "live port")
         self.refused("worker", dict(good_env("worker"), LEDGERFLOW_RECON_GROUP="ledgerflow.reconciliation.v1"),
                      "LEDGERFLOW_RECON_GROUP")
         self.refused("worker", dict(good_env("worker"), LEDGERFLOW_RECON_GROUP="ledgerflow.bench.20261220t110000-ffff"),
@@ -92,6 +96,7 @@ class IsolationTest(unittest.TestCase):
         self.refused("api", dict(good_env("api"), LEDGERFLOW_MIGRATION_URL="jdbc:postgresql://127.0.0.1:1234/x"),
                      "LEDGERFLOW_MIGRATION_URL")
         self.refused("api", good_env("api"), "live or invalid", db_port=55432)
+        self.refused("api", good_env("api"), "live or invalid", db_port=15432)
 
     def test_children_never_inherit_redirecting_variables(self):
         base = {"PATH": "/bin", "LEDGERFLOW_DB_URL": "jdbc:postgresql://127.0.0.1:55432/ledgerflow",
@@ -105,7 +110,7 @@ class IsolationTest(unittest.TestCase):
             with self.subTest(bad), self.assertRaises(isolation.IsolationError):
                 isolation.require_bench_name(bad)
         isolation.require_bench_name("ledgerflow-bench-x-kafka")
-        for bad in (55432, 59092, 80, 70000, "5"):
+        for bad in (15432, 19092, 55432, 59092, 80, 70000, "5"):
             with self.subTest(bad), self.assertRaises(isolation.IsolationError):
                 isolation.require_bench_port(bad)
         self.assertEqual(isolation.trial_group(RUN), "ledgerflow.bench." + RUN)

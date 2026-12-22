@@ -7,7 +7,7 @@ spring:
   # script (infra/db/README.md). The defaults are local-only demo credentials for a disposable
   # database, matching infra/compose.yaml and .env.example; they are not secrets.
   datasource:
-    url: ${LEDGERFLOW_DB_URL:jdbc:postgresql://127.0.0.1:55432/ledgerflow}
+    url: ${LEDGERFLOW_DB_URL:jdbc:postgresql://127.0.0.1:15432/ledgerflow}
     username: ${LEDGERFLOW_DB_USER:ledgerflow_runtime}
     password: ${LEDGERFLOW_DB_PASSWORD:ledgerflow-runtime-local-only}
     hikari:
@@ -15,7 +15,7 @@ spring:
       connection-timeout: 5000
   flyway:
     # A separate connection: never the application's pool, never the runtime role.
-    url: ${LEDGERFLOW_MIGRATION_URL:${LEDGERFLOW_DB_URL:jdbc:postgresql://127.0.0.1:55432/ledgerflow}}
+    url: ${LEDGERFLOW_MIGRATION_URL:${LEDGERFLOW_DB_URL:jdbc:postgresql://127.0.0.1:15432/ledgerflow}}
     user: ${LEDGERFLOW_MIGRATION_USER:ledgerflow_migrator}
     password: ${LEDGERFLOW_MIGRATION_PASSWORD:ledgerflow-migrator-local-only}
     locations: classpath:db/migration

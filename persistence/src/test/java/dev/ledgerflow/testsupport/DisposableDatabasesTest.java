@@ -27,7 +27,9 @@ class DisposableDatabasesTest {
     @Test
     void theLocalComposeDatabaseAndEveryOtherUnregisteredTargetIsRefused() {
         for (String url : new String[] {
-                "jdbc:postgresql://127.0.0.1:55432/ledgerflow",          // the live compose database
+                "jdbc:postgresql://127.0.0.1:15432/ledgerflow",          // the live compose database (Stage 3A on)
+                "jdbc:postgresql://localhost:15432/ledgerflow",          // the same, by name
+                "jdbc:postgresql://127.0.0.1:55432/ledgerflow",          // its port before Stage 3A
                 "jdbc:postgresql://localhost:5432/ledgerflow",           // a default PostgreSQL port
                 "jdbc:postgresql://localhost:41002/test",                // an unregistered port
                 "jdbc:postgresql://localhost/test",                      // no explicit port

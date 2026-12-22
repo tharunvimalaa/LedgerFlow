@@ -139,7 +139,7 @@ public final class RecoveryAdmin {
             err.println(USAGE_TEXT);
             return USAGE;
         }
-        String url = env.getOrDefault("LEDGERFLOW_DB_URL", "jdbc:postgresql://127.0.0.1:55432/ledgerflow");
+        String url = env.getOrDefault("LEDGERFLOW_DB_URL", "jdbc:postgresql://127.0.0.1:15432/ledgerflow");
         try {
             requireLocal(url);
         } catch (IllegalArgumentException e) {
