@@ -1,4 +1,4 @@
-# LedgerFlow API (Stage 1E.1)
+# LedgerFlow API (Stage 1E.1; dashboard read APIs added in Stage 3B)
 
 **Local demo only.** It uses synthetic data, listens on 127.0.0.1, and has **no authentication**.
 The `X-LedgerFlow-Tenant` header selects a demo tenant; it is not a security boundary.
@@ -105,11 +105,53 @@ curl -s -X POST "$API/v1/invoices" -H "$T" -H "$J" -d '{"source":"billing","exte
 #  "code":"VALIDATION_FAILED","errors":[{"field":"amount_minor","message":"..."}], ...}
 ```
 
+## Reading for a dashboard (Stage 3B, ADR-0025)
+Everything below is read-only, tenant-scoped, bounded and served from one consistent snapshot per request.
+
+| need | endpoint |
+|---|---|
+| headline figures | `GET /v1/dashboard/summary` (unchanged) |
+| list payments, filter, page | `GET /v1/payments?reconciliation_state=&status=&source=&payment_ref=&invoice_source=&invoice_ref=&occurred_from=&occurred_to=&order=asc\|desc&limit=&cursor=` |
+| one payment and what is recorded about it | `GET /v1/payments/{id}` |
+| its recorded history (deliveries, duplicates, allocations, review items) | `GET /v1/payments/{id}/timeline` |
+| the double-entry behind a timeline entry | `GET /v1/journals/{id}` |
+| find an invoice by the reference a customer knows | `GET /v1/invoices?source=&external_ref=` (plus the existing `status`) |
+| invoice history, review queue | `GET /v1/invoices/{id}/timeline`, `GET /v1/exceptions` (unchanged) |
+| is anything still in flight? | `GET /v1/processing/status` |
+
+**Financial state versus processing state.** `reconciliation_state`, invoice `status` and review items say what the
+ledger records. `/v1/processing/status` says whether work is pending in the pipeline. In synchronous mode (the
+default) there is no outbox, no Kafka consumer and no parking, so those blocks say `NOT_APPLICABLE` and carry `null`,
+never `0` and never an invented Kafka figure.
+
+**Zero, not applicable, unavailable.** `AVAILABLE` is measured (and `0` is a real zero), `NOT_APPLICABLE` means it
+does not exist in this configuration, `UNAVAILABLE` means it exists but the API cannot know it. Worker liveness,
+Kafka consumer lag, throughput and history are listed under `not_provided` and are never estimated (health and
+metrics are Stage 3D).
+
+**Payments are listed in id order**, which is creation order (ids are time-ordered UUIDv7); `order=desc` shows the
+newest first. `occurred_from` is inclusive and `occurred_to` exclusive. Write a timestamp's offset as `Z`, or encode
+`+` as `%2B`. A walk by cursor never repeats a row, and every row that existed when the walk began is seen once;
+rows added meanwhile may or may not be (they sort after the cursor's position). Separate page requests do not share
+one database snapshot, so a walk is not a point-in-time export. A filtered query returns a bounded page, but the work to
+fill it is not necessarily bounded (large-tenant profiling is a Stage 4 task). In the status, alert on
+`parked_notifications.unresolved`; `parked_ever` is history and includes recovered notifications.
+
+```sh
+curl -s "$API/v1/payments?reconciliation_state=NEEDS_REVIEW&order=desc&limit=20" -H "$T"
+curl -s "$API/v1/payments/$PAYMENT_ID" -H "$T"            # counts of deliveries, allocations, review items
+curl -s "$API/v1/payments/$PAYMENT_ID/timeline" -H "$T"   # entries carry journal_id
+curl -s "$API/v1/journals/$JOURNAL_ID" -H "$T"            # balanced lines, seal, compensation link
+curl -s "$API/v1/invoices?source=billing&external_ref=INV-1001" -H "$T"
+curl -s "$API/v1/processing/status" -H "$T"
+```
+
 ## Not in this stage
 - review decisions (resolving items)
 - refunds and reversals
 - Kafka
-- the frontend
+- the frontend (Stage 3C)
+- worker health, Prometheus, Grafana and engineering telemetry (Stage 3D)
 - LedgerSim
 - an endpoint for the recovery sweep
 - authentication, TLS and rate limiting

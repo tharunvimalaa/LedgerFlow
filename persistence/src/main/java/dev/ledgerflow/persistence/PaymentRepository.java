@@ -83,6 +83,87 @@ public class PaymentRepository {
                 .optional();
     }
 
+    /**
+     * Optional filters of {@link #page}. Every non-null member must match exactly; {@code occurredFrom} is inclusive
+     * and {@code occurredTo} exclusive, so adjacent ranges never overlap or leave a gap.
+     */
+    public record Filter(PaymentStatus status, ReconciliationState state, String source, String paymentRef,
+                         String invoiceSource, String invoiceRef, Instant occurredFrom, Instant occurredTo) {
+        public static final Filter NONE = new Filter(null, null, null, null, null, null, null, null);
+    }
+
+    /**
+     * One page of a tenant's payments in id order (ids are UUIDv7: creation order), ascending or descending, strictly
+     * after {@code afterId} in that order if given, at most {@code limit}. Ordered by the primary-key index
+     * {@code (tenant_id, id)}, so a page costs the same however many payments the tenant has; filters are applied to
+     * the rows that scan visits. Every value is a bind parameter; only fixed fragments are concatenated.
+     */
+    public List<Payment> page(TenantId tenant, Filter filter, UUID afterId, boolean descending, int limit) {
+        Objects.requireNonNull(tenant, "tenant");
+        Objects.requireNonNull(filter, "filter");
+        if (limit <= 0) {
+            throw new IllegalArgumentException("limit must be positive");
+        }
+        StringBuilder sql = new StringBuilder("SELECT " + COLUMNS + " FROM payments WHERE tenant_id = :tenant");
+        if (filter.status() != null) {
+            sql.append(" AND status = :status");
+        }
+        if (filter.state() != null) {
+            sql.append(" AND reconciliation_state = :state");
+        }
+        if (filter.source() != null) {
+            sql.append(" AND source = :source");
+        }
+        if (filter.paymentRef() != null) {
+            sql.append(" AND payment_ref = :ref");
+        }
+        if (filter.invoiceSource() != null) {
+            sql.append(" AND invoice_source = :invoiceSource");
+        }
+        if (filter.invoiceRef() != null) {
+            sql.append(" AND invoice_ref = :invoiceRef");
+        }
+        if (filter.occurredFrom() != null) {
+            sql.append(" AND occurred_at >= :from");
+        }
+        if (filter.occurredTo() != null) {
+            sql.append(" AND occurred_at < :to");
+        }
+        if (afterId != null) {
+            sql.append(descending ? " AND id < :after" : " AND id > :after");
+        }
+        sql.append(descending ? " ORDER BY id DESC" : " ORDER BY id").append(" LIMIT :limit");
+        JdbcClient.StatementSpec spec = jdbc.sql(sql.toString()).param("tenant", tenant.value()).param("limit", limit);
+        if (filter.status() != null) {
+            spec = spec.param("status", filter.status().name());
+        }
+        if (filter.state() != null) {
+            spec = spec.param("state", filter.state().name());
+        }
+        if (filter.source() != null) {
+            spec = spec.param("source", filter.source());
+        }
+        if (filter.paymentRef() != null) {
+            spec = spec.param("ref", filter.paymentRef());
+        }
+        if (filter.invoiceSource() != null) {
+            spec = spec.param("invoiceSource", filter.invoiceSource());
+        }
+        if (filter.invoiceRef() != null) {
+            spec = spec.param("invoiceRef", filter.invoiceRef());
+        }
+        if (filter.occurredFrom() != null) {
+            spec = spec.param("from", toDb(filter.occurredFrom()));
+        }
+        if (filter.occurredTo() != null) {
+            spec = spec.param("to", toDb(filter.occurredTo()));
+        }
+        if (afterId != null) {
+            spec = spec.param("after", afterId);
+        }
+        return spec.query(PaymentRepository::map).list();
+    }
+
     /** Reads and row-locks the payment until the caller's transaction ends. Lock after the invoice. */
     public Optional<Payment> lockById(TenantId tenant, UUID id) {
         return jdbc.sql("SELECT " + COLUMNS + " FROM payments WHERE tenant_id = :tenant AND id = :id FOR UPDATE")

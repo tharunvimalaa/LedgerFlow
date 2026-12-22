@@ -47,6 +47,27 @@ public final class Paging {
         }
     }
 
+    /**
+     * A bounded cursor scope: the endpoint name and a SHA-256 digest of every part, each length-prefixed so no two
+     * different part lists can concatenate to the same text. The parts are the tenant, every filter and the order, so
+     * a cursor still works only for the request that issued it, however long the filter values are (a cursor would
+     * otherwise grow with them and pass the {@value #MAX_CURSOR_LENGTH}-character limit). The cursor is not a secret
+     * and is not signed: the digest binds, it does not authenticate (every query is tenant-scoped regardless).
+     */
+    public static String scope(String endpoint, String... parts) {
+        try {
+            java.security.MessageDigest digest = java.security.MessageDigest.getInstance("SHA-256");
+            for (String part : parts) {
+                byte[] bytes = (part == null ? "" : part).getBytes(StandardCharsets.UTF_8);
+                digest.update((bytes.length + ":").getBytes(StandardCharsets.US_ASCII));
+                digest.update(bytes);
+            }
+            return endpoint + "/" + java.util.HexFormat.of().formatHex(digest.digest());
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     public static String encode(String scope, String... key) {
         String text = VERSION + "\n" + scope + "\n" + String.join("\n", key);
         return ENCODER.encodeToString(text.getBytes(StandardCharsets.UTF_8));

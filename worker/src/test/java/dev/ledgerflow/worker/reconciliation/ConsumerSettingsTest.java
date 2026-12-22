@@ -126,4 +126,12 @@ class ConsumerSettingsTest {
         assertThatThrownBy(() -> ReconciliationWorker.Config.fromEnvironment(Map.of(
                 "LEDGERFLOW_RECON_MAX_BUFFERED_RECORDS", "50"))).hasMessageContaining("maxBufferedRecords");
     }
+
+    @Test
+    void theStatusEndpointsDefaultGroupIsTheWorkersDefaultGroup() {
+        // The API reports processed markers for one consumer group. If the two defaults drifted apart, the status
+        // would read zeros for a deployment that is working. (Both can be overridden together by configuration.)
+        assertThat(dev.ledgerflow.persistence.ProcessingStatusQuery.DEFAULT_CONSUMER_GROUP)
+                .isEqualTo(ConsumerSettings.DEFAULT_GROUP);
+    }
 }

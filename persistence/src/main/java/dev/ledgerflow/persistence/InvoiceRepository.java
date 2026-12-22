@@ -132,17 +132,34 @@ public class InvoiceRepository {
      * a status, and by {@code invoices_tenant_id_key (tenant_id, id)} without.
      */
     public List<Invoice> page(TenantId tenant, InvoiceStatus status, UUID afterId, int limit) {
+        return page(tenant, status, null, null, afterId, limit);
+    }
+
+    /**
+     * Invoices in id order, optionally of one status, source and/or external reference (exact match). Served by
+     * {@code (tenant_id, id)} or, with a status, {@code (tenant_id, status, id)}.
+     */
+    public List<Invoice> page(TenantId tenant, InvoiceStatus status, String source, String externalRef, UUID afterId,
+                              int limit) {
         if (limit <= 0) {
             throw new IllegalArgumentException("limit must be positive");
         }
         // Only fixed fragments are concatenated; every value is a bind parameter.
         String sql = "SELECT " + COLUMNS + " FROM invoices WHERE tenant_id = :tenant"
                 + (status == null ? "" : " AND status = :status")
+                + (source == null ? "" : " AND source = :source")
+                + (externalRef == null ? "" : " AND external_ref = :externalRef")
                 + (afterId == null ? "" : " AND id > :after")
                 + " ORDER BY id LIMIT :limit";
         JdbcClient.StatementSpec spec = jdbc.sql(sql).param("tenant", tenant.value()).param("limit", limit);
         if (status != null) {
             spec = spec.param("status", status.name());
+        }
+        if (source != null) {
+            spec = spec.param("source", source);
+        }
+        if (externalRef != null) {
+            spec = spec.param("externalRef", externalRef);
         }
         if (afterId != null) {
             spec = spec.param("after", afterId);

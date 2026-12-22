@@ -1,8 +1,8 @@
 openapi: 3.1.0
 info:
   title: LedgerFlow API
-  version: 1.0.0-stage1e1
-  summary: Local, synthetic-data reconciliation engine prototype (Stage 1E.1).
+  version: 1.1.0-stage3b
+  summary: Local, synthetic-data reconciliation engine prototype (Stage 1E.1; read APIs for the dashboard added in Stage 3B).
   description: |
     **Local demo only.** The server listens on 127.0.0.1 and refuses to start on any other
     address. There is **no authentication**: the `X-LedgerFlow-Tenant` header selects a demo
@@ -53,6 +53,20 @@ info:
     worker (from the Kafka notification) and the recovery sweeper (from PostgreSQL) evaluate the payment
     later; read `status_url` or the payment for its current state. Acceptance never depends on Kafka.
 
+    **Financial state and processing state are different things (Stage 3B, ADR-0025).** A payment's
+    `reconciliation_state`, an invoice's `status` and the review items are the *financial* state: what the
+    ledger records. `GET /v1/processing/status` reports the *infrastructure* state: whether reconciliation
+    work is still pending, and, when notifications exist, the outbox, the consumer's processed markers and
+    parked notifications. Read the first for what is true about the money, the second for whether anything
+    is still in flight. A processing figure is never a statement about money.
+
+    **Zero, not applicable and unavailable (Stage 3B).** In `/v1/processing/status` every block carries an
+    `availability`. `AVAILABLE`: a measured value, and `0` is a real zero. `NOT_APPLICABLE`: the thing does not
+    exist in this configuration (for example, no outbox when `ledgerflow.notifications.mode=none`); its
+    figures are `null`, never `0`. `UNAVAILABLE`: it exists but this API cannot know it (worker liveness,
+    throughput, history); it is listed under `not_provided` with the reason and is never estimated. A `null`
+    timestamp inside an AVAILABLE block means "no such event yet" (for example nothing pending).
+
     **Rate limits:** none (loopback-only prototype).
 servers:
   - url: http://127.0.0.1:8080
@@ -62,6 +76,9 @@ tags:
   - name: payment-events
   - name: review-queue
   - name: dashboard
+  - name: payments
+  - name: journals
+  - name: processing
 paths:
   /v1/invoices:
     post:
@@ -122,12 +139,22 @@ paths:
     get:
       tags: [invoices]
       operationId: listInvoices
-      summary: List invoices in id (creation) order
+      summary: List invoices in id (creation) order, optionally searched by source and reference
+      description: |
+        `source` and `external_ref` are exact matches (an invoice's identity is tenant + source +
+        external_ref), so one invoice can be found by the reference its customer knows. All filters
+        combine with AND.
       parameters:
         - $ref: '#/components/parameters/Tenant'
         - name: status
           in: query
           schema: {$ref: '#/components/schemas/InvoiceStatus'}
+        - name: source
+          in: query
+          schema: {$ref: '#/components/schemas/Source'}
+        - name: external_ref
+          in: query
+          schema: {$ref: '#/components/schemas/Reference'}
         - $ref: '#/components/parameters/Cursor'
         - name: limit
           in: query
@@ -326,6 +353,405 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/DashboardSummary'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '500': {$ref: '#/components/responses/InternalError'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /v1/payments:
+    get:
+      tags: [payments]
+      operationId: listPayments
+      summary: List payments, filtered and paginated
+      description: |
+        The business payments of the tenant (not deliveries: one payment may have many deliveries), in id
+        order, which is creation order. `order=desc` lists the newest first. Filters are exact and combine
+        with AND; `occurred_from` is inclusive and `occurred_to` exclusive, so adjacent ranges never overlap.
+        In a URL write a timestamp's offset as `Z`, or encode `+` as `%2B`. Pagination is keyset: a cursor is
+        bound to the tenant, the filters and the order, and a row is never repeated or skipped because rows
+        were added between pages (a row added behind the cursor's position is simply not part of the walk).
+        **Consistency and cost.** One page is read from one snapshot, but separate page requests do not share a snapshot:
+        between pages rows may be added or change state, so a walk is not a point-in-time export (a row never repeats;
+        a row that existed when the walk began is seen once unless its filtered attributes changed meanwhile). The page
+        size is bounded; the work to fill a filtered page is not necessarily (a selective filter may scan many of the
+        tenant's rows). Cursors are opaque, bounded and bound to the request that issued them.
+        The state shown is the stored reconciliation outcome; whether work is still pending is in
+        `/v1/processing/status`.
+      parameters:
+        - $ref: '#/components/parameters/Tenant'
+        - name: reconciliation_state
+          in: query
+          schema: {$ref: '#/components/schemas/ReconciliationState'}
+        - name: status
+          in: query
+          schema: {$ref: '#/components/schemas/PaymentStatus'}
+        - name: source
+          in: query
+          schema: {$ref: '#/components/schemas/Source'}
+        - name: payment_ref
+          in: query
+          schema: {$ref: '#/components/schemas/Reference'}
+        - name: invoice_source
+          in: query
+          schema: {$ref: '#/components/schemas/Source'}
+        - name: invoice_ref
+          in: query
+          schema: {$ref: '#/components/schemas/Reference'}
+        - name: occurred_from
+          in: query
+          schema: {type: string, format: date-time}
+        - name: occurred_to
+          in: query
+          schema: {type: string, format: date-time}
+        - name: order
+          in: query
+          schema: {type: string, enum: [asc, desc], default: asc}
+        - $ref: '#/components/parameters/Cursor'
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 200, default: 50}
+      responses:
+        '200':
+          description: One page; `items` is empty (and `next_cursor` null) when nothing matches.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PaymentPage'}
+              examples:
+                firstPage:
+                  summary: Two payments, one reconciled and one waiting for its invoice
+                  value:
+                    items:
+                      - id: 019b4a52-3c1e-7d2a-8f10-5a6b7c8d9e01
+                        source: ledgersim
+                        payment_ref: PAY-1001
+                        invoice_source: billing
+                        invoice_ref: INV-1001
+                        currency: USD
+                        amount_minor: '125000'
+                        applied_minor: '125000'
+                        unapplied_minor: '0'
+                        status: APPLIED
+                        reconciliation_state: RECONCILED
+                        occurred_at: '2026-01-05T09:30:00Z'
+                        version: 1
+                      - id: 019b4a52-3c20-7a11-9b22-6c7d8e9fa002
+                        source: ledgersim
+                        payment_ref: PAY-1002
+                        invoice_source: billing
+                        invoice_ref: INV-2044
+                        currency: USD
+                        amount_minor: '99900'
+                        applied_minor: '0'
+                        unapplied_minor: '99900'
+                        status: UNAPPLIED
+                        reconciliation_state: AWAITING_INVOICE
+                        occurred_at: '2026-01-05T09:41:12.250000Z'
+                        version: 1
+                    next_cursor: djFccGF5bWVudHMvZGVtby1hLy4uLg
+                    limit: 2
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '500': {$ref: '#/components/responses/InternalError'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /v1/payments/{id}:
+    get:
+      tags: [payments]
+      operationId: getPayment
+      summary: One payment with the counts of what is recorded about it
+      description: |
+        The payment's current state and exact counts of its deliveries, rejected event-id reuses, allocations and
+        review items, from one snapshot (`as_of`). Open `links.timeline` for the entries behind the counts.
+        Another tenant's id is a 404.
+      parameters:
+        - $ref: '#/components/parameters/Tenant'
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: The payment.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PaymentDetail'}
+              examples:
+                reconciled:
+                  summary: A reconciled payment with a duplicate delivery
+                  value:
+                    as_of: '2026-01-05T09:45:00.512345Z'
+                    consistency: SNAPSHOT
+                    payment:
+                      id: 019b4a52-3c1e-7d2a-8f10-5a6b7c8d9e01
+                      source: ledgersim
+                      payment_ref: PAY-1001
+                      invoice_source: billing
+                      invoice_ref: INV-1001
+                      currency: USD
+                      amount_minor: '125000'
+                      applied_minor: '125000'
+                      unapplied_minor: '0'
+                      status: APPLIED
+                      reconciliation_state: RECONCILED
+                      occurred_at: '2026-01-05T09:30:00Z'
+                      version: 1
+                    records: {deliveries: 2, event_id_reuses: 0, allocations: 1, review_items: 0, open_review_items: 0}
+                    links:
+                      self: /v1/payments/019b4a52-3c1e-7d2a-8f10-5a6b7c8d9e01
+                      timeline: /v1/payments/019b4a52-3c1e-7d2a-8f10-5a6b7c8d9e01/timeline
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/InternalError'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /v1/payments/{id}/timeline:
+    get:
+      tags: [payments]
+      operationId: getPaymentTimeline
+      summary: Recorded history of one payment
+      description: |
+        Every stored delivery that resolved to the payment (the accepted one carries the receipt journal;
+        identical duplicates under new event ids and deliveries that reused the payment reference with different
+        content are listed with their status), rejected event-id reuses, allocations (with the invoice and the
+        allocation journal) and review items, in the order LedgerFlow recorded them:
+        (recorded_at, kind, entry_id). Open a `journal_id` with `/v1/journals/{id}`. The payment and the page
+        come from one snapshot.
+      parameters:
+        - $ref: '#/components/parameters/Tenant'
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/Cursor'
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 500, default: 100}
+      responses:
+        '200':
+          description: The payment and one page of its timeline.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PaymentTimelinePage'}
+              examples:
+                reconciled:
+                  summary: Receipt, a duplicate delivery and the allocation
+                  value:
+                    as_of: '2026-01-05T09:45:00.512345Z'
+                    payment:
+                      id: 019b4a52-3c1e-7d2a-8f10-5a6b7c8d9e01
+                      source: ledgersim
+                      payment_ref: PAY-1001
+                      invoice_source: billing
+                      invoice_ref: INV-1001
+                      currency: USD
+                      amount_minor: '125000'
+                      applied_minor: '125000'
+                      unapplied_minor: '0'
+                      status: APPLIED
+                      reconciliation_state: RECONCILED
+                      occurred_at: '2026-01-05T09:30:00Z'
+                      version: 1
+                    entries:
+                      - recorded_at: '2026-01-05T09:30:01.100000Z'
+                        kind: PAYMENT_DELIVERY
+                        entry_id: 019b4a52-3c1e-7d2a-8f10-5a6b7c8d9e10
+                        event_source: ledgersim
+                        event_id: EVT-1001
+                        detail: PROCESSED
+                        amount_minor: '125000'
+                        currency: USD
+                        journal_id: 019b4a52-3c1f-7b33-8a44-7d8e9fa0b011
+                        invoice_id: null
+                        invoice_source: null
+                        invoice_ref: null
+                      - recorded_at: '2026-01-05T09:30:01.400000Z'
+                        kind: ALLOCATION
+                        entry_id: 019b4a52-3c1f-7b34-8a45-7d8e9fa0b012
+                        event_source: null
+                        event_id: null
+                        detail: null
+                        amount_minor: '125000'
+                        currency: USD
+                        journal_id: 019b4a52-3c1f-7b35-8a46-7d8e9fa0b013
+                        invoice_id: 019b4a52-3b00-7c01-8e02-4a5b6c7d8e0f
+                        invoice_source: billing
+                        invoice_ref: INV-1001
+                      - recorded_at: '2026-01-05T09:31:00.900000Z'
+                        kind: PAYMENT_DELIVERY
+                        entry_id: 019b4a52-3c20-7a12-9b23-6c7d8e9fa014
+                        event_source: ledgersim
+                        event_id: EVT-1001-RETRY
+                        detail: DUPLICATE_PAYMENT
+                        amount_minor: '125000'
+                        currency: USD
+                        journal_id: null
+                        invoice_id: null
+                        invoice_source: null
+                        invoice_ref: null
+                    next_cursor: null
+                    limit: 100
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/InternalError'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /v1/journals/{id}:
+    get:
+      tags: [journals]
+      operationId: getJournal
+      summary: One double-entry journal transaction with its lines
+      description: |
+        The transaction behind a timeline entry. Posted journals are immutable; a correction is a separate
+        COMPENSATION journal, which `compensated_by_journal_id` points to when one exists. `sealed_at`,
+        `line_count` and `total_minor` are null while the journal is not sealed. Every line has a positive
+        amount; the debits equal the credits.
+      parameters:
+        - $ref: '#/components/parameters/Tenant'
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: The journal.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Journal'}
+              examples:
+                allocation:
+                  summary: An allocation moving unapplied receipts to receivables
+                  value:
+                    as_of: '2026-01-05T09:45:00.512345Z'
+                    id: 019b4a52-3c1f-7b35-8a46-7d8e9fa0b013
+                    kind: ALLOCATION
+                    operation_key: allocation/ledgersim/PAY-1001/billing/INV-1001
+                    currency: USD
+                    created_at: '2026-01-05T09:30:01.400000Z'
+                    sealed_at: '2026-01-05T09:30:01.400000Z'
+                    line_count: 2
+                    total_minor: '125000'
+                    reverses_journal_id: null
+                    compensated_by_journal_id: null
+                    lines:
+                      - {line_no: 1, account: UNAPPLIED_RECEIPTS, side: DEBIT, amount_minor: '125000'}
+                      - {line_no: 2, account: ACCOUNTS_RECEIVABLE, side: CREDIT, amount_minor: '125000'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '500': {$ref: '#/components/responses/InternalError'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /v1/processing/status:
+    get:
+      tags: [processing]
+      operationId: getProcessingStatus
+      summary: Processing state of the tenant, kept apart from its financial state
+      description: |
+        What the pipeline has recorded for the tenant, from one snapshot (`as_of`; compute ages against it).
+        It reads PostgreSQL only: it never contacts Kafka or a worker, so it reports no lag, throughput, history
+        or worker health, and says so under `not_provided`.
+
+        * `configuration` is that of the API instance that answered. `reconciliation_performed_by` is `REQUEST`
+          (synchronous processing: each request reconciles before it answers) or `WORKERS_AND_SWEEPER`.
+        * `reconciliation_backlog` applies in both modes: payments that still need an attempt.
+          `waiting_for_invoice` is not a backlog: those payments correctly wait for an invoice that does not
+          exist yet.
+        * `outbox`, `notification_processing` and `parked_notifications` exist only when notifications do. With
+          `notifications.mode=none` (and no earlier notifications for the tenant) they are `NOT_APPLICABLE`
+          with `null` figures. In synchronous mode no Kafka figure is ever shown.
+        * `published_not_processed` counts published notifications without a processed marker in the consumer
+          group. It includes parked ones (parked is not processed) and ones simply not consumed yet. Zero
+          `pending` and zero `published_not_processed` with an empty backlog means nothing is in flight.
+        * `parked_notifications`: `parked_ever` is history (it includes notifications since recovered), `unresolved`
+          is what needs attention now (everything parked and not `RECOVERED`), `recovered` is resolved, and
+          `unresolved + recovered = parked_ever`. Alert on `unresolved`, never on `parked_ever`.
+          `by_recovery` always has every key and its values sum to `parked_ever`.
+        * `outbox.leased` counts rows a publisher holds now; `outbox.retrying` counts rows whose previous attempt failed
+          with a recorded error. A first attempt is leased and not retrying.
+        * Parked notifications are attributed to the tenant the notification verifiably names. Quarantined
+          records, which could not be verified, belong to no tenant and are not counted.
+      parameters:
+        - $ref: '#/components/parameters/Tenant'
+      responses:
+        '200':
+          description: The status.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ProcessingStatus'}
+              examples:
+                asynchronous:
+                  summary: Asynchronous processing with workers, mid-flight
+                  value:
+                    as_of: '2026-01-05T09:45:00.512345Z'
+                    consistency: SNAPSHOT
+                    configuration:
+                      processing_mode: ASYNCHRONOUS
+                      notification_mode: OUTBOX
+                      reconciliation_performed_by: WORKERS_AND_SWEEPER
+                      consumer_group: ledgerflow.reconciliation.v1
+                    reconciliation_backlog:
+                      availability: AVAILABLE
+                      reason: null
+                      pending_evaluation: 3
+                      awaiting_resolvable_invoice: 1
+                      total: 4
+                      oldest_since: '2026-01-05T09:44:58.200000Z'
+                      waiting_for_invoice: 7
+                    outbox:
+                      availability: AVAILABLE
+                      reason: null
+                      pending: 3
+                      leased: 1
+                      retrying: 0
+                      published: 212
+                      oldest_pending_since: '2026-01-05T09:44:58.200000Z'
+                      last_published_at: '2026-01-05T09:44:57.900000Z'
+                    notification_processing:
+                      availability: AVAILABLE
+                      reason: null
+                      processed: {total: 209, invoice_created: 60, payment_received: 149}
+                      published_not_processed: 3
+                      last_processed_at: '2026-01-05T09:44:57.950000Z'
+                    parked_notifications:
+                      availability: AVAILABLE
+                      reason: null
+                      parked_ever: 2
+                      unresolved: 1
+                      recovered: 1
+                      by_recovery: {NOT_ENROLLED: 0, SCHEDULED: 1, LEASED: 0, RECOVERED: 1, MANUAL_REVIEW: 0}
+                    not_provided:
+                      worker_liveness: {availability: UNAVAILABLE, reason: 'workers record no heartbeat and the API does not contact them; worker health is a later stage'}
+                      kafka_consumer_lag: {availability: UNAVAILABLE, reason: 'the API does not contact Kafka; published_not_processed is the PostgreSQL-side measure'}
+                      throughput: {availability: UNAVAILABLE, reason: 'no rate or history is recorded; none is estimated'}
+                      history: {availability: UNAVAILABLE, reason: 'only current state is stored; no time series exists'}
+                synchronous:
+                  summary: Synchronous processing with no notifications (the default)
+                  value:
+                    as_of: '2026-01-05T09:45:00.512345Z'
+                    consistency: SNAPSHOT
+                    configuration:
+                      processing_mode: SYNCHRONOUS
+                      notification_mode: NONE
+                      reconciliation_performed_by: REQUEST
+                      consumer_group: ledgerflow.reconciliation.v1
+                    reconciliation_backlog:
+                      availability: AVAILABLE
+                      reason: null
+                      pending_evaluation: 0
+                      awaiting_resolvable_invoice: 0
+                      total: 0
+                      oldest_since: null
+                      waiting_for_invoice: 2
+                    outbox:
+                      availability: NOT_APPLICABLE
+                      reason: 'this API instance runs with notifications.mode=none and no notification was ever written for this tenant: there is no outbox, no Kafka consumer and no parking'
+                      pending: null
+                      leased: null
+                      retrying: null
+                      published: null
+                      oldest_pending_since: null
+                      last_published_at: null
+                    notification_processing:
+                      availability: NOT_APPLICABLE
+                      reason: 'this API instance runs with notifications.mode=none and no notification was ever written for this tenant: there is no outbox, no Kafka consumer and no parking'
+                      processed: null
+                      published_not_processed: null
+                      last_processed_at: null
+                    parked_notifications:
+                      availability: NOT_APPLICABLE
+                      reason: 'this API instance runs with notifications.mode=none and no notification was ever written for this tenant: there is no outbox, no Kafka consumer and no parking'
+                      parked_ever: null
+                      unresolved: null
+                      recovered: null
+                      by_recovery: null
+                    not_provided:
+                      worker_liveness: {availability: NOT_APPLICABLE, reason: 'requests reconcile in this mode; no worker is required'}
+                      kafka_consumer_lag: {availability: NOT_APPLICABLE, reason: 'no Kafka notifications exist for this tenant'}
+                      throughput: {availability: UNAVAILABLE, reason: 'no rate or history is recorded; none is estimated'}
+                      history: {availability: UNAVAILABLE, reason: 'only current state is stored; no time series exists'}
         '400': {$ref: '#/components/responses/BadRequest'}
         '500': {$ref: '#/components/responses/InternalError'}
         '503': {$ref: '#/components/responses/Unavailable'}
@@ -736,3 +1162,155 @@ components:
           properties:
             open: {type: integer}
             open_by_reason: {type: object, additionalProperties: {type: integer}}
+    PaymentPage:
+      type: object
+      required: [items, next_cursor, limit]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Payment'}}
+        next_cursor: {type: [string, 'null']}
+        limit: {type: integer}
+    PaymentDetail:
+      type: object
+      properties:
+        as_of: {$ref: '#/components/schemas/Timestamp'}
+        consistency: {type: string, enum: [SNAPSHOT]}
+        payment: {$ref: '#/components/schemas/Payment'}
+        records:
+          type: object
+          description: Exact counts from the same snapshot.
+          properties:
+            deliveries: {type: integer}
+            event_id_reuses: {type: integer}
+            allocations: {type: integer}
+            review_items: {type: integer, description: Of any status.}
+            open_review_items: {type: integer}
+        links:
+          type: object
+          properties:
+            self: {type: string}
+            timeline: {type: string}
+    PaymentTimelinePage:
+      type: object
+      properties:
+        as_of: {$ref: '#/components/schemas/Timestamp'}
+        payment: {$ref: '#/components/schemas/Payment'}
+        entries:
+          type: array
+          items:
+            type: object
+            properties:
+              recorded_at: {$ref: '#/components/schemas/Timestamp'}
+              kind:
+                type: string
+                enum: [PAYMENT_DELIVERY, EVENT_ID_REUSE_REJECTED, ALLOCATION, REVIEW_ITEM_OPENED]
+              entry_id: {type: string, format: uuid}
+              event_source: {type: [string, 'null']}
+              event_id: {type: [string, 'null']}
+              detail: {type: [string, 'null'], description: 'Delivery status (PROCESSED, DUPLICATE_PAYMENT, CONFLICT), conflict kind or review reason.'}
+              amount_minor: {type: [string, 'null']}
+              currency: {type: [string, 'null']}
+              journal_id: {type: [string, 'null'], format: uuid}
+              invoice_id: {type: [string, 'null'], format: uuid, description: Only for ALLOCATION.}
+              invoice_source: {type: [string, 'null']}
+              invoice_ref: {type: [string, 'null']}
+        next_cursor: {type: [string, 'null']}
+        limit: {type: integer}
+    Journal:
+      type: object
+      properties:
+        as_of: {$ref: '#/components/schemas/Timestamp'}
+        id: {type: string, format: uuid}
+        kind: {type: string, enum: [INVOICE_ISSUED, PAYMENT_RECEIVED, ALLOCATION, COMPENSATION]}
+        operation_key: {type: string}
+        currency: {$ref: '#/components/schemas/Currency'}
+        created_at: {$ref: '#/components/schemas/Timestamp'}
+        sealed_at: {type: [string, 'null'], format: date-time}
+        line_count: {type: [integer, 'null']}
+        total_minor: {type: [string, 'null']}
+        reverses_journal_id: {type: [string, 'null'], format: uuid}
+        compensated_by_journal_id: {type: [string, 'null'], format: uuid}
+        lines:
+          type: array
+          items:
+            type: object
+            properties:
+              line_no: {type: integer}
+              account: {type: string, enum: [CASH, ACCOUNTS_RECEIVABLE, REVENUE, UNAPPLIED_RECEIPTS]}
+              side: {type: string, enum: [DEBIT, CREDIT]}
+              amount_minor: {$ref: '#/components/schemas/MinorUnits'}
+    Availability:
+      type: string
+      enum: [AVAILABLE, NOT_APPLICABLE, UNAVAILABLE]
+      description: |
+        AVAILABLE: measured (zero is a real zero). NOT_APPLICABLE: does not exist in this configuration; figures are
+        null. UNAVAILABLE: exists but cannot be known by this API.
+    ProcessingStatus:
+      type: object
+      properties:
+        as_of: {$ref: '#/components/schemas/Timestamp'}
+        consistency: {type: string, enum: [SNAPSHOT]}
+        configuration:
+          type: object
+          properties:
+            processing_mode: {type: string, enum: [SYNCHRONOUS, ASYNCHRONOUS]}
+            notification_mode: {type: string, enum: [NONE, OUTBOX]}
+            reconciliation_performed_by: {type: string, enum: [REQUEST, WORKERS_AND_SWEEPER]}
+            consumer_group: {type: string}
+        reconciliation_backlog:
+          type: object
+          properties:
+            availability: {$ref: '#/components/schemas/Availability'}
+            reason: {type: [string, 'null']}
+            pending_evaluation: {type: integer}
+            awaiting_resolvable_invoice: {type: integer}
+            total: {type: integer}
+            oldest_since: {type: [string, 'null'], format: date-time}
+            waiting_for_invoice: {type: integer}
+        outbox:
+          type: object
+          properties:
+            availability: {$ref: '#/components/schemas/Availability'}
+            reason: {type: [string, 'null']}
+            pending: {type: [integer, 'null'], description: Written and not yet published (includes leased and retrying).}
+            leased: {type: [integer, 'null'], description: Of pending, held by a publisher under a live lease right now (a first attempt or a retry).}
+            retrying: {type: [integer, 'null'], description: 'Of pending, whose previous publication attempt failed and recorded an error. A first attempt in progress is leased, not retrying.'}
+            published: {type: [integer, 'null']}
+            oldest_pending_since: {type: [string, 'null'], format: date-time}
+            last_published_at: {type: [string, 'null'], format: date-time}
+        notification_processing:
+          type: object
+          properties:
+            availability: {$ref: '#/components/schemas/Availability'}
+            reason: {type: [string, 'null']}
+            processed:
+              type: [object, 'null']
+              properties:
+                total: {type: integer}
+                invoice_created: {type: integer}
+                payment_received: {type: integer}
+            published_not_processed: {type: [integer, 'null']}
+            last_processed_at: {type: [string, 'null'], format: date-time}
+        parked_notifications:
+          type: object
+          properties:
+            availability: {$ref: '#/components/schemas/Availability'}
+            reason: {type: [string, 'null']}
+            parked_ever: {type: [integer, 'null'], description: 'History: every notification ever parked, including recovered ones. Not an alert figure.'}
+            unresolved: {type: [integer, 'null'], description: 'Parked and not yet RECOVERED (not enrolled, scheduled, leased or in manual review): the figure to alert on.'}
+            recovered: {type: [integer, 'null'], description: 'Parked, then successfully recovered. Resolved; not an active failure.'}
+            by_recovery:
+              type: [object, 'null']
+              properties:
+                NOT_ENROLLED: {type: integer}
+                SCHEDULED: {type: integer}
+                LEASED: {type: integer}
+                RECOVERED: {type: integer}
+                MANUAL_REVIEW: {type: integer}
+        not_provided:
+          type: object
+          description: Metrics this endpoint never provides, each with its availability and the reason.
+          additionalProperties:
+            type: object
+            properties:
+              availability: {$ref: '#/components/schemas/Availability'}
+              reason: {type: string}

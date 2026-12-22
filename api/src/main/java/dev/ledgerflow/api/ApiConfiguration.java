@@ -7,11 +7,14 @@ import dev.ledgerflow.persistence.DashboardQuery;
 import dev.ledgerflow.persistence.InvoiceIssuanceService;
 import dev.ledgerflow.persistence.InvoiceRepository;
 import dev.ledgerflow.persistence.InvoiceTimelineQuery;
+import dev.ledgerflow.persistence.JournalDetailQuery;
 import dev.ledgerflow.persistence.NotificationMode;
 import dev.ledgerflow.persistence.PaymentEventQuery;
 import dev.ledgerflow.persistence.PaymentIntake;
 import dev.ledgerflow.persistence.PaymentRepository;
+import dev.ledgerflow.persistence.PaymentTimelineQuery;
 import dev.ledgerflow.persistence.ProcessingMode;
+import dev.ledgerflow.persistence.ProcessingStatusQuery;
 import dev.ledgerflow.persistence.ReconciliationIssueRepository;
 import dev.ledgerflow.persistence.TenantRepository;
 import java.time.Clock;
@@ -135,6 +138,21 @@ public class ApiConfiguration implements WebMvcConfigurer {
     @Bean
     InvoiceTimelineQuery invoiceTimelineQuery(PlatformTransactionManager tx, JdbcClient jdbc) {
         return new InvoiceTimelineQuery(tx, jdbc);
+    }
+
+    @Bean
+    PaymentTimelineQuery paymentTimelineQuery(PlatformTransactionManager tx, JdbcClient jdbc) {
+        return new PaymentTimelineQuery(tx, jdbc);
+    }
+
+    @Bean
+    JournalDetailQuery journalDetailQuery(PlatformTransactionManager tx, JdbcClient jdbc) {
+        return new JournalDetailQuery(tx, jdbc);
+    }
+
+    @Bean
+    ProcessingStatusQuery processingStatusQuery(PlatformTransactionManager tx, JdbcClient jdbc) {
+        return new ProcessingStatusQuery(tx, jdbc);
     }
 
     @Override

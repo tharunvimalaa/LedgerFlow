@@ -2,6 +2,54 @@
 
 ## Stage 3: product and observability (started 2026-12-21)
 
+### Stage 3B: dashboard backend and product-facing API readiness (2026-12-22; review corrections 2026-12-23), accepted
+Decision record: [ADR-0025](decisions/0025-dashboard-read-model-and-processing-status.md). API guide:
+[`api/README.md`](api/README.md). Nothing committed or pushed; the frontend is not started. The live database was not
+touched (no migration was added; V8 to V10 were not applied to it; all checks ran on disposable Testcontainers
+databases).
+
+#### Review corrections (conditional approval, 2026-12-23)
+| # | Correction | What changed | Test |
+|---|---|---|---|
+| 1 | Cursor length | `Paging.scope` digests tenant, filters and order (SHA-256, length-prefixed); used by the payment list and timeline, invoice list and timeline | `PaymentReadApiIT.cursorsStayBoundedAndWorkWithLongTenantsAndEveryLongFilter`: 63-character (maximum) tenant, maximum-length source and references, every filter, `limit=1`, three matches walked by cursor (each once, newest first, cursors under 256 characters); the cursor is still refused for another order, timestamp or tenant |
+| 2 | Retrying | `retrying` = pending with a recorded `last_error` (as `OutboxRepository.summary`); new `leased` | `aFirstPublicationAttemptIsLeasedNotRetryingAndOnlyARecordedFailureIsARetry`: initial claim (leased 1, retrying 0), failed release (retrying 1), re-claim, publication (all 0, published 1) |
+| 3 | Parked | `parked` replaced by `parked_ever` (history), `unresolved` (alert) and `recovered`; `by_recovery` sums to `parked_ever` | Updated async and sync status tests, OpenAPI examples checked by `OpenApiExamplesIT` |
+| 4 | Documentation | Bounded results versus unbounded scan cost, no shared snapshot across pages, large-tenant profiling as a Stage 4 task | ADR-0025, `api/README.md`, OpenAPI |
+
+No production financial logic and no migration changed.
+
+#### What was added (reused: summary, invoice list and timeline, payment status, exception queue)
+| Endpoint | Purpose |
+|---|---|
+| `GET /v1/payments` | list with `reconciliation_state`, `status`, `source`, `payment_ref`, `invoice_source`, `invoice_ref`, `occurred_from/to`, `order`; keyset pages |
+| `GET /v1/payments/{id}`, `/timeline` | counts and recorded history, one snapshot |
+| `GET /v1/journals/{id}` | balanced lines, seal, compensation link |
+| `GET /v1/processing/status` | backlog, outbox, processed markers, parked/recovery; `AVAILABLE` / `NOT_APPLICABLE` / `UNAVAILABLE` |
+| `GET /v1/invoices?source=&external_ref=` | exact search (new filters on the existing list) |
+
+Financial business logic is unchanged. No Flyway migration was added.
+
+#### Tests written
+`PaymentReadApiIT` (10), `ProcessingStatusSynchronousApiIT` (4), `ProcessingStatusAsynchronousApiIT` (6),
+`OpenApiExamplesIT` (2), `JournalDetailQueryIT` (2), `ProcessingStatusControllerTest` (4), a worker default-group drift
+test. They cover empty and populated tenants, every filter, both orders, cursor binding and strict parameters, amounts above
+2^53, duplicate deliveries and conflicts, allocation and review entries, cross-tenant 404s, concurrent inserts during a
+paged walk, concurrent writes during status reads (cross-block invariant `outbox.pending = 1 + backlog`), real
+publication, real consumption, parking and recovery, and both processing modes.
+
+#### Verification (actual runs)
+First run (2026-12-22): BUILD SUCCESS in 24:03, 940 Java tests.
+After the review corrections (2026-12-23): `./mvnw -B clean verify` BUILD SUCCESS in 22:39, 0 failures, 0 errors, 0
+skipped. From the Maven XML reports: domain 118, events 46, persistence 438, worker 153, API 187 (+2: the long-cursor
+regression and the outbox retry lifecycle test), **942** Java tests (911 before 3B). The Python tests (191) were not
+touched or re-run; with them the total would be 1,133. `ApiSurfaceIT` confirms the OpenAPI document lists exactly the
+implemented routes. Not run in 3B: `stacktest.py` (deployment unchanged). No migration; the live database was not touched.
+
+#### Findings during the work
+- Both an event-id reuse and a payment-reference reuse open a review item, so a payment with both shows two.
+- The database refuses a `RECOVERED` recovery without a processed marker; the status test therefore processes the
+  notification for real before completing the recovery.
+
 ### Stage 3A: portable deployment and infrastructure hardening (2026-12-21; review corrections 2026-12-22), accepted
 Decision record: [ADR-0024](decisions/0024-portable-compose-deployment.md) (accepted after the verification below).
 Guide: [`deployment.md`](deployment.md). Committed locally, not pushed. The frontend is not started.
@@ -19,7 +67,9 @@ Guide: [`deployment.md`](deployment.md). Committed locally, not pushed. The fron
 
 Regression after the corrections:
 - `./mvnw -B clean verify`: BUILD SUCCESS in 21:55 min. Domain 118. Events 34 unit + 12 IT. Persistence 20 + 416.
-  Worker 68 + 84. API 31 + 128. 0 failures, errors or skipped. The log contains none of 15432, 19092, 55432 or 59092.
+  Worker 68 + 84. API 31 + 128. 0 failures, errors or skipped. Total **911** Java tests, verified from the Maven XML
+  reports: domain 118, events 46, persistence 436, worker 152, API 159. With the 191 Python tests (benchmark harness 106,
+  LedgerSim 85) the combined total is 1,102. (An earlier summary of this run said 861; that was an arithmetic slip.) The log contains none of 15432, 19092, 55432 or 59092.
 - The run before it **failed**: 413 of 414 persistence ITs errored with "Could not connect to Ryuk at
   localhost:62862". Docker had published Ryuk on the wildcard 0.0.0.0:62862, an automatic port. The Claude Code CLI
   on the host was already listening on 127.0.0.1:62862 (`lsof`), and macOS allows both binds, so `localhost` reached

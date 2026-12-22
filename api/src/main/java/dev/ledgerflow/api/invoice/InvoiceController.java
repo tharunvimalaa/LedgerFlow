@@ -10,6 +10,7 @@ import dev.ledgerflow.api.invoice.InvoiceDtos.TimelineEntryView;
 import dev.ledgerflow.api.invoice.InvoiceDtos.TimelinePage;
 import dev.ledgerflow.api.invoice.InvoiceDtos.WakeUpView;
 import dev.ledgerflow.api.web.ApiException;
+import dev.ledgerflow.api.web.ApiPatterns;
 import dev.ledgerflow.api.web.ErrorCode;
 import dev.ledgerflow.api.web.JsonValues;
 import dev.ledgerflow.api.web.Paging;
@@ -127,19 +128,27 @@ public class InvoiceController {
         return invoices.findById(tenant, id).map(InvoiceView::of).orElseThrow(() -> ApiException.notFound("invoice"));
     }
 
-    /** Invoices in id order (creation order), optionally of one status. */
+    /**
+     * Invoices in id order (creation order), optionally of one status, source and/or external reference (exact
+     * matches), so one invoice can be found by the reference its customer knows.
+     */
     @GetMapping
     InvoicePage list(TenantId tenant, @RequestParam(required = false) String status,
+                     @RequestParam(required = false) String source,
+                     @RequestParam(name = "external_ref", required = false) String externalRef,
                      @RequestParam(required = false) String cursor, @RequestParam(required = false) String limit,
                      HttpServletRequest request) {
-        QueryParams.allowOnly(request, Set.of("status", "cursor", "limit"));
+        QueryParams.allowOnly(request, Set.of("status", "source", "external_ref", "cursor", "limit"));
         InvoiceStatus filter = QueryParams.enumValue("status", status, InvoiceStatus.class);
+        String sourceFilter = QueryParams.text("source", source, ApiPatterns.SOURCE);
+        String refFilter = QueryParams.text("external_ref", externalRef, ApiPatterns.REFERENCE);
         int size = LIST_LIMITS.parse(limit);
-        String scope = "invoices/" + tenant.value() + "/status=" + (filter == null ? "" : filter.name());
+        String scope = Paging.scope("invoices", tenant.value(), filter == null ? "" : filter.name(),
+                sourceFilter == null ? "" : sourceFilter, refFilter == null ? "" : refFilter);
         List<String> key = Paging.decode(scope, cursor, 1);
         UUID after = key == null ? null : cursorUuid(key.getFirst());
 
-        List<Invoice> rows = invoices.page(tenant, filter, after, size + 1);
+        List<Invoice> rows = invoices.page(tenant, filter, sourceFilter, refFilter, after, size + 1);
         boolean more = rows.size() > size;
         List<Invoice> page = more ? rows.subList(0, size) : rows;
         String next = more ? Paging.encode(scope, page.getLast().id().toString()) : null;
@@ -151,7 +160,7 @@ public class InvoiceController {
                           @RequestParam(required = false) String limit, HttpServletRequest request) {
         QueryParams.allowOnly(request, Set.of("cursor", "limit"));
         int size = TIMELINE_LIMITS.parse(limit);
-        String scope = "timeline/" + tenant.value() + "/" + id;
+        String scope = Paging.scope("timeline", tenant.value(), id.toString());
         List<String> key = Paging.decode(scope, cursor, 3);
         InvoiceTimelineQuery.PageKey after = null;
         if (key != null) {
