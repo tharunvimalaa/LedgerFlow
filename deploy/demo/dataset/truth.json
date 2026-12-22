@@ -1,0 +1,199 @@
+{
+ "basis": "sequential expectation: every delivery applied in events.jsonl line order (the curated demo dataset; scenarios never interact)",
+ "invariants": {
+  "rule": "invoices, invoiced, payments (unique business payments) and received are fixed by the workload; allocated per invoice = min(invoice amount, sum of unique payments that name it by (source, reference)); unapplied = received - allocated. These hold in every delivery order that delivers each original before its duplicates and conflicts. Allocation counts, which payment carries a residual, and review items for overpayment are order-dependent and are not invariants.",
+  "tenants": {
+   "demo-a": {
+    "allocated": "6973858",
+    "invoiced": "8878941",
+    "invoices": 57,
+    "payments": 58,
+    "received": "7711196",
+    "unapplied": "737338"
+   },
+   "demo-b": {
+    "allocated": "23863119",
+    "invoiced": "42444182",
+    "invoices": 27,
+    "payments": 28,
+    "received": "26077857",
+    "unapplied": "2214738"
+   }
+  },
+  "total": {
+   "allocated": "30836977",
+   "invoiced": "51323123",
+   "invoices": 84,
+   "payments": 86,
+   "received": "33789053",
+   "unapplied": "2952076"
+  }
+ },
+ "money": "decimal strings of integer minor units (USD cents)",
+ "tenants": {
+  "demo-a": {
+   "dashboard": {
+    "allocations": {
+     "amount_minor": "6973858",
+     "count": 51
+    },
+    "invoices": {
+     "allocated_minor": "6973858",
+     "amount_minor": "8878941",
+     "by_status": {
+      "OPEN": 12,
+      "PAID": 40,
+      "PARTIALLY_PAID": 5
+     },
+     "count": 57,
+     "outstanding_minor": "1905083"
+    },
+    "payment_events": {
+     "by_status": {
+      "CONFLICT": 2,
+      "DUPLICATE_PAYMENT": 3,
+      "PROCESSED": 58,
+      "RECEIVED": 0
+     },
+     "rejected_event_id_reuses": 2,
+     "stored": 63
+    },
+    "payments": {
+     "applied_minor": "6973858",
+     "by_reconciliation_state": {
+      "AWAITING_INVOICE": 2,
+      "NEEDS_REVIEW": 8,
+      "PENDING_EVALUATION": 0,
+      "RECONCILED": 48
+     },
+     "count": 58,
+     "received_minor": "7711196",
+     "unapplied_minor": "737338"
+    },
+    "review_items": {
+     "open": 12,
+     "open_by_reason": {
+      "CONFLICTING_DUPLICATE": 2,
+      "EVENT_ID_CONFLICT": 2,
+      "MISSING_REFERENCE": 3,
+      "OVERPAYMENT": 3,
+      "UNQUALIFIED_REFERENCE": 2
+     }
+    }
+   },
+   "deliveries": {
+    "by_outcome": {
+     "ACCEPTED": 63,
+     "CREATED": 57,
+     "DUPLICATE_PAYMENT": 3,
+     "EVENT_CONFLICT": 2,
+     "INVOICE_CONFLICT": 1,
+     "PAYMENT_CONFLICT": 2,
+     "REPLAYED": 2
+    },
+    "by_status": {
+     "200": 2,
+     "201": 57,
+     "202": 66,
+     "409": 5
+    },
+    "invoice_requests": 60,
+    "payment_events": 70,
+    "total": 130
+   },
+   "financial_effects": {
+    "allocation_journals": 51,
+    "invoice_issuance_journals": 57,
+    "journals_total": 166,
+    "payment_receipt_journals": 58
+   },
+   "payments_matched_on_invoice_arrival": 3,
+   "unique_business": {
+    "invoices": 57,
+    "payments": 58
+   }
+  },
+  "demo-b": {
+   "dashboard": {
+    "allocations": {
+     "amount_minor": "23863119",
+     "count": 23
+    },
+    "invoices": {
+     "allocated_minor": "23863119",
+     "amount_minor": "42444182",
+     "by_status": {
+      "OPEN": 7,
+      "PAID": 17,
+      "PARTIALLY_PAID": 3
+     },
+     "count": 27,
+     "outstanding_minor": "18581063"
+    },
+    "payment_events": {
+     "by_status": {
+      "CONFLICT": 1,
+      "DUPLICATE_PAYMENT": 1,
+      "PROCESSED": 28,
+      "RECEIVED": 0
+     },
+     "rejected_event_id_reuses": 1,
+     "stored": 30
+    },
+    "payments": {
+     "applied_minor": "23863119",
+     "by_reconciliation_state": {
+      "AWAITING_INVOICE": 3,
+      "NEEDS_REVIEW": 3,
+      "PENDING_EVALUATION": 0,
+      "RECONCILED": 22
+     },
+     "count": 28,
+     "received_minor": "26077857",
+     "unapplied_minor": "2214738"
+    },
+    "review_items": {
+     "open": 5,
+     "open_by_reason": {
+      "CONFLICTING_DUPLICATE": 1,
+      "EVENT_ID_CONFLICT": 1,
+      "MISSING_REFERENCE": 1,
+      "OVERPAYMENT": 1,
+      "UNQUALIFIED_REFERENCE": 1
+     }
+    }
+   },
+   "deliveries": {
+    "by_outcome": {
+     "ACCEPTED": 30,
+     "CREATED": 27,
+     "DUPLICATE_PAYMENT": 1,
+     "EVENT_CONFLICT": 1,
+     "PAYMENT_CONFLICT": 1,
+     "REPLAYED": 1
+    },
+    "by_status": {
+     "200": 1,
+     "201": 27,
+     "202": 31,
+     "409": 2
+    },
+    "invoice_requests": 28,
+    "payment_events": 33,
+    "total": 61
+   },
+   "financial_effects": {
+    "allocation_journals": 23,
+    "invoice_issuance_journals": 27,
+    "journals_total": 78,
+    "payment_receipt_journals": 28
+   },
+   "payments_matched_on_invoice_arrival": 2,
+   "unique_business": {
+    "invoices": 27,
+    "payments": 28
+   }
+  }
+ },
+ "truth_version": 1
+}

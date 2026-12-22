@@ -53,6 +53,9 @@ class Workload:
     duplicate_invoice_rate: float = 0.02
     conflict_invoice_rate: float = 0.01
     reorder_window: int = 32               # max delivery displacement; also the reorder buffer bound
+    # Explicit tenant ids (the curated demo dataset, Stage 3E). Empty = generated ids <prefix>-t0001... Omitted from
+    # to_dict() while empty, so every existing workload keeps its sha256 and every dataset its bytes.
+    tenant_names: tuple = ()
 
     def validate(self):
         def need(ok, message):
@@ -64,6 +67,10 @@ class Workload:
         need(1 <= self.tenants <= 9999, "tenants must be in [1, 9999]")
         need(PREFIX_RE.match(self.tenant_prefix) is not None, "tenant_prefix must match " + PREFIX_RE.pattern)
         need(TENANT_RE.match("%s-t%04d" % (self.tenant_prefix, self.tenants)) is not None, "tenant id invalid")
+        if self.tenant_names:
+            need(len(self.tenant_names) == self.tenants and len(set(self.tenant_names)) == self.tenants
+                 and all(isinstance(t, str) and TENANT_RE.match(t) for t in self.tenant_names),
+                 "tenant_names must be %d distinct valid tenant ids" % self.tenants)
         need(self.distribution in ("uniform", "skewed"), "distribution must be uniform or skewed")
         need(1 <= self.skew <= 3, "skew must be 1, 2 or 3")
         need(1 <= self.days <= 3650, "days must be in [1, 3650]")
@@ -90,12 +97,16 @@ class Workload:
         return self
 
     def tenant_ids(self):
+        if self.tenant_names:
+            return list(self.tenant_names)
         return ["%s-t%04d" % (self.tenant_prefix, i + 1) for i in range(self.tenants)]
 
     def to_dict(self):
         d = {}
         for f in fields(self):
             v = getattr(self, f.name)
+            if f.name == "tenant_names" and not v:
+                continue
             d[f.name] = [list(x) if isinstance(x, tuple) else x for x in v] if isinstance(v, tuple) else v
         return d
 
@@ -109,6 +120,7 @@ class Workload:
         for key in ("invoice_sources", "payment_sources"):
             d[key] = tuple(d[key])
         d["kind_weights"] = tuple((k, w) for k, w in d["kind_weights"])
+        d["tenant_names"] = tuple(d.get("tenant_names", ()))
         return Workload(**d).validate()
 
     def with_(self, **changes):

@@ -1,0 +1,1061 @@
+{
+ "docker": "29.8.0 linux/arm64",
+ "leftover_test_resources": {
+  "containers": [],
+  "networks": [],
+  "volumes": []
+ },
+ "live_database_after": {
+  "id": "c5ff28b324b9",
+  "ports": {
+   "5432/tcp": [
+    {
+     "HostIp": "127.0.0.1",
+     "HostPort": "15432"
+    }
+   ]
+  },
+  "present": true,
+  "restarts": "0",
+  "started_at": "2026-12-22T00:31:09.598893505Z"
+ },
+ "live_database_before": {
+  "id": "c5ff28b324b9",
+  "ports": {
+   "5432/tcp": [
+    {
+     "HostIp": "127.0.0.1",
+     "HostPort": "15432"
+    }
+   ]
+  },
+  "present": true,
+  "restarts": "0",
+  "started_at": "2026-12-22T00:31:09.598893505Z"
+ },
+ "live_database_untouched": true,
+ "scenarios": {
+  "distributed": {
+   "clean_start_seconds": 20.0,
+   "database_guards": {
+    "application_session": {
+     "can_disable_triggers_on_payments": false,
+     "current_user": "ledgerflow_runtime",
+     "default_transaction_read_only": "off",
+     "fsync": "on",
+     "full_page_writes": "on",
+     "is_superuser": "off",
+     "session_replication_role": "origin",
+     "synchronous_commit": "on"
+    },
+    "applied_migrations": 10,
+    "data_checksums": "on",
+    "failed_migrations": 0,
+    "fsync": "on",
+    "full_page_writes": "on",
+    "runtime_forbidden_privileges": [],
+    "runtime_owned_relations": 0,
+    "synchronous_commit": "on",
+    "triggers": 54
+   },
+   "drained_seconds_after_recovery_resend": 0.1,
+   "drained_seconds_after_resend": 0.1,
+   "drained_seconds_phase_a": 0.1,
+   "drained_seconds_phase_b": 0.1,
+   "drained_seconds_seeded": 0.1,
+   "effects_after_recovery": {
+    "allocations": 79,
+    "cash": 37233536,
+    "exceptions": 17,
+    "ingest": 98,
+    "invoices": 84,
+    "journal_lines": 508,
+    "journals": 254,
+    "outbox": 179,
+    "payments": 91
+   },
+   "effects_after_seed": {
+    "allocations": 74,
+    "cash": 33789053,
+    "exceptions": 17,
+    "ingest": 93,
+    "invoices": 84,
+    "journal_lines": 488,
+    "journals": 244,
+    "outbox": 174,
+    "payments": 86
+   },
+   "exception_sample_seeded_demo-a": {
+    "evidence": {
+     "amount_minor": "146548",
+     "invoice_ref": null,
+     "payment_ref": "BNK-20261014-0322"
+    },
+    "reason": "MISSING_REFERENCE",
+    "timeline_kinds": [
+     "PAYMENT_DELIVERY",
+     "REVIEW_ITEM_OPENED"
+    ]
+   },
+   "exception_sample_seeded_demo-b": {
+    "evidence": {
+     "attempted_amount_minor": "1823844",
+     "attempted_business_hash": "9f55f1de5e4b37eb7dd72dc9f5c85583c1be59cf1ddf865a66e04bc5e9d24fff",
+     "attempted_currency": "USD",
+     "attempted_event_hash": "9609db645a792b6847324774e30db5e67384f25dd2c0c479393f2ecdb0f2febd",
+     "attempted_occurred_at": "2026-11-22T16:50:42+00:00",
+     "conflict_id": "01a29db2-ca3a-7fff-9eba-32cdfb1605b5",
+     "conflicting_ingest_id": null,
+     "event_id": "evt-WIRE-20261122-0191",
+     "existing_ingest_id": "01a29db2-ca35-77e9-a757-9f986b6cd1a6",
+     "expected_hash": "03c2fe2cb593c909a60a0d51912434fa15885b3c530bd1416a5ca9a9a8fd4429",
+     "hash_version": 1,
+     "kind": "EVENT_ID_REUSED",
+     "payment_ref": "WIRE-20261122-0191",
+     "source": "bank-feed"
+    },
+    "reason": "EVENT_ID_CONFLICT",
+    "timeline_kinds": [
+     "PAYMENT_DELIVERY",
+     "EVENT_ID_REUSE_REJECTED",
+     "REVIEW_ITEM_OPENED",
+     "ALLOCATION"
+    ]
+   },
+   "grafana_alerts_after": 0,
+   "ledger_audit_after_recovery": {
+    "compensations_not_exact_inverse": 0,
+    "cross_tenant_allocations": 0,
+    "cross_tenant_lines": 0,
+    "duplicate_operation_keys": 0,
+    "invoice_allocation_drift": 0,
+    "journals_with_fewer_than_two_lines": 0,
+    "non_contiguous_line_numbers": 0,
+    "over_allocated_invoices": 0,
+    "over_applied_payments": 0,
+    "payment_allocation_drift": 0,
+    "seal_metadata_mismatch": 0,
+    "tenant_trial_balance_off": 0,
+    "unbalanced_journals": 0,
+    "unsealed_journals": 0
+   },
+   "ledger_audit_seeded": {
+    "compensations_not_exact_inverse": 0,
+    "cross_tenant_allocations": 0,
+    "cross_tenant_lines": 0,
+    "duplicate_operation_keys": 0,
+    "invoice_allocation_drift": 0,
+    "journals_with_fewer_than_two_lines": 0,
+    "non_contiguous_line_numbers": 0,
+    "over_allocated_invoices": 0,
+    "over_applied_payments": 0,
+    "payment_allocation_drift": 0,
+    "seal_metadata_mismatch": 0,
+    "tenant_trial_balance_off": 0,
+    "unbalanced_journals": 0,
+    "unsealed_journals": 0
+   },
+   "phase_a": {
+    "first_seen_pending_seconds": 4.4,
+    "reconciled_after_seconds": 6.5,
+    "sweeper": "running",
+    "sweeper_interval_seconds": 5,
+    "worker_markers_for_batch": 0,
+    "workers": "stopped"
+   },
+   "phase_a_logs": {
+    "outbox-relay": [],
+    "reconciliation-worker": [
+     "2026-12-22T12:21:42.518Z INFO  [reconciler-reconciler-5af52f217ece-0] d.l.w.r.ReconciliationConsumer - reconciler-reconciler-5af52f217ece-0: revoked [ledger.invoice.v1-0, ledger.invoice.v1-1, ledger.invoice.v1-2, ledger.invoice.v1-3, ledger",
+     "2026-12-22T12:21:42.527Z INFO  [reconciler-reconciler-d6e58c94ddc8-0] d.l.w.r.ReconciliationConsumer - reconciler-reconciler-d6e58c94ddc8-0: revoked [ledger.invoice.v1-4, ledger.invoice.v1-5, ledger.invoice.v1-6, ledger.invoice.v1-7, ledger",
+     "2026-12-22T12:21:56.070Z INFO  [main] d.l.w.r.ReconciliationWorker - reconciliation worker reconciler-5af52f217ece started: Config[...]",
+     "2026-12-22T12:21:56.139Z INFO  [main] d.l.w.r.ReconciliationWorker - reconciliation worker reconciler-d6e58c94ddc8 started: Config[...]",
+     "2026-12-22T12:21:56.347Z INFO  [reconciler-reconciler-d6e58c94ddc8-0] d.l.w.r.ReconciliationConsumer - reconciler-reconciler-d6e58c94ddc8-0: assigned [ledger.invoice.v1-4, ledger.invoice.v1-5, ledger.invoice.v1-6, ledger.invoice.v1-7, ledge",
+     "2026-12-22T12:21:56.365Z INFO  [reconciler-reconciler-5af52f217ece-0] d.l.w.r.ReconciliationConsumer - reconciler-reconciler-5af52f217ece-0: assigned [ledger.invoice.v1-0, ledger.invoice.v1-1, ledger.invoice.v1-2, ledger.invoice.v1-3, ledge"
+    ],
+    "recovery-sweeper": [
+     "2026-12-22T12:21:48.952Z INFO  [recovery-sweeper-sweeper-e36863966cf5] d.l.worker.sweeper.RecoverySweeper - sweep pass=16 tenants=1 examined=3 outcomes={MATCHED=3} failures=0 completed_cycles=1 more_work=false elapsed_ms=27"
+    ]
+   },
+   "phase_a_timeline": [
+    {
+     "accepted_at": "12:21:47.197",
+     "allocated_at": "12:21:48.933",
+     "notification_published_at": "12:21:47.412",
+     "payment_ref": "BNK-20261220-0295",
+     "processed_by_worker_at": "12:21:56.749",
+     "state": "RECONCILED",
+     "tenant": "demo-a"
+    },
+    {
+     "accepted_at": "12:21:47.192",
+     "allocated_at": "12:21:48.943",
+     "notification_published_at": "12:21:47.411",
+     "payment_ref": "BNK-20261220-0298",
+     "processed_by_worker_at": "12:21:56.649",
+     "state": "RECONCILED",
+     "tenant": "demo-a"
+    },
+    {
+     "accepted_at": "12:21:47.186",
+     "allocated_at": "12:21:48.948",
+     "notification_published_at": "12:21:47.409",
+     "payment_ref": "BNK-20261220-0300",
+     "processed_by_worker_at": "12:21:56.749",
+     "state": "RECONCILED",
+     "tenant": "demo-a"
+    }
+   ],
+   "phase_b_backlog_samples": [
+    {
+     "oldest_since": "2026-12-22T12:22:12.534190Z",
+     "outbox_not_published": 2,
+     "outbox_published": 56,
+     "pending_evaluation": 2,
+     "published_not_processed": 0,
+     "t": 4.7
+    },
+    {
+     "oldest_since": "2026-12-22T12:22:12.534190Z",
+     "outbox_not_published": 0,
+     "outbox_published": 58,
+     "pending_evaluation": 2,
+     "published_not_processed": 2,
+     "t": 8.7
+    },
+    {
+     "oldest_since": "2026-12-22T12:22:12.534190Z",
+     "outbox_not_published": 0,
+     "outbox_published": 58,
+     "pending_evaluation": 2,
+     "published_not_processed": 2,
+     "t": 12.8
+    },
+    {
+     "oldest_since": "2026-12-22T12:22:12.534190Z",
+     "outbox_not_published": 0,
+     "outbox_published": 58,
+     "pending_evaluation": 2,
+     "published_not_processed": 2,
+     "t": 16.8
+    },
+    {
+     "oldest_since": "2026-12-22T12:22:12.534190Z",
+     "outbox_not_published": 0,
+     "outbox_published": 58,
+     "pending_evaluation": 2,
+     "published_not_processed": 2,
+     "t": 20.8
+    },
+    {
+     "oldest_since": "2026-12-22T12:22:12.534190Z",
+     "outbox_not_published": 0,
+     "outbox_published": 58,
+     "pending_evaluation": 2,
+     "published_not_processed": 2,
+     "t": 24.8
+    },
+    {
+     "oldest_since": "2026-12-22T12:22:12.534190Z",
+     "outbox_not_published": 0,
+     "outbox_published": 58,
+     "pending_evaluation": 2,
+     "published_not_processed": 2,
+     "t": 28.8
+    },
+    {
+     "oldest_since": "2026-12-22T12:22:12.534190Z",
+     "outbox_not_published": 0,
+     "outbox_published": 58,
+     "pending_evaluation": 2,
+     "published_not_processed": 2,
+     "t": 32.8
+    }
+   ],
+   "phase_b_logs": {
+    "outbox-relay": [],
+    "reconciliation-worker": [
+     "2026-12-22T12:22:07.774Z INFO  [reconciler-reconciler-d6e58c94ddc8-0] d.l.w.r.ReconciliationConsumer - reconciler-reconciler-d6e58c94ddc8-0: revoked [ledger.invoice.v1-4, ledger.invoice.v1-5, ledger.invoice.v1-6, ledger.invoice.v1-7, ledger",
+     "2026-12-22T12:22:07.777Z INFO  [reconciler-reconciler-5af52f217ece-0] d.l.w.r.ReconciliationConsumer - reconciler-reconciler-5af52f217ece-0: revoked [ledger.invoice.v1-0, ledger.invoice.v1-1, ledger.invoice.v1-2, ledger.invoice.v1-3, ledger",
+     "2026-12-22T12:22:52.569Z INFO  [main] d.l.w.r.ReconciliationWorker - reconciliation worker reconciler-d6e58c94ddc8 started: Config[...]",
+     "2026-12-22T12:22:52.631Z INFO  [main] d.l.w.r.ReconciliationWorker - reconciliation worker reconciler-5af52f217ece started: Config[...]",
+     "2026-12-22T12:22:52.767Z INFO  [reconciler-reconciler-d6e58c94ddc8-0] d.l.w.r.ReconciliationConsumer - reconciler-reconciler-d6e58c94ddc8-0: assigned [ledger.invoice.v1-0, ledger.invoice.v1-1, ledger.invoice.v1-2, ledger.invoice.v1-3, ledge",
+     "2026-12-22T12:22:55.669Z INFO  [reconciler-reconciler-d6e58c94ddc8-0] d.l.w.r.ReconciliationConsumer - reconciler-reconciler-d6e58c94ddc8-0: revoked [ledger.invoice.v1-0, ledger.invoice.v1-1, ledger.invoice.v1-2, ledger.invoice.v1-3, ledger",
+     "2026-12-22T12:22:55.732Z INFO  [reconciler-reconciler-5af52f217ece-0] d.l.w.r.ReconciliationConsumer - reconciler-reconciler-5af52f217ece-0: assigned [ledger.invoice.v1-0, ledger.invoice.v1-1, ledger.invoice.v1-2, ledger.invoice.v1-3, ledge",
+     "2026-12-22T12:22:55.907Z INFO  [reconciler-reconciler-d6e58c94ddc8-0] d.l.w.r.ReconciliationConsumer - reconciler-reconciler-d6e58c94ddc8-0: assigned [ledger.invoice.v1-4, ledger.invoice.v1-5, ledger.invoice.v1-6, ledger.invoice.v1-7, ledge"
+    ],
+    "recovery-sweeper": [
+     "2026-12-22T12:22:07.766Z INFO  [Thread-1] d.l.worker.sweeper.RecoverySweeper - recovery sweeper sweeper-e36863966cf5 stopped: passes=19 skipped=0 failed_passes=0 examined=7 evaluated=7 payment_failures=0",
+     "2026-12-22T12:22:49.640Z INFO  [main] d.l.worker.sweeper.RecoverySweeper - recovery sweeper sweeper-e36863966cf5 started: Config[...]",
+     "2026-12-22T12:22:49.855Z INFO  [recovery-sweeper-sweeper-e36863966cf5] d.l.worker.sweeper.RecoverySweeper - sweep pass=1 tenants=1 examined=2 outcomes={MATCHED=2} failures=0 completed_cycles=1 more_work=false elapsed_ms=208"
+    ]
+   },
+   "phase_b_metrics": {
+    "kafka_offset_distance": 2.0,
+    "sweeper_target_up": 0.0,
+    "worker_targets_up": null
+   },
+   "phase_b_recovery_seconds": 20.1,
+   "phase_b_timeline_after_restart": [
+    {
+     "accepted_at": "12:22:12.539",
+     "allocated_at": "12:22:49.844",
+     "notification_published_at": "12:22:13.026",
+     "payment_ref": "ACH-20261220-0222",
+     "processed_by_worker_at": "12:22:53.178",
+     "state": "RECONCILED",
+     "tenant": "demo-b"
+    },
+    {
+     "accepted_at": "12:22:12.534",
+     "allocated_at": "12:22:49.764",
+     "notification_published_at": "12:22:13.025",
+     "payment_ref": "WIRE-20261220-0345",
+     "processed_by_worker_at": "12:22:53.178",
+     "state": "RECONCILED",
+     "tenant": "demo-b"
+    }
+   ],
+   "phase_b_timeline_before_restart": [
+    {
+     "accepted_at": "12:22:12.539",
+     "allocated_at": "-",
+     "notification_published_at": "12:22:13.026",
+     "payment_ref": "ACH-20261220-0222",
+     "processed_by_worker_at": "-",
+     "state": "PENDING_EVALUATION",
+     "tenant": "demo-b"
+    },
+    {
+     "accepted_at": "12:22:12.534",
+     "allocated_at": "-",
+     "notification_published_at": "12:22:13.025",
+     "payment_ref": "WIRE-20261220-0345",
+     "processed_by_worker_at": "-",
+     "state": "PENDING_EVALUATION",
+     "tenant": "demo-b"
+    }
+   ],
+   "project": {
+    "grafana_port": 27022,
+    "http_port": 22262,
+    "name": "ledgerflow-st-demodist-15b8ac"
+   },
+   "resend_after_recovery": {
+    "after": {
+     "allocations": 79,
+     "cash": 37233536,
+     "exceptions": 17,
+     "ingest": 98,
+     "invoices": 84,
+     "journal_lines": 508,
+     "journals": 254,
+     "outbox": 179,
+     "payments": 91
+    },
+    "before": {
+     "allocations": 79,
+     "cash": 37233536,
+     "exceptions": 17,
+     "ingest": 98,
+     "invoices": 84,
+     "journal_lines": 508,
+     "journals": 254,
+     "outbox": 179,
+     "payments": 91
+    },
+    "deliveries": 191,
+    "rejected": 7,
+    "replayed": 184
+   },
+   "resend_distributed": {
+    "after": {
+     "allocations": 74,
+     "cash": 33789053,
+     "exceptions": 17,
+     "ingest": 93,
+     "invoices": 84,
+     "journal_lines": 488,
+     "journals": 244,
+     "outbox": 174,
+     "payments": 86
+    },
+    "before": {
+     "allocations": 74,
+     "cash": 33789053,
+     "exceptions": 17,
+     "ingest": 93,
+     "invoices": 84,
+     "journal_lines": 488,
+     "journals": 244,
+     "outbox": 174,
+     "payments": 86
+    },
+    "deliveries": 191,
+    "rejected": 7,
+    "replayed": 184
+   },
+   "result": "PASS",
+   "seed_command_seconds": 9.8,
+   "seed_output": [
+    "target http://127.0.0.1:8080, project ledgerflow-st-demodist-15b8ac, processing mode: asynchronous",
+    "dataset: 191 deliveries for tenants demo-a, demo-b (checksums match the manifest)",
+    "tenants are empty: replaying the dataset through the API ...",
+    "  sent 191 deliveries in 1.753s: {\"ok\": 184, \"expected_conflict\": 7, \"mismatch\": 0, \"unexpected_failure\": 0}",
+    "  drained: True after 1.0s",
+    "  verification (async check against the independently computed expectation): 0 difference(s) in 2 tenants",
+    "",
+    "console:  http://127.0.0.1:22262/   (choose tenant demo-a or demo-b)",
+    "result:   demo data is in place and matches the expectation"
+   ],
+   "sql_after_phase_a_demo-a": {
+    "allocated": 7272178,
+    "allocations": 54,
+    "credits": {
+     "ACCOUNTS_RECEIVABLE": 7272178,
+     "CASH": 0,
+     "REVENUE": 8878941,
+     "UNAPPLIED_RECEIPTS": 8009516
+    },
+    "debits": {
+     "ACCOUNTS_RECEIVABLE": 8878941,
+     "CASH": 8009516,
+     "REVENUE": 0,
+     "UNAPPLIED_RECEIPTS": 7272178
+    },
+    "ingest": {
+     "CONFLICT": 2,
+     "DUPLICATE_PAYMENT": 3,
+     "PROCESSED": 61
+    },
+    "invoiced": 8878941,
+    "invoices": 57,
+    "journals": {
+     "ALLOCATION": 54,
+     "INVOICE_ISSUED": 57,
+     "PAYMENT_RECEIVED": 61
+    },
+    "open_exceptions": {
+     "CONFLICTING_DUPLICATE": 2,
+     "EVENT_ID_CONFLICT": 2,
+     "MISSING_REFERENCE": 3,
+     "OVERPAYMENT": 3,
+     "UNQUALIFIED_REFERENCE": 2
+    },
+    "payments": 61,
+    "received": 8009516,
+    "state": {
+     "AWAITING_INVOICE": 2,
+     "NEEDS_REVIEW": 8,
+     "RECONCILED": 51
+    },
+    "status": {
+     "OPEN": 9,
+     "PAID": 43,
+     "PARTIALLY_PAID": 5
+    }
+   },
+   "sql_after_phase_a_demo-b": {
+    "allocated": 23863119,
+    "allocations": 23,
+    "credits": {
+     "ACCOUNTS_RECEIVABLE": 23863119,
+     "CASH": 0,
+     "REVENUE": 42444182,
+     "UNAPPLIED_RECEIPTS": 26077857
+    },
+    "debits": {
+     "ACCOUNTS_RECEIVABLE": 42444182,
+     "CASH": 26077857,
+     "REVENUE": 0,
+     "UNAPPLIED_RECEIPTS": 23863119
+    },
+    "ingest": {
+     "CONFLICT": 1,
+     "DUPLICATE_PAYMENT": 1,
+     "PROCESSED": 28
+    },
+    "invoiced": 42444182,
+    "invoices": 27,
+    "journals": {
+     "ALLOCATION": 23,
+     "INVOICE_ISSUED": 27,
+     "PAYMENT_RECEIVED": 28
+    },
+    "open_exceptions": {
+     "CONFLICTING_DUPLICATE": 1,
+     "EVENT_ID_CONFLICT": 1,
+     "MISSING_REFERENCE": 1,
+     "OVERPAYMENT": 1,
+     "UNQUALIFIED_REFERENCE": 1
+    },
+    "payments": 28,
+    "received": 26077857,
+    "state": {
+     "AWAITING_INVOICE": 3,
+     "NEEDS_REVIEW": 3,
+     "RECONCILED": 22
+    },
+    "status": {
+     "OPEN": 7,
+     "PAID": 17,
+     "PARTIALLY_PAID": 3
+    }
+   },
+   "sql_after_recovery_demo-a": {
+    "allocated": 7272178,
+    "allocations": 54,
+    "credits": {
+     "ACCOUNTS_RECEIVABLE": 7272178,
+     "CASH": 0,
+     "REVENUE": 8878941,
+     "UNAPPLIED_RECEIPTS": 8009516
+    },
+    "debits": {
+     "ACCOUNTS_RECEIVABLE": 8878941,
+     "CASH": 8009516,
+     "REVENUE": 0,
+     "UNAPPLIED_RECEIPTS": 7272178
+    },
+    "ingest": {
+     "CONFLICT": 2,
+     "DUPLICATE_PAYMENT": 3,
+     "PROCESSED": 61
+    },
+    "invoiced": 8878941,
+    "invoices": 57,
+    "journals": {
+     "ALLOCATION": 54,
+     "INVOICE_ISSUED": 57,
+     "PAYMENT_RECEIVED": 61
+    },
+    "open_exceptions": {
+     "CONFLICTING_DUPLICATE": 2,
+     "EVENT_ID_CONFLICT": 2,
+     "MISSING_REFERENCE": 3,
+     "OVERPAYMENT": 3,
+     "UNQUALIFIED_REFERENCE": 2
+    },
+    "payments": 61,
+    "received": 8009516,
+    "state": {
+     "AWAITING_INVOICE": 2,
+     "NEEDS_REVIEW": 8,
+     "RECONCILED": 51
+    },
+    "status": {
+     "OPEN": 9,
+     "PAID": 43,
+     "PARTIALLY_PAID": 5
+    }
+   },
+   "sql_after_recovery_demo-b": {
+    "allocated": 27009282,
+    "allocations": 25,
+    "credits": {
+     "ACCOUNTS_RECEIVABLE": 27009282,
+     "CASH": 0,
+     "REVENUE": 42444182,
+     "UNAPPLIED_RECEIPTS": 29224020
+    },
+    "debits": {
+     "ACCOUNTS_RECEIVABLE": 42444182,
+     "CASH": 29224020,
+     "REVENUE": 0,
+     "UNAPPLIED_RECEIPTS": 27009282
+    },
+    "ingest": {
+     "CONFLICT": 1,
+     "DUPLICATE_PAYMENT": 1,
+     "PROCESSED": 30
+    },
+    "invoiced": 42444182,
+    "invoices": 27,
+    "journals": {
+     "ALLOCATION": 25,
+     "INVOICE_ISSUED": 27,
+     "PAYMENT_RECEIVED": 30
+    },
+    "open_exceptions": {
+     "CONFLICTING_DUPLICATE": 1,
+     "EVENT_ID_CONFLICT": 1,
+     "MISSING_REFERENCE": 1,
+     "OVERPAYMENT": 1,
+     "UNQUALIFIED_REFERENCE": 1
+    },
+    "payments": 30,
+    "received": 29224020,
+    "state": {
+     "AWAITING_INVOICE": 3,
+     "NEEDS_REVIEW": 3,
+     "RECONCILED": 24
+    },
+    "status": {
+     "OPEN": 5,
+     "PAID": 19,
+     "PARTIALLY_PAID": 3
+    }
+   },
+   "sql_seeded_demo-a": {
+    "allocated": 6973858,
+    "allocations": 51,
+    "credits": {
+     "ACCOUNTS_RECEIVABLE": 6973858,
+     "CASH": 0,
+     "REVENUE": 8878941,
+     "UNAPPLIED_RECEIPTS": 7711196
+    },
+    "debits": {
+     "ACCOUNTS_RECEIVABLE": 8878941,
+     "CASH": 7711196,
+     "REVENUE": 0,
+     "UNAPPLIED_RECEIPTS": 6973858
+    },
+    "ingest": {
+     "CONFLICT": 2,
+     "DUPLICATE_PAYMENT": 3,
+     "PROCESSED": 58
+    },
+    "invoiced": 8878941,
+    "invoices": 57,
+    "journals": {
+     "ALLOCATION": 51,
+     "INVOICE_ISSUED": 57,
+     "PAYMENT_RECEIVED": 58
+    },
+    "open_exceptions": {
+     "CONFLICTING_DUPLICATE": 2,
+     "EVENT_ID_CONFLICT": 2,
+     "MISSING_REFERENCE": 3,
+     "OVERPAYMENT": 3,
+     "UNQUALIFIED_REFERENCE": 2
+    },
+    "payments": 58,
+    "received": 7711196,
+    "state": {
+     "AWAITING_INVOICE": 2,
+     "NEEDS_REVIEW": 8,
+     "RECONCILED": 48
+    },
+    "status": {
+     "OPEN": 12,
+     "PAID": 40,
+     "PARTIALLY_PAID": 5
+    }
+   },
+   "sql_seeded_demo-b": {
+    "allocated": 23863119,
+    "allocations": 23,
+    "credits": {
+     "ACCOUNTS_RECEIVABLE": 23863119,
+     "CASH": 0,
+     "REVENUE": 42444182,
+     "UNAPPLIED_RECEIPTS": 26077857
+    },
+    "debits": {
+     "ACCOUNTS_RECEIVABLE": 42444182,
+     "CASH": 26077857,
+     "REVENUE": 0,
+     "UNAPPLIED_RECEIPTS": 23863119
+    },
+    "ingest": {
+     "CONFLICT": 1,
+     "DUPLICATE_PAYMENT": 1,
+     "PROCESSED": 28
+    },
+    "invoiced": 42444182,
+    "invoices": 27,
+    "journals": {
+     "ALLOCATION": 23,
+     "INVOICE_ISSUED": 27,
+     "PAYMENT_RECEIVED": 28
+    },
+    "open_exceptions": {
+     "CONFLICTING_DUPLICATE": 1,
+     "EVENT_ID_CONFLICT": 1,
+     "MISSING_REFERENCE": 1,
+     "OVERPAYMENT": 1,
+     "UNQUALIFIED_REFERENCE": 1
+    },
+    "payments": 28,
+    "received": 26077857,
+    "state": {
+     "AWAITING_INVOICE": 3,
+     "NEEDS_REVIEW": 3,
+     "RECONCILED": 22
+    },
+    "status": {
+     "OPEN": 7,
+     "PAID": 17,
+     "PARTIALLY_PAID": 3
+    }
+   }
+  },
+  "guards": {
+   "clean_start_seconds": 14.3,
+   "project": {
+    "http_port": 27205,
+    "name": "ledgerflow-st-demoguard-77820f"
+   },
+   "refusals": {
+    "effects_unchanged": true
+   },
+   "result": "PASS"
+  },
+  "lookalike": {
+   "clean_start_seconds": 14.4,
+   "project": {
+    "http_port": 24862,
+    "name": "ledgerflow-st-demolook-26c7a3"
+   },
+   "result": "PASS"
+  },
+  "sync": {
+   "clean_start_seconds": 14.6,
+   "database_guards": {
+    "application_session": {
+     "can_disable_triggers_on_payments": false,
+     "current_user": "ledgerflow_runtime",
+     "default_transaction_read_only": "off",
+     "fsync": "on",
+     "full_page_writes": "on",
+     "is_superuser": "off",
+     "session_replication_role": "origin",
+     "synchronous_commit": "on"
+    },
+    "applied_migrations": 10,
+    "data_checksums": "on",
+    "failed_migrations": 0,
+    "fsync": "on",
+    "full_page_writes": "on",
+    "runtime_forbidden_privileges": [],
+    "runtime_owned_relations": 0,
+    "synchronous_commit": "on",
+    "triggers": 54
+   },
+   "effects_after_seed": {
+    "allocations": 74,
+    "cash": 33789053,
+    "exceptions": 17,
+    "ingest": 93,
+    "invoices": 84,
+    "journal_lines": 488,
+    "journals": 244,
+    "outbox": 0,
+    "payments": 86
+   },
+   "exception_sample_seeded_demo-a": {
+    "evidence": {
+     "amount_minor": "146548",
+     "invoice_ref": null,
+     "payment_ref": "BNK-20261014-0322"
+    },
+    "reason": "MISSING_REFERENCE",
+    "timeline_kinds": [
+     "PAYMENT_DELIVERY",
+     "REVIEW_ITEM_OPENED"
+    ]
+   },
+   "exception_sample_seeded_demo-b": {
+    "evidence": {
+     "amount_minor": "515904",
+     "invoice_ref": null,
+     "payment_ref": "ACH-20261112-0256"
+    },
+    "reason": "MISSING_REFERENCE",
+    "timeline_kinds": [
+     "PAYMENT_DELIVERY",
+     "REVIEW_ITEM_OPENED"
+    ]
+   },
+   "ledger_audit_after_recovery_batch": {
+    "compensations_not_exact_inverse": 0,
+    "cross_tenant_allocations": 0,
+    "cross_tenant_lines": 0,
+    "duplicate_operation_keys": 0,
+    "invoice_allocation_drift": 0,
+    "journals_with_fewer_than_two_lines": 0,
+    "non_contiguous_line_numbers": 0,
+    "over_allocated_invoices": 0,
+    "over_applied_payments": 0,
+    "payment_allocation_drift": 0,
+    "seal_metadata_mismatch": 0,
+    "tenant_trial_balance_off": 0,
+    "unbalanced_journals": 0,
+    "unsealed_journals": 0
+   },
+   "ledger_audit_seeded": {
+    "compensations_not_exact_inverse": 0,
+    "cross_tenant_allocations": 0,
+    "cross_tenant_lines": 0,
+    "duplicate_operation_keys": 0,
+    "invoice_allocation_drift": 0,
+    "journals_with_fewer_than_two_lines": 0,
+    "non_contiguous_line_numbers": 0,
+    "over_allocated_invoices": 0,
+    "over_applied_payments": 0,
+    "payment_allocation_drift": 0,
+    "seal_metadata_mismatch": 0,
+    "tenant_trial_balance_off": 0,
+    "unbalanced_journals": 0,
+    "unsealed_journals": 0
+   },
+   "manifest_counts": {
+    "events": 191,
+    "events_by_tenant": {
+     "demo-a": 130,
+     "demo-b": 61
+    },
+    "invoice_requests": 88,
+    "payment_events": 103,
+    "scenarios": 93,
+    "scenarios_by_kind": {
+     "cross": 2,
+     "early": 5,
+     "exact": 42,
+     "installments": 6,
+     "missing": 4,
+     "orphan": 3,
+     "overdue": 3,
+     "overpaid": 4,
+     "partial": 8,
+     "unpaid": 13,
+     "unqualified": 3
+    }
+   },
+   "project": {
+    "http_port": 31922,
+    "name": "ledgerflow-st-demosync-12f8c1"
+   },
+   "resend_sync": {
+    "after": {
+     "allocations": 74,
+     "cash": 33789053,
+     "exceptions": 17,
+     "ingest": 93,
+     "invoices": 84,
+     "journal_lines": 488,
+     "journals": 244,
+     "outbox": 0,
+     "payments": 86
+    },
+    "before": {
+     "allocations": 74,
+     "cash": 33789053,
+     "exceptions": 17,
+     "ingest": 93,
+     "invoices": 84,
+     "journal_lines": 488,
+     "journals": 244,
+     "outbox": 0,
+     "payments": 86
+    },
+    "deliveries": 191,
+    "rejected": 7,
+    "replayed": 184
+   },
+   "result": "PASS",
+   "seed_command_seconds": 8.1,
+   "seed_output": [
+    "target http://127.0.0.1:8080, project ledgerflow-st-demosync-12f8c1, processing mode: synchronous",
+    "dataset: 191 deliveries for tenants demo-a, demo-b (checksums match the manifest)",
+    "tenants are empty: replaying the dataset through the API ...",
+    "  sent 191 deliveries in 1.266s: {\"ok\": 184, \"expected_conflict\": 7, \"mismatch\": 0, \"unexpected_failure\": 0}",
+    "  drained: True after 0.0s",
+    "  verification (full check against the independently computed expectation): 0 difference(s) in 2 tenants",
+    "",
+    "console:  http://127.0.0.1:31922/   (choose tenant demo-a or demo-b)",
+    "result:   demo data is in place and matches the expectation"
+   ],
+   "sql_after_recovery_batch_demo-a": {
+    "allocated": 7272178,
+    "allocations": 54,
+    "credits": {
+     "ACCOUNTS_RECEIVABLE": 7272178,
+     "CASH": 0,
+     "REVENUE": 8878941,
+     "UNAPPLIED_RECEIPTS": 8009516
+    },
+    "debits": {
+     "ACCOUNTS_RECEIVABLE": 8878941,
+     "CASH": 8009516,
+     "REVENUE": 0,
+     "UNAPPLIED_RECEIPTS": 7272178
+    },
+    "ingest": {
+     "CONFLICT": 2,
+     "DUPLICATE_PAYMENT": 3,
+     "PROCESSED": 61
+    },
+    "invoiced": 8878941,
+    "invoices": 57,
+    "journals": {
+     "ALLOCATION": 54,
+     "INVOICE_ISSUED": 57,
+     "PAYMENT_RECEIVED": 61
+    },
+    "open_exceptions": {
+     "CONFLICTING_DUPLICATE": 2,
+     "EVENT_ID_CONFLICT": 2,
+     "MISSING_REFERENCE": 3,
+     "OVERPAYMENT": 3,
+     "UNQUALIFIED_REFERENCE": 2
+    },
+    "payments": 61,
+    "received": 8009516,
+    "state": {
+     "AWAITING_INVOICE": 2,
+     "NEEDS_REVIEW": 8,
+     "RECONCILED": 51
+    },
+    "status": {
+     "OPEN": 9,
+     "PAID": 43,
+     "PARTIALLY_PAID": 5
+    }
+   },
+   "sql_after_recovery_batch_demo-b": {
+    "allocated": 27009282,
+    "allocations": 25,
+    "credits": {
+     "ACCOUNTS_RECEIVABLE": 27009282,
+     "CASH": 0,
+     "REVENUE": 42444182,
+     "UNAPPLIED_RECEIPTS": 29224020
+    },
+    "debits": {
+     "ACCOUNTS_RECEIVABLE": 42444182,
+     "CASH": 29224020,
+     "REVENUE": 0,
+     "UNAPPLIED_RECEIPTS": 27009282
+    },
+    "ingest": {
+     "CONFLICT": 1,
+     "DUPLICATE_PAYMENT": 1,
+     "PROCESSED": 30
+    },
+    "invoiced": 42444182,
+    "invoices": 27,
+    "journals": {
+     "ALLOCATION": 25,
+     "INVOICE_ISSUED": 27,
+     "PAYMENT_RECEIVED": 30
+    },
+    "open_exceptions": {
+     "CONFLICTING_DUPLICATE": 1,
+     "EVENT_ID_CONFLICT": 1,
+     "MISSING_REFERENCE": 1,
+     "OVERPAYMENT": 1,
+     "UNQUALIFIED_REFERENCE": 1
+    },
+    "payments": 30,
+    "received": 29224020,
+    "state": {
+     "AWAITING_INVOICE": 3,
+     "NEEDS_REVIEW": 3,
+     "RECONCILED": 24
+    },
+    "status": {
+     "OPEN": 5,
+     "PAID": 19,
+     "PARTIALLY_PAID": 3
+    }
+   },
+   "sql_seeded_demo-a": {
+    "allocated": 6973858,
+    "allocations": 51,
+    "credits": {
+     "ACCOUNTS_RECEIVABLE": 6973858,
+     "CASH": 0,
+     "REVENUE": 8878941,
+     "UNAPPLIED_RECEIPTS": 7711196
+    },
+    "debits": {
+     "ACCOUNTS_RECEIVABLE": 8878941,
+     "CASH": 7711196,
+     "REVENUE": 0,
+     "UNAPPLIED_RECEIPTS": 6973858
+    },
+    "ingest": {
+     "CONFLICT": 2,
+     "DUPLICATE_PAYMENT": 3,
+     "PROCESSED": 58
+    },
+    "invoiced": 8878941,
+    "invoices": 57,
+    "journals": {
+     "ALLOCATION": 51,
+     "INVOICE_ISSUED": 57,
+     "PAYMENT_RECEIVED": 58
+    },
+    "open_exceptions": {
+     "CONFLICTING_DUPLICATE": 2,
+     "EVENT_ID_CONFLICT": 2,
+     "MISSING_REFERENCE": 3,
+     "OVERPAYMENT": 3,
+     "UNQUALIFIED_REFERENCE": 2
+    },
+    "payments": 58,
+    "received": 7711196,
+    "state": {
+     "AWAITING_INVOICE": 2,
+     "NEEDS_REVIEW": 8,
+     "RECONCILED": 48
+    },
+    "status": {
+     "OPEN": 12,
+     "PAID": 40,
+     "PARTIALLY_PAID": 5
+    }
+   },
+   "sql_seeded_demo-b": {
+    "allocated": 23863119,
+    "allocations": 23,
+    "credits": {
+     "ACCOUNTS_RECEIVABLE": 23863119,
+     "CASH": 0,
+     "REVENUE": 42444182,
+     "UNAPPLIED_RECEIPTS": 26077857
+    },
+    "debits": {
+     "ACCOUNTS_RECEIVABLE": 42444182,
+     "CASH": 26077857,
+     "REVENUE": 0,
+     "UNAPPLIED_RECEIPTS": 23863119
+    },
+    "ingest": {
+     "CONFLICT": 1,
+     "DUPLICATE_PAYMENT": 1,
+     "PROCESSED": 28
+    },
+    "invoiced": 42444182,
+    "invoices": 27,
+    "journals": {
+     "ALLOCATION": 23,
+     "INVOICE_ISSUED": 27,
+     "PAYMENT_RECEIVED": 28
+    },
+    "open_exceptions": {
+     "CONFLICTING_DUPLICATE": 1,
+     "EVENT_ID_CONFLICT": 1,
+     "MISSING_REFERENCE": 1,
+     "OVERPAYMENT": 1,
+     "UNQUALIFIED_REFERENCE": 1
+    },
+    "payments": 28,
+    "received": 26077857,
+    "state": {
+     "AWAITING_INVOICE": 3,
+     "NEEDS_REVIEW": 3,
+     "RECONCILED": 22
+    },
+    "status": {
+     "OPEN": 7,
+     "PAID": 17,
+     "PARTIALLY_PAID": 3
+    }
+   }
+  }
+ },
+ "started": "2026-12-22T12:18:21Z"
+}

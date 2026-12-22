@@ -4,13 +4,112 @@ An open-source, self-hosted financial reconciliation engine prototype. It import
 and payment events, matches transactions, explains discrepancies and keeps an auditable,
 balanced ledger despite duplicates, delays and worker failures.
 
-> **Status: Stage 1 and Stage 2 complete.** Stage 1 is the correct synchronous MVP and its baseline benchmark (1A to 1H.1). Stage 2 is the distributed variant (2A to 2H.1): transactional outbox and lease-based relay, Kafka, replicated reconciliation workers, a recovery sweeper, retry and parking, crash-recovery and multi-replica experiments, and a paired synchronous-versus-distributed benchmark. The default API path is still synchronous; the distributed path is opt-in. Stage 3A (portable deployment), 3B (dashboard APIs) and 3C (operations console) are done; Stage 3D.0 (service metrics and health, [`docs/metrics.md`](docs/metrics.md)) is accepted, and Stage 3D.1 (an optional Prometheus and Grafana overlay with dashboards and alert rules, [`docs/monitoring.md`](docs/monitoring.md)) is accepted. Invoices, idempotent payment
-> ingestion, exact reconciliation and a double-entry ledger are reachable over a local REST API
-> ([`docs/api/`](docs/api/README.md)). This is a synthetic-data engineering prototype, not a real-money processor, accounting product or compliance guarantee.
-> The API has no authentication and binds to `127.0.0.1` only.
+> **Status: Stages 0 to 3E are complete; nothing has been published.** A synchronous MVP (Stage 1), a distributed variant
+> with Kafka, a transactional outbox, replicated workers and a recovery sweeper (Stage 2), a portable Docker deployment, dashboard APIs, an
+> operations console, metrics and an optional Prometheus/Grafana overlay (Stage 3A to 3D.1), and a reproducible demo with realistic synthetic data
+> (Stage 3E). This is a synthetic-data engineering prototype, not a real-money processor, accounting product or compliance guarantee. The API has no
+> authentication and binds to `127.0.0.1` only.
 
-The full plan is in [`LedgerFlow-Blueprint.md`](LedgerFlow-Blueprint.md). Progress and recorded test
-results are in [`docs/progress.md`](docs/progress.md).
+The full plan is in [`LedgerFlow-Blueprint.md`](LedgerFlow-Blueprint.md). Progress and recorded test results are in
+[`docs/progress.md`](docs/progress.md).
+
+## What it does
+
+LedgerFlow ingests invoices and payment events over a local REST API, reconciles each payment to its invoice with deterministic rules, posts
+**balanced double-entry journals** for every financial effect, and puts what it cannot match (missing or unusable references, overpayments,
+conflicting duplicates) in a review queue with its evidence. It stays correct under duplicate deliveries, payments that arrive before their invoice,
+delays and worker failures, because each financial effect is protected by database keys rather than by Kafka or a cache. Two processing modes share
+one ledger: a synchronous default and an opt-in distributed mode (outbox, Kafka, replicated reconciliation workers, a recovery sweeper).
+
+```mermaid
+flowchart LR
+  C[Client / LedgerSim] -->|REST| G[Gateway :18080]
+  G --> A[API]
+  A -->|one transaction: record, journal, outbox| P[(PostgreSQL 18)]
+  subgraph distributed mode
+    R[Outbox relay] -->|reads| P
+    R -->|publish| K[[Kafka]]
+    K --> W[Reconciliation workers x N]
+    S[Recovery sweeper] -->|reads pending work| P
+  end
+  W -->|reconcile idempotently| P
+  S -->|reconcile idempotently| P
+  U[Operations console] -->|read-only| G
+  M[Prometheus / Grafana, optional] -.->|scrape metrics| A
+```
+
+PostgreSQL is the record of truth. Kafka carries notifications only; the sweeper needs no Kafka. In synchronous mode the API reconciles inside the request.
+
+## Quick start (Docker only)
+
+```sh
+docker compose -f deploy/compose.yaml -f deploy/compose.demo.yaml up -d --build --wait   # starts EMPTY, as without the demo file
+docker compose -f deploy/compose.yaml -f deploy/compose.demo.yaml run --rm demo-seed     # replays the demo data through the real API
+# open http://127.0.0.1:18080/ and pick tenant demo-a or demo-b
+docker compose -f deploy/compose.yaml -f deploy/compose.demo.yaml down                   # stop and remove containers; the data volumes are KEPT
+```
+
+To **erase** the demo's data (destructive, this project's volumes only) run the same command with `down -v`. Use the same `-f` files you started with, including the
+distributed and monitoring overlays if you used them ([details](docs/demo.md#stop-and-reset)).
+
+Add `-f deploy/compose.distributed.yaml` after `compose.yaml` (in both commands) for Kafka, workers and the sweeper, and the monitoring overlays for
+Grafana. The seeder refuses anything that is not the disposable demo project and never deletes data; running it twice sends nothing the second time. The
+tour, the failure-and-recovery walkthrough and what each step proves are in [`docs/demo.md`](docs/demo.md). A **static, captured** version (not a running
+backend) is in [`docs/demo-site/`](docs/demo-site/index.html).
+
+| Overview (demo-a) | Exception queue (mobile) |
+|---|---|
+| ![Operations console overview for demo-a](docs/demo-site/img/desktop-01-overview-demo-a.jpg) | ![Exception queue on a phone-sized screen](docs/demo-site/img/mobile-06-exception-queue.jpg) |
+
+| Invoice timeline | Journal explorer |
+|---|---|
+| ![Invoice timeline](docs/demo-site/img/desktop-03-invoice-timeline.jpg) | ![Journal explorer](docs/demo-site/img/desktop-08-journal-explorer.jpg) |
+
+| Backlog while workers and sweeper are down | Grafana during the same failure |
+|---|---|
+| ![System operations during the backlog](docs/demo-site/img/desktop-operations-backlog.jpg) | ![Grafana overview with pending worker alerts](docs/demo-site/img/desktop-grafana-overview-backlog.jpg) |
+
+All screenshots are real application output on the synthetic demo data, shared with the self-contained [static demonstration](docs/demo-site/index.html) ([`docs/demo-site/img/`](docs/demo-site/img/)); the Stage 3C test screenshots
+with deliberately extreme amounts are in [`docs/ui-screenshots/`](docs/ui-screenshots/).
+
+## Guarantees and limitations
+
+**What the design guarantees (and how it is enforced)**
+- Money is a `long` of minor units (`Money`); overflow throws; never floating point.
+- Every journal balances per tenant and currency; posted journals are immutable; corrections are compensating entries (database triggers and a 14-check ledger audit).
+- One financial effect per business operation, by unique keys and atomic writes, not by Kafka. Kafka delivery is at least once; duplicates are absorbed.
+- Every query and link is tenant-scoped; there are no cross-tenant matches (demonstrated with colliding references in the demo).
+- No over-allocation: an invoice's allocated amount stays between 0 and its amount.
+
+**What it does not do**
+- Not a payment processor, no real money, no authentication or authorisation, no TLS (loopback HTTP only), a single Kafka broker, a single PostgreSQL instance.
+- USD only. No CSV or bank-file import, no analytics store, no horizontal scaling of the API.
+- **No distributed tracing.** Operational evidence is metrics, logs and stored timestamps. The Blueprint's "selected traces" and user discovery conversations have not been done.
+- Capacity was **not** measured: the benchmarks below show sustained rates, not maxima.
+
+**Security boundaries.** Every published port binds `127.0.0.1`; the gateway refuses foreign `Host` and cross-origin requests; PostgreSQL and Kafka publish nothing;
+the API runs as a restricted database role; containers are unprivileged where the images allow; the tenant selector in the console is a demo scope, not a login. Do not
+expose any of it to a network. Default passwords are local-only demo values (see `.env.example`).
+
+**Platform.** Verified on macOS arm64 with Docker Desktop. amd64 was exercised only under emulation; Linux and Windows hosts are intended but unverified. The first
+demo run pulls one extra image (`python:3.14.6-slim`, about 200 MB).
+
+## Test evidence
+
+Recorded results (numbers are in the linked files, not restated from memory):
+- `./mvnw verify`: unit and Docker-backed integration tests; the last full run is recorded in [`docs/progress.md`](docs/progress.md) (Stage 3D.1).
+- LedgerSim: 93 unit tests (`cd ledgersim && python3 -m unittest discover -s tests`).
+- Stack tests in isolated disposable projects: `python3 -I deploy/test/stacktest.py all` ([results](docs/deployment-results/)), monitoring `python3 -I deploy/test/monitortest.py all`, browser tests `python3 -I deploy/test/uitest.py all`.
+- **Demo validation (Stage 3E):** `python3 -I deploy/test/demotest.py all`: 247 checks across the guard, lookalike-data, synchronous and distributed scenarios, including an SQL derivation of every figure, the ledger audit, a full re-send creating no effect, and the failure-and-recovery run ([evidence](docs/deployment-results/3e-demotest.json)).
+
+Further reading: [architecture](docs/architecture.md), [ADRs](docs/decisions/) (0001 to 0029), [API](docs/api/README.md), [metrics](docs/metrics.md),
+[monitoring](docs/monitoring.md), [deployment](docs/deployment.md), [runbooks](docs/runbooks/), [benchmarking method](docs/benchmarking.md),
+[synchronous baseline report](docs/benchmark-report-1h1.md), [paired benchmark report](docs/benchmark-report-2h1.md), [release readiness review](docs/release-readiness.md).
+
+## Planned improvements (not done)
+
+Stage 4 performance work named by the benchmark reports (tenant-qualified allocation trigger queries, profiling PostgreSQL write overhead, relay batching); an investigation of the Kafka `MESSAGE_TOO_LARGE ... splitting and retrying` warnings the outbox relay logged during the large demo seed (cause not established); CSV and
+bank-file import; a read model for analytics; authentication; real tracing; a hosted demo. None is implemented, and none is implied by the numbers in this README.
 
 ## Measured performance: synchronous versus distributed (Stage 2H.1)
 
@@ -58,8 +157,8 @@ Of the 29 trials run in 1H.1, **28 are valid** (these 6 official trials and 22 e
 final financial validation passed in each. **One exploratory trial is invalid**: the host idle-slept for 258 s during
 it. It is excluded from all figures and kept only as failure evidence.
 
-Steady-state throughput is **at least 250 events/s** under these conditions. The maximum capacity was not measured,
-and these results set no ceiling and promise no higher rate. The 250/s tail latency comes from a startup transient:
+Rates of 200 events/s (3 of 3 trials) and 250 events/s (2 of 3 trials) were sustained under these conditions. The maximum capacity was
+not measured, and these results set no ceiling and promise no other rate. The 250/s tail latency comes from a startup transient:
 until a fresh database's first autoanalyze, the allocation-total triggers do sequential scans. Read
 [`docs/benchmark-report-1h1.md`](docs/benchmark-report-1h1.md) for the method, the bottleneck evidence and the
 limitations before quoting any of these numbers.
@@ -175,4 +274,4 @@ Docker volumes. Benchmark numbers are published only from actual measured runs.
 
 ## License
 
-To be decided before first public release (Stage 6).
+[MIT](LICENSE), Copyright (c) 2026 Tharun Vimalaadhithan. Third-party software run by the optional overlays keeps its own licences (see [`docs/release-readiness.md`](docs/release-readiness.md)).

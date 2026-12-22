@@ -1,6 +1,7 @@
 """LedgerSim command line. Python standard library only.
 
   python3 -m ledgersim generate --events 10k --seed 42 --out ledgersim/out/demo
+  python3 -m ledgersim generate-demo --out deploy/demo/dataset      # the curated demo dataset (Stage 3E)
   python3 -m ledgersim check    ledgersim/out/demo
   python3 -m ledgersim tenants  ledgersim/out/demo
   python3 -m ledgersim replay   ledgersim/out/demo --base-url http://127.0.0.1:8080 \\
@@ -40,6 +41,10 @@ def build_parser():
                                 formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
     p.add_argument("--version", action="version", version="ledgersim " + GENERATOR_VERSION)
     sub = p.add_subparsers(dest="command", required=True)
+
+    d = sub.add_parser("generate-demo", help="write the curated two-tenant demo dataset (ADR-0029)")
+    d.add_argument("--out", required=True)
+    d.add_argument("--force", action="store_true")
 
     g = sub.add_parser("generate", help="write a deterministic dataset (events, expected outcomes, truth, manifest)")
     g.add_argument("--out", required=True, help="output directory (default location is git-ignored: ledgersim/out/)")
@@ -126,6 +131,18 @@ def main(argv=None):
 
 
 def _run(a):
+    if a.command == "generate-demo":
+        from .demo import generate_demo
+        manifest = generate_demo(a.out, force=a.force)
+        print(json.dumps({"out": str(Path(a.out)), "events": manifest["counts"]["events"],
+                          "invoices": manifest["counts"]["invoice_requests"],
+                          "payment_events": manifest["counts"]["payment_events"],
+                          "by_tenant": manifest["counts"]["events_by_tenant"],
+                          "kinds": manifest["counts"]["scenarios_by_kind"],
+                          "injected": manifest["injected"]["events_by_anomaly"],
+                          "recovery_batch_events": manifest["recovery_batch"]["events"],
+                          "expected": manifest["expected"]}, indent=1))
+        return 0
     if a.command == "generate":
         cfg = _workload(a)
         started = time.monotonic()

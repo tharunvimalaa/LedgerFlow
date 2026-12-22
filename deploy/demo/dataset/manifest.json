@@ -1,0 +1,160 @@
+{
+ "api_contract": {
+  "invoice_endpoint": "POST /v1/invoices",
+  "payment_endpoint": "POST /v1/payment-events",
+  "payment_schema_version": 1,
+  "spec": "docs/api/openapi.yaml",
+  "tenant_header": "X-LedgerFlow-Tenant"
+ },
+ "counts": {
+  "events": 191,
+  "events_by_tenant": {
+   "demo-a": 130,
+   "demo-b": 61
+  },
+  "invoice_requests": 88,
+  "payment_events": 103,
+  "scenarios": 93,
+  "scenarios_by_kind": {
+   "cross": 2,
+   "early": 5,
+   "exact": 42,
+   "installments": 6,
+   "missing": 4,
+   "orphan": 3,
+   "overdue": 3,
+   "overpaid": 4,
+   "partial": 8,
+   "unpaid": 13,
+   "unqualified": 3
+  }
+ },
+ "delivery_order": "line order of events.jsonl (seq): chronological arrival, two tenants interleaved; expected.jsonl is aligned line for line",
+ "expected": {
+  "allocations": 74,
+  "note": "deliveries are not business payments: duplicates and conflicts are deliveries with no new financial effect; see truth.json",
+  "unique_business_payments": 86,
+  "unique_invoices": 84
+ },
+ "files": {
+  "events.jsonl": {
+   "bytes": 57734,
+   "lines": 191,
+   "sha256": "7f641bbd12e75d936f85a7d8cdaa77b264109e4871daf9d6fbd6098ba3b43f35"
+  },
+  "expected.jsonl": {
+   "bytes": 19224,
+   "lines": 191,
+   "sha256": "c11befe07a5e3f7b5304d74484a5d23ef36370e89af720684fd4704732f8046f"
+  },
+  "truth.json": {
+   "bytes": 4723,
+   "lines": 199,
+   "sha256": "d9f4edf319d187a062f1f76be4e73e451840bd06aa591cbc7ce3ba11c819c6c1"
+  }
+ },
+ "format_version": 1,
+ "generator": {
+  "name": "ledgersim",
+  "version": "1.0.1"
+ },
+ "injected": {
+  "events_by_anomaly": {
+   "conflicting_event_id": 3,
+   "conflicting_invoice": 1,
+   "conflicting_payment_ref": 3,
+   "duplicate_event": 7,
+   "duplicate_invoice": 3,
+   "duplicate_payment": 4
+  },
+  "events_total": 21
+ },
+ "profile": "demo",
+ "recovery_batch": {
+  "bytes": 5529,
+  "events": 5,
+  "file": "recovery.json",
+  "sha256": "eb95d556dd5cc8a07632b95b115df3c67f036e30ec70f7838cf83f5b178cee6f"
+ },
+ "seed": 20261201,
+ "stories": {
+  "demo-a": "a small subscription-software vendor: invoices from `billing`, payments from a bank feed and a card processor",
+  "demo-b": "a hardware wholesaler: invoices from `legacy-erp`, then from `billing` (numbering restarts at INV-2026-0001, so refs collide with demo-a's)"
+ },
+ "tenants": [
+  "demo-a",
+  "demo-b"
+ ],
+ "workload": {
+  "conflict_event_rate": 0.01,
+  "conflict_invoice_rate": 0.01,
+  "conflict_payment_rate": 0.01,
+  "days": 79,
+  "distribution": "uniform",
+  "duplicate_event_rate": 0.03,
+  "duplicate_invoice_rate": 0.02,
+  "duplicate_payment_rate": 0.02,
+  "early_rate": 0.08,
+  "events": 191,
+  "invoice_sources": [
+   "billing",
+   "legacy-erp"
+  ],
+  "kind_weights": [
+   [
+    "exact",
+    38
+   ],
+   [
+    "partial",
+    14
+   ],
+   [
+    "multi",
+    14
+   ],
+   [
+    "multi_over",
+    6
+   ],
+   [
+    "overpay",
+    7
+   ],
+   [
+    "missing_ref",
+    4
+   ],
+   [
+    "unqualified_ref",
+    4
+   ],
+   [
+    "no_invoice",
+    6
+   ],
+   [
+    "invoice_only",
+    7
+   ]
+  ],
+  "large_amount_rate": 0.002,
+  "max_amount_minor": 5000000,
+  "min_amount_minor": 1000,
+  "payment_sources": [
+   "ledgersim",
+   "bank-feed"
+  ],
+  "reorder_window": 32,
+  "seed": 20261201,
+  "skew": 1,
+  "start": "2026-10-01T00:00:00Z",
+  "tenant_names": [
+   "demo-a",
+   "demo-b"
+  ],
+  "tenant_prefix": "sim",
+  "tenants": 2
+ },
+ "workload_sha256": "d4d994eed1f69bbd351e8c433b2bb899580bdcf67deb721c6caa893d89ec5dfb"
+}

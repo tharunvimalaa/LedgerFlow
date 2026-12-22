@@ -281,3 +281,12 @@ The development environment (`infra/compose.yaml`) moved from 55432/59092 to **1
 
 Rollback: `LEDGERFLOW_DB_PORT=55432 LEDGERFLOW_KAFKA_PORT=59092 docker compose -f infra/compose.yaml up -d postgres`,
 and point the host processes' `LEDGERFLOW_DB_URL` and `LEDGERFLOW_KAFKA_BOOTSTRAP` back.
+
+## Demo data (Stage 3E, optional)
+
+`deploy/compose.demo.yaml` adds one opt-in, one-shot service, `demo-seed` (a Compose profile: `up` never starts it), that replays a committed,
+deterministic dataset of 191 deliveries through the API of the same project. The default start is still empty. Commands, safety rules (project-name
+and tenant-state checks, no deletion, idempotent re-run) and the failure walkthrough are in [`demo.md`](demo.md); the design is
+[ADR-0029](decisions/0029-demo-dataset-and-reproducible-demonstration.md). The service joins the gateway's network namespace (so it reaches the project's own gateway at `127.0.0.1:8080`; this is **not** network isolation, since that namespace also has the `edge` and `backend` networks), publishes no port, gets no database credentials, runs unprivileged and read-only, and is
+the only service that needs the extra image `python:3.14.6-slim` (pinned by digest, about 200 MB, pulled on first use). Tested in both modes by
+`python3 -I deploy/test/demotest.py all`.

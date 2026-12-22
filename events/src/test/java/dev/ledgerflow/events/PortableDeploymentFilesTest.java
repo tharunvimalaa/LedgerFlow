@@ -203,4 +203,37 @@ class PortableDeploymentFilesTest {
                 .contains("/etc/prometheus/rules:ro");
         assertThat(overlay).contains("GF_AUTH_ANONYMOUS_ENABLED: \"false\"");
     }
+
+    @Test
+    void theDemoSeederIsAnOptInProfileThatSharesTheGatewayNamespaceAndPublishesNothing() throws IOException {
+        // Stage 3E (ADR-0029): the base and distributed files know nothing of the demo; the default start stays empty.
+        for (String file : new String[] {"compose.yaml", "compose.distributed.yaml", "compose.monitoring.yaml",
+                "compose.monitoring-distributed.yaml"}) {
+            String code = read("deploy", file).replaceAll("(?m)^\\s*#.*$", "");
+            assertThat(code).as(file).doesNotContain("demo-seed").doesNotContain("deploy/demo");
+        }
+        String overlay = read("deploy", "compose.demo.yaml").replaceAll("(?m)^\\s*#.*$", "");
+        String seed = serviceBlock(overlay, "demo-seed");
+        // `up` must never start it (a half-finished seed must not hide behind `up --wait`).
+        assertThat(seed).contains("profiles: [\"demo\"]").contains("restart: \"no\"");
+        // Reaches only this project's own gateway: same namespace, no ports, no network of its own.
+        assertThat(seed).contains("network_mode: \"service:netns\"").doesNotContain("ports:").doesNotContain("networks:");
+        assertThat(publishedPorts(overlay)).isEmpty();
+        // Pinned by digest, unprivileged, read-only, no Docker socket, no database volume, only read-only mounts.
+        assertThat(seed).containsPattern("image: python:\\d+\\.\\d+\\.\\d+-slim@sha256:[0-9a-f]{64}");
+        assertThat(seed).contains("user: \"65534:65534\"").contains("read_only: true").contains("cap_drop: [ALL]")
+                .contains("no-new-privileges:true");
+        assertThat(overlay).doesNotContain("docker.sock").doesNotContain("privileged").doesNotContain(":latest");
+        Matcher mounts = Pattern.compile("(?m)^\\s+- (\\S+:\\S+)\\s*$").matcher(seed);
+        int found = 0;
+        while (mounts.find()) {
+            assertThat(mounts.group(1)).as("mount").endsWith(":ro");
+            found++;
+        }
+        assertThat(found).isEqualTo(2);
+        // The refusal rule is in the seeder itself, and the committed dataset is not under an ignored directory.
+        assertThat(read("deploy", "demo", "demo.py")).contains("OWNED_PROJECT").contains("ledgerflow-(demo|st-")
+                .contains("Refused");
+        assertThat(Files.exists(Path.of("..", "deploy", "demo", "dataset", "manifest.json"))).isTrue();
+    }
 }

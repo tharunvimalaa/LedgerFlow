@@ -1,0 +1,53 @@
+# Optional demo overlay (Stage 3E, ADR-0029). NOT part of the default deployment: without this file the stack starts empty.
+#
+#   docker compose -f deploy/compose.yaml -f deploy/compose.demo.yaml up -d --build --wait
+#   docker compose -f deploy/compose.yaml -f deploy/compose.demo.yaml run --rm demo-seed
+# (add `-f deploy/compose.distributed.yaml` after compose.yaml, in both commands, for the distributed mode)
+#
+# The first command starts the stack EMPTY, exactly as without this file. The second runs the one-shot `demo-seed`
+# service (a profile, so `up` never starts it): it replays the committed, deterministic dataset (deploy/demo/dataset)
+# through the REAL public API of this project's own gateway, waits for processing to drain and verifies the result against
+# an independently computed expectation. It is a separate command so that `up --wait` can never return while a seed is
+# half done. Other commands: `run --rm demo-seed status|verify|recovery-batch`.
+# Re-running is safe: an already seeded stack is verified and nothing is sent; anything else is refused (nothing deleted).
+#
+# Safeguards (this is NOT network isolation): the seeder joins the `netns` holder's network namespace, which is attached to the
+# project's `edge` and `backend` networks, so at the network level it could reach what that namespace can reach, including
+# the internet through `edge`. What limits it instead: the seeder's code only talks to http://127.0.0.1:8080 (the gateway of the
+# same project) and refuses any non-loopback target; it is given no database or Kafka credentials; it publishes no port; it runs
+# unprivileged with a read-only root filesystem, no capabilities, no-new-privileges, and mounts only read-only code and data
+# (no Docker socket, no database volume); and it refuses to write unless the project name and the tenants' state are the demo's.
+# The only host requirement is Docker: LedgerSim (standard-library Python) runs inside the pinned python image.
+services:
+  demo-seed:
+    profiles: ["demo"]
+    # The image is pulled once (python:3.14.6-slim, ~200 MB); pinned by digest so the interpreter cannot drift.
+    image: python:3.14.6-slim@sha256:7bec7ddcddeff7975d6ba9b4be7dd6f6b2f55e7491539145e2978f7f97ce9144
+    network_mode: "service:netns"
+    command: ["python", "-I", "/demo/demo.py", "seed"]
+    working_dir: /tmp
+    user: "65534:65534"
+    read_only: true
+    tmpfs: ["/tmp:size=16m,mode=1777"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONUNBUFFERED: "1"
+      LEDGERSIM_PATH: /ledgersim
+      LEDGERFLOW_DEMO_DATASET: /demo/dataset
+      LEDGERFLOW_DEMO_BASE_URL: http://127.0.0.1:8080
+      # The compose project name, so the seeder can refuse anything that is not the demo (or an isolated test) project.
+      LEDGERFLOW_DEMO_PROJECT: ${COMPOSE_PROJECT_NAME:-ledgerflow-demo}
+      LEDGERFLOW_DEMO_ALLOW_PROJECT: ${LEDGERFLOW_DEMO_ALLOW_PROJECT:-}
+      LEDGERFLOW_DEMO_CONSOLE_URL: http://127.0.0.1:${LEDGERFLOW_HTTP_PORT:-18080}/
+    volumes:
+      - ../ledgersim/ledgersim:/ledgersim/ledgersim:ro
+      - ./demo:/demo:ro
+    depends_on:
+      api: { condition: service_healthy }
+      gateway: { condition: service_healthy }
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 128m }
+    restart: "no"

@@ -250,7 +250,7 @@ exists exactly once.
 ## Tests
 
 ```sh
-python3 -m unittest discover -s ledgersim/tests                 # 85 tests, about 60 s (also from ledgersim/)
+python3 -m unittest discover -s ledgersim/tests                 # 93 tests, about 60 s (also from ledgersim/)
 ./mvnw -pl api -am verify -Dit.test=LedgerSimFixtureIT          # replay into a disposable PostgreSQL
 ```
 
@@ -277,3 +277,10 @@ accepted request (unknown outcome, effect still exactly once). See `docs/testing
 - `--min-amount` must be at least 10: smaller invoices cannot support partial payments and
   installments, so the generator refuses them instead of producing broken scenarios.
 - The `recovery.deliveries` list is capped at 200 entries (`list_truncated` says so); the counts are always complete.
+
+## The curated demo dataset (Stage 3E)
+
+`python3 -m ledgersim generate-demo --out DIR [--force]` writes a hand-authored, deterministic, business-looking dataset in the same four files
+(plus `recovery.json`, a small late-payment batch used by the failure walkthrough): two tenants `demo-a` and `demo-b`, 191 deliveries. `check`, `replay`
+and `verify` work on it unchanged. The committed copy is `deploy/demo/dataset/`; a unit test fails if it differs from a fresh generation.
+See [`docs/demo.md`](../docs/demo.md) and ADR-0029.

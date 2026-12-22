@@ -1,0 +1,240 @@
+{
+ "description": "Late payments for invoices that were still unpaid. Deliver them with `demo.py recovery-batch` AFTER the base dataset; expected_after is the independently computed end state of base + batch.",
+ "events": [
+  {
+   "body": {
+    "amount_minor": 1480143,
+    "currency": "USD",
+    "event_id": "evt-WIRE-20261220-0345",
+    "invoice_ref": "INV-2026-0010",
+    "invoice_source": "billing",
+    "occurred_at": "2026-12-20T12:00:00Z",
+    "payment_ref": "WIRE-20261220-0345",
+    "schema_version": 1,
+    "source": "bank-feed",
+    "type": "payment.received"
+   },
+   "expected": {
+    "applied_minor": "1480143",
+    "effect": "RECEIPT_POSTED",
+    "outcome": "ACCEPTED",
+    "reconciliation": "MATCHED",
+    "replayed": false,
+    "residual_minor": "0",
+    "status": 202
+   },
+   "op": "payment-event",
+   "scenario": 80,
+   "seq": 1,
+   "tenant": "demo-b"
+  },
+  {
+   "body": {
+    "amount_minor": 1666020,
+    "currency": "USD",
+    "event_id": "evt-ACH-20261220-0222",
+    "invoice_ref": "INV-2026-0012",
+    "invoice_source": "billing",
+    "occurred_at": "2026-12-20T12:20:00Z",
+    "payment_ref": "ACH-20261220-0222",
+    "schema_version": 1,
+    "source": "bank-feed",
+    "type": "payment.received"
+   },
+   "expected": {
+    "applied_minor": "1666020",
+    "effect": "RECEIPT_POSTED",
+    "outcome": "ACCEPTED",
+    "reconciliation": "MATCHED",
+    "replayed": false,
+    "residual_minor": "0",
+    "status": 202
+   },
+   "op": "payment-event",
+   "scenario": 82,
+   "seq": 2,
+   "tenant": "demo-b"
+  },
+  {
+   "body": {
+    "amount_minor": 14900,
+    "currency": "USD",
+    "event_id": "evt-BNK-20261220-0300",
+    "invoice_ref": "INV-2026-0048",
+    "invoice_source": "billing",
+    "occurred_at": "2026-12-20T16:40:00Z",
+    "payment_ref": "BNK-20261220-0300",
+    "schema_version": 1,
+    "source": "bank-feed",
+    "type": "payment.received"
+   },
+   "expected": {
+    "applied_minor": "14900",
+    "effect": "RECEIPT_POSTED",
+    "outcome": "ACCEPTED",
+    "reconciliation": "MATCHED",
+    "replayed": false,
+    "residual_minor": "0",
+    "status": 202
+   },
+   "op": "payment-event",
+   "scenario": 46,
+   "seq": 3,
+   "tenant": "demo-a"
+  },
+  {
+   "body": {
+    "amount_minor": 34420,
+    "currency": "USD",
+    "event_id": "evt-BNK-20261220-0298",
+    "invoice_ref": "INV-2026-0050",
+    "invoice_source": "billing",
+    "occurred_at": "2026-12-20T16:30:00Z",
+    "payment_ref": "BNK-20261220-0298",
+    "schema_version": 1,
+    "source": "bank-feed",
+    "type": "payment.received"
+   },
+   "expected": {
+    "applied_minor": "34420",
+    "effect": "RECEIPT_POSTED",
+    "outcome": "ACCEPTED",
+    "reconciliation": "MATCHED",
+    "replayed": false,
+    "residual_minor": "0",
+    "status": 202
+   },
+   "op": "payment-event",
+   "scenario": 45,
+   "seq": 4,
+   "tenant": "demo-a"
+  },
+  {
+   "body": {
+    "amount_minor": 249000,
+    "currency": "USD",
+    "event_id": "evt-BNK-20261220-0295",
+    "invoice_ref": "INV-2026-0051",
+    "invoice_source": "billing",
+    "occurred_at": "2026-12-20T16:20:00Z",
+    "payment_ref": "BNK-20261220-0295",
+    "schema_version": 1,
+    "source": "bank-feed",
+    "type": "payment.received"
+   },
+   "expected": {
+    "applied_minor": "249000",
+    "effect": "RECEIPT_POSTED",
+    "outcome": "ACCEPTED",
+    "reconciliation": "MATCHED",
+    "replayed": false,
+    "residual_minor": "0",
+    "status": 202
+   },
+   "op": "payment-event",
+   "scenario": 44,
+   "seq": 5,
+   "tenant": "demo-a"
+  }
+ ],
+ "expected_after": {
+  "demo-a": {
+   "allocations": {
+    "amount_minor": "7272178",
+    "count": 54
+   },
+   "invoices": {
+    "allocated_minor": "7272178",
+    "amount_minor": "8878941",
+    "by_status": {
+     "OPEN": 9,
+     "PAID": 43,
+     "PARTIALLY_PAID": 5
+    },
+    "count": 57,
+    "outstanding_minor": "1606763"
+   },
+   "payment_events": {
+    "by_status": {
+     "CONFLICT": 2,
+     "DUPLICATE_PAYMENT": 3,
+     "PROCESSED": 61,
+     "RECEIVED": 0
+    },
+    "rejected_event_id_reuses": 2,
+    "stored": 66
+   },
+   "payments": {
+    "applied_minor": "7272178",
+    "by_reconciliation_state": {
+     "AWAITING_INVOICE": 2,
+     "NEEDS_REVIEW": 8,
+     "PENDING_EVALUATION": 0,
+     "RECONCILED": 51
+    },
+    "count": 61,
+    "received_minor": "8009516",
+    "unapplied_minor": "737338"
+   },
+   "review_items": {
+    "open": 12,
+    "open_by_reason": {
+     "CONFLICTING_DUPLICATE": 2,
+     "EVENT_ID_CONFLICT": 2,
+     "MISSING_REFERENCE": 3,
+     "OVERPAYMENT": 3,
+     "UNQUALIFIED_REFERENCE": 2
+    }
+   }
+  },
+  "demo-b": {
+   "allocations": {
+    "amount_minor": "27009282",
+    "count": 25
+   },
+   "invoices": {
+    "allocated_minor": "27009282",
+    "amount_minor": "42444182",
+    "by_status": {
+     "OPEN": 5,
+     "PAID": 19,
+     "PARTIALLY_PAID": 3
+    },
+    "count": 27,
+    "outstanding_minor": "15434900"
+   },
+   "payment_events": {
+    "by_status": {
+     "CONFLICT": 1,
+     "DUPLICATE_PAYMENT": 1,
+     "PROCESSED": 30,
+     "RECEIVED": 0
+    },
+    "rejected_event_id_reuses": 1,
+    "stored": 32
+   },
+   "payments": {
+    "applied_minor": "27009282",
+    "by_reconciliation_state": {
+     "AWAITING_INVOICE": 3,
+     "NEEDS_REVIEW": 3,
+     "PENDING_EVALUATION": 0,
+     "RECONCILED": 24
+    },
+    "count": 30,
+    "received_minor": "29224020",
+    "unapplied_minor": "2214738"
+   },
+   "review_items": {
+    "open": 5,
+    "open_by_reason": {
+     "CONFLICTING_DUPLICATE": 1,
+     "EVENT_ID_CONFLICT": 1,
+     "MISSING_REFERENCE": 1,
+     "OVERPAYMENT": 1,
+     "UNQUALIFIED_REFERENCE": 1
+    }
+   }
+  }
+ }
+}

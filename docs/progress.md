@@ -2,6 +2,64 @@
 
 ## Stage 3: product and observability (started 2026-12-21)
 
+### Stage 3E: demo experience and portfolio readiness (2026-12-28), conditionally approved; corrections applied, at the final review gate
+Decision record: [ADR-0029](decisions/0029-demo-dataset-and-reproducible-demonstration.md) (accepted). Walkthrough: [`demo.md`](demo.md). Release review and licence
+recommendation: [`release-readiness.md`](release-readiness.md). **Nothing is committed, pushed or deployed; no remote exists.** (The MIT `LICENSE` was added in the final corrections below.) No production code,
+financial logic, migration (V1 to V10 unchanged), benchmark or live-database change. The live container `ledgerflow-postgres` was verified unchanged by every stack
+run (fingerprint before and after), and no test container, network or volume was left behind.
+
+**Built.**
+- 3E.1: `ledgersim/ledgersim/demo.py` and `generate-demo`; 191 deliveries (demo-a 130, demo-b 61; 88 invoice requests, 103 payment events; 84 unique invoices,
+  86 unique payments, 74 allocations, 244 journals), covering paid, instalment-paid, partly paid, unpaid, overpaid, missing and unqualified references, orphan payments,
+  payment-before-invoice, six duplicate/conflict kinds and cross-tenant cases; committed in `deploy/demo/dataset/`; a recovery batch of 5 late payments. `Workload`
+  gained optional `tenant_names` (no existing hash or generator version changed). 8 new unit tests; LedgerSim now has 93 tests, all passing.
+- 3E.2: `deploy/compose.demo.yaml` (profile `demo`, service `demo-seed`, digest-pinned `python:3.14.6-slim`, gateway namespace, no ports, read-only mounts) and
+  `deploy/demo/demo.py` (`seed`, `status`, `verify`, `recovery-batch`), fail-closed. `PortableDeploymentFilesTest` gained one guard (11 tests pass).
+- 3E.3: `deploy/test/demotest.py` (scenarios `guards`, `sync`, `distributed`) and the walkthrough in `demo.md`.
+- 3E.4: `deploy/test/demo_capture.py` + `.cjs` (screenshots, API snapshots; raw capture of 33 images in the ignored `deploy/test/out/screenshots/`), 11 curated images in `docs/demo-site/img/`, and the static page `docs/demo-site/` (built by `build.py`).
+- 3E.5: README rewritten, Blueprint section 3E added, `docs/release-readiness.md`.
+
+**Results (actual).**
+- First run: `python3 -I deploy/test/demotest.py all`: PASS, 237 checks, rc 0 (superseded by the 247-check run in the final corrections; the figures below are from that first run), live database untouched, no leftovers ([`deployment-results/3e-demotest.json`](deployment-results/3e-demotest.json)).
+  - guards: default start is empty; seeder refused a foreign project name, a similar name, a remote target, a recovery batch before seeding, and seeding over foreign data, each
+    with nothing sent and no row changed.
+  - sync: seed 191 deliveries in about 1.2 s (the seed command took 8.0 s including container start), 184 ok + 7 expected conflicts, 0 mismatches; SQL derivation, ledger totals
+    (REVENUE credits = invoiced, CASH debits = received, AR and unapplied nets), one journal per effect, 14-check audit clean; a second seed sent nothing; re-sending all 191
+    deliveries (87 replayed, 7 rejected) changed no row count and not the cash total; the recovery batch twice changed nothing the second time; tenant isolation and the exception
+    queue verified.
+  - distributed (2 workers, monitoring overlays): same checks under the order-independent `async` comparison; re-send 184 replayed + 7 rejected, no change in any count including the
+    outbox. **A.** workers stopped, sweeper running: payments first seen pending after 4.4 s, reconciled after 7.0 s (timed from the start of the delivery command, container start-up
+    included), zero worker markers for the batch, sweeper log `sweep pass=... examined=3 outcomes={MATCHED=3}`. **B.** workers and sweeper stopped: 2 payments stayed
+    `PENDING_EVALUATION` for all 8 samples (about 30 s), 2 published-not-processed, Prometheus Kafka offset distance 2, sweeper target down; restart to drained in 19.8 s;
+    end state equals the expectation, audit clean, no duplicate marker or allocation, a full re-send afterwards changed nothing.
+- `python3 -m unittest discover -s tests` (LedgerSim): 93 tests OK. `./mvnw -B -o -pl events test -Dtest=PortableDeploymentFilesTest`: 11 tests OK. `monitortest.py static`: pass.
+- `./mvnw verify` and `stacktest.py all` were **not** re-run: no production Java, compose base file or migration changed in this stage (the only Java change is the new guard test).
+
+**Observations and limits (honest).**
+- Timings are single runs on one laptop and are not benchmarks. `demotest` asserts that the sweeper reconciled, not how fast.
+- After a restart the sweeper may reconcile before a worker does (observed: allocation 3 s before the worker's marker); both are safe by design.
+- During the large distributed seed the outbox relay logged Kafka `MESSAGE_TOO_LARGE ... splitting and retrying` warnings. No loss was observed and every check passed. **Cause not established**; a Stage 4 investigation (see the final corrections).
+- The static page and screenshots show demonstration data from one run; the evidence for failure timing is the test report. Distributed tracing does not exist and is not claimed.
+- The Blueprint's Stage 3 "selected traces" and five discovery conversations remain not done.
+
+
+**Final corrections (conditional approval, 2026-12-28), all applied.**
+1. *Docker commands.* `docs/demo.md` ("Stop, and reset") and the README now give the real `-f` file lists for both modes and separate `stop`/`down` (data kept) from `down -v` (destructive, this project's volumes only; the development database is a different project). The seeder's refusal message no longer prints a command without files.
+2. *Seeder isolation.* The claims "can reach only the gateway" and "no route to the internet" were wrong: the seeder joins `netns`, which is on `edge` and `backend`. Compose comments, `demo.py`, ADR-0029 and `deployment.md` now say it is not network isolation and list the real safeguards (loopback-only target in code, project and state checks, no credentials, no published port, unprivileged, read-only, no capabilities, read-only mounts, no Docker socket).
+3. *Recovery-batch safety.* `seed`, `verify` and `recovery-batch` now require identity, not counts: every invoice and payment of a demo tenant must match the dataset by source, reference, amount and the invoice a payment names (`holds_exactly`). New regression scenario `lookalike`: the demo posted with every amount +1 cent has exactly the demo's counts (demo-a 57/58/63, demo-b 27/28/30); `seed` and `recovery-batch` both exit 2 with "nothing was sent", `verify` exits 1, and no row or amount changed.
+4. *Kafka warning.* Recorded as a Stage 4 investigation (ADR-0029, README, release-readiness). Hypothesis only: producer batching versus the 4096-byte topic `max.message.bytes`. Root cause **not** confirmed; no Kafka setting or production code changed.
+5. *Screenshots.* One copy: `docs/demo-site/img/` (11 desktop and mobile images), used by the static demonstration and the README; `docs/screenshots/` was removed (it was never committed) and the raw capture now goes to the ignored scratch directory.
+6. *Licence.* MIT, `Copyright (c) 2026 Tharun Vimalaadhithan`: `LICENSE` added; README and release-readiness updated.
+7. *Publication safety.* All 28 commits (one branch, no tags, stashes or remote) were scanned for private keys, platform tokens, credential-like values, personal paths and risky paths, large blobs and commit messages: nothing found beyond the documented local-only default passwords. The author name and email in metadata are published with the owner's approval; **history was not rewritten**. Details in `release-readiness.md`.
+8. *Accuracy.* README benchmark figures re-checked against both reports; the sentence "steady-state throughput is at least 250 events/s" was replaced by "200/s sustained in 3 of 3 trials, 250/s in 2 of 3"; LedgerSim README test count corrected to 93.
+
+**Verification after the corrections.**
+- `python3 -I deploy/test/demotest.py all`: guards, lookalike, sync, distributed all PASS, **247 checks**, rc 0, live database untouched, no leftovers ([`deployment-results/3e-demotest.json`](deployment-results/3e-demotest.json)). Distributed failure walkthrough in this run: workers stopped, sweeper running: first seen pending after 4.4 s, reconciled after 6.5 s, zero worker markers for the batch; workers and sweeper stopped: 2 payments pending in all 8 samples (about 33 s), Kafka offset distance 2, sweeper target down; restart to drained in 20.1 s; end state equal to the expectation, ledger audit clean, a full re-send afterwards (184 replayed, 7 rejected) changed no count.
+- LedgerSim 93 tests, `PortableDeploymentFilesTest` 11 tests, `monitortest.py static`: re-run results in the report below. `./mvnw verify` not re-run: no production Java changed.
+- README, `demo.md`, `release-readiness.md`, `deployment.md`, ledgersim README and ADR-0029 links, and every `src`/`href` of the static page, resolve; the page has no script and no external reference.
+
+**Next:** the final review gate. Any commit, remote, push or hosting of the static demo is a separate request; the proposed procedure is in `release-readiness.md`.
+
 ### Stage 3D.1: optional Prometheus, Grafana, dashboards and alert rules (2026-12-26; review corrections 2026-12-27), accepted
 Decision record: [ADR-0028](decisions/0028-monitoring-stack.md). Reference: [`monitoring.md`](monitoring.md). Runbook:
 [`runbooks/monitoring.md`](runbooks/monitoring.md). Nothing is committed or pushed. No service, financial logic, migration
