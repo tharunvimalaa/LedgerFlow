@@ -102,7 +102,11 @@ public class PaymentIngestionService {
         if (TransactionSynchronizationManager.isActualTransactionActive()) {
             throw new IllegalStateException("PaymentIngestionService owns its transaction; do not call it inside another");
         }
-        return tx.execute(status -> ingestInTransaction(submission));
+        IngestionResult result = tx.execute(status -> ingestInTransaction(submission));
+        if (result.outcome() == Outcome.ACCEPTED && !result.replayed()) {
+            CommittedEffects.committed(CommittedEffects.Effect.PAYMENT_RECEIVED);   // after the commit, never inside it
+        }
+        return result;
     }
 
     private IngestionResult ingestInTransaction(PaymentSubmission submission) {

@@ -227,7 +227,11 @@ public class InvoiceIssuanceService {
     private Result issueWithRetry(InvoiceSubmission submission) {
         for (int attempt = 1; ; attempt++) {
             try {
-                return tx.execute(status -> issueInTransaction(submission));
+                Result committed = tx.execute(status -> issueInTransaction(submission));
+                if (committed.outcome() == Outcome.CREATED) {
+                    CommittedEffects.committed(CommittedEffects.Effect.INVOICE_ISSUED);   // after the commit
+                }
+                return committed;
             } catch (RuntimeException e) {
                 if (attempt >= ReconciliationService.MAX_ATTEMPTS || !TransientFailures.isRetryable(e)) {
                     throw e;

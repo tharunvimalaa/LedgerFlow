@@ -46,6 +46,10 @@ server:
   shutdown: graceful
 
 management:
+  # Stage 3D.0 (ADR-0027): every series carries component=api; the scraper's instance label tells replicas apart.
+  metrics:
+    tags:
+      component: api
   endpoints:
     web:
       exposure:

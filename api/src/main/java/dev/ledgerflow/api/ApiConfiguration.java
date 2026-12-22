@@ -9,6 +9,7 @@ import dev.ledgerflow.persistence.InvoiceRepository;
 import dev.ledgerflow.persistence.InvoiceTimelineQuery;
 import dev.ledgerflow.persistence.JournalDetailQuery;
 import dev.ledgerflow.persistence.NotificationMode;
+import dev.ledgerflow.persistence.OperationalState;
 import dev.ledgerflow.persistence.PaymentEventQuery;
 import dev.ledgerflow.persistence.PaymentIntake;
 import dev.ledgerflow.persistence.PaymentRepository;
@@ -148,6 +149,11 @@ public class ApiConfiguration implements WebMvcConfigurer {
     @Bean
     JournalDetailQuery journalDetailQuery(PlatformTransactionManager tx, JdbcClient jdbc) {
         return new JournalDetailQuery(tx, jdbc);
+    }
+
+    @Bean
+    OperationalState operationalState(PlatformTransactionManager tx, JdbcClient jdbc) {
+        return new OperationalState(tx, jdbc, ProcessingStatusQuery.DEFAULT_CONSUMER_GROUP);
     }
 
     @Bean

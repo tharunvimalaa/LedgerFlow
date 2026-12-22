@@ -4,6 +4,9 @@ import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import dev.ledgerflow.persistence.NotificationProcessor;
 import dev.ledgerflow.persistence.ParkedRecovery;
+import dev.ledgerflow.worker.ops.OpsGrace;
+import dev.ledgerflow.worker.ops.OpsHealth;
+import dev.ledgerflow.worker.ops.OpsRuntime;
 import dev.ledgerflow.worker.outbox.DatabaseSettings;
 import dev.ledgerflow.worker.outbox.LogSafety;
 import java.time.Clock;
@@ -149,6 +152,57 @@ public final class RecoveryWorker implements AutoCloseable {
     private final AtomicInteger consecutiveFailures = new AtomicInteger();
     private volatile Thread thread;
     private boolean closed;                                  // guarded by this
+    private final AtomicLong enrolled = new AtomicLong();
+    private volatile Runnable beat = () -> {
+    };
+    private volatile java.util.function.BiConsumer<PassOutcome, Long> passObserver = (outcome, nanos) -> {
+    };
+
+    private static void safely(Runnable hook) {
+        try {
+            hook.run();
+        } catch (RuntimeException ignored) {
+            // observing must not affect recovery
+        }
+    }
+
+    /**
+     * Exposes this recovery worker's metrics and health (Stage 3D.0, ADR-0027). Call once, after {@link #start}.
+     *
+     * <p>Semantics. {@code recovery_items_total{outcome}} counts parked notifications this worker handled, by what
+     * happened: {@code recovered} (completed; the financial effect, if any, committed), {@code retry_scheduled}
+     * (business failure, tried again later), {@code infrastructure_retry} (database or similar trouble: tried again,
+     * no retry budget used), {@code exhausted} and {@code rejected} (moved to MANUAL REVIEW: an operator must look),
+     * {@code released} (not attempted, given back). {@code enrolled_total} counts parked notifications newly
+     * given a recovery schedule. Unresolved recovery work is what to alert on; these counters are history.
+     */
+    public void bindMetrics(OpsRuntime ops) {
+        io.micrometer.core.instrument.MeterRegistry r = ops.registry();
+        RecoverySettings s = config.settings();
+        Duration silence = (s.interval().compareTo(s.backoffMax()) > 0 ? s.interval() : s.backoffMax()).plus(OpsGrace.get());
+        OpsHealth.Loop loop = ops.loop("recovery", silence);
+        beat = loop::beat;
+        ops.health().thread("recovery", () -> thread != null && thread.isAlive() && failure.get() == null);
+        java.util.Map<PassOutcome, io.micrometer.core.instrument.Timer> timers = new java.util.EnumMap<>(PassOutcome.class);
+        for (PassOutcome o : PassOutcome.values()) {
+            timers.put(o, ops.timer("ledgerflow.recovery.pass.seconds",
+                    io.micrometer.core.instrument.Tags.of("outcome", o.name().toLowerCase(java.util.Locale.ROOT)),
+                    "Duration of one recovery pass"));
+        }
+        passObserver = (outcome, nanos) -> timers.get(outcome).record(nanos, java.util.concurrent.TimeUnit.NANOSECONDS);
+        totals.forEach((outcome, count) -> io.micrometer.core.instrument.FunctionCounter
+                .builder("ledgerflow.recovery.items", count, AtomicLong::get)
+                .tag("outcome", outcome.name().toLowerCase(java.util.Locale.ROOT))
+                .description("Parked notifications handled by this worker, by outcome").register(r));
+        io.micrometer.core.instrument.FunctionCounter.builder("ledgerflow.recovery.enrolled", enrolled, AtomicLong::get)
+                .description("Parked notifications newly given a recovery schedule").register(r);
+        io.micrometer.core.instrument.FunctionCounter.builder("ledgerflow.recovery.passes", passes, AtomicLong::get)
+                .tag("outcome", "ran").description("Recovery passes by outcome").register(r);
+        io.micrometer.core.instrument.FunctionCounter.builder("ledgerflow.recovery.passes", failedPasses, AtomicLong::get)
+                .tag("outcome", "failed").description("Recovery passes by outcome").register(r);
+        ops.bindPool(dataSource);
+        ops.probeDatabase(config.jdbcUrl(), config.dbUser(), config.dbPassword(), Duration.ofSeconds(10));
+    }
 
     private RecoveryWorker(Config config, HikariDataSource dataSource, ParkedRecovery recovery) {
         this.config = config;
@@ -272,7 +326,12 @@ public final class RecoveryWorker implements AutoCloseable {
     private void loop() {
         try {
             while (!stopping()) {
-                Duration delay = switch (runOnce()) {
+                safely(() -> beat.run());                    // an idle round counts: idle is not hung
+                long started = System.nanoTime();
+                PassOutcome outcome = runOnce();
+                long took = System.nanoTime() - started;
+                safely(() -> passObserver.accept(outcome, took));
+                Duration delay = switch (outcome) {
                     case RAN_MORE_WORK -> config.settings().backlogDelay();
                     case RAN_IDLE -> config.settings().interval();
                     case FAILED -> config.settings().backoff(consecutiveFailures.get());
@@ -325,6 +384,7 @@ public final class RecoveryWorker implements AutoCloseable {
         }
         consecutiveFailures.set(0);
         passes.incrementAndGet();
+        enrolled.addAndGet(report.enrolled());
         report.outcomes().forEach((o, c) -> totals.get(o).addAndGet(c));
         log(report);
         return report.moreWork() ? PassOutcome.RAN_MORE_WORK : PassOutcome.RAN_IDLE;

@@ -4,7 +4,7 @@ Runs the real compose files against ISOLATED, DISPOSABLE resources: every scenar
 (`ledgerflow-st-<random>`), hence its own containers, networks and volumes, and a free loopback host port. It never
 uses the `ledgerflow` (development) or `ledgerflow-demo` projects, and removes only what it created.
 
-    python3 -I deploy/test/stacktest.py [sync|distributed|gates|all] [--keep] [--out FILE]
+    python3 -I deploy/test/stacktest.py [sync|distributed|observability|gates|all] [--keep] [--out FILE]
 
 Images must exist (`docker compose -f deploy/compose.yaml build`); the script does not build, so every scenario
 tests the same images. It prints `[3A evidence]` lines and writes a JSON report (default deploy/test/out/).
@@ -788,6 +788,159 @@ def timed_up(stack, *extra):
     return round(time.monotonic() - t0, 1)
 
 
+
+# ---- observability (Stage 3D.0, ADR-0027) ----------------------------------------------------------------------------
+
+OPS_PORT = 9400
+SCRAPE_PORT = 9091
+PROM_LINE = re.compile(r'^([a-zA-Z_:][a-zA-Z0-9_:]*)(?:\{(.*)\})?\s+(\S+)(?:\s+\d+)?$')
+FORBIDDEN_LABELS = {"tenant", "tenant_id", "payment", "payment_id", "payment_ref", "invoice", "invoice_id", "invoice_ref",
+                    "event", "event_id", "message", "exception_message", "journal", "journal_id", "user"}
+# Spring's http_server_requests carries error/exception = a class simple name (bounded by the code). Allowed only while
+# every value looks like one; a free-text message would not.
+CLASS_NAME_LABELS = {"error": re.compile(r"^[A-Za-z][A-Za-z0-9_$]{0,79}$|^none$"),
+                     "exception": re.compile(r"^[A-Za-z][A-Za-z0-9_$]{0,79}$|^none$")}
+FORBIDDEN_TEXT = ("demo-a", "demo-b", "INV-", "PAY-", "evt-", "jdbc:", "ledgerflow-runtime-local-only", "password",
+                  "payload", "amount_minor")
+UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+
+def parse_prom(text):
+    out = []
+    for line in text.splitlines():
+        if not line or line.startswith("#"):
+            continue
+        m = PROM_LINE.match(line)
+        if not m:
+            raise Failure("unparseable metrics line: %r" % line[:120])
+        labels = dict(re.findall(r'([a-zA-Z_][a-zA-Z0-9_]*)="((?:[^"\\]|\\.)*)"', m.group(2) or ""))
+        out.append((m.group(1), labels, float(m.group(3))))
+    return out
+
+
+def metric(samples, name, **labels):
+    """Sum of the samples with this name whose labels include the given ones; None if there is none."""
+    hits = [v for n, l, v in samples if n == name and all(l.get(k) == v2 for k, v2 in labels.items())]
+    return None if not hits else sum(hits)
+
+
+def inner_http(stack, host, port, path, method="GET"):
+    """One HTTP/1.0 request from another container on the backend network (the postgres container has bash)."""
+    script = ("exec 3<>/dev/tcp/%s/%d && printf '%s %s HTTP/1.0\\r\\nHost: internal\\r\\n\\r\\n' >&3 && cat <&3"
+              % (host, port, method, path))
+    p = stack.compose("exec", "-T", "postgres", "bash", "-c", script, check_exit=False, timeout=60)
+    if p.returncode != 0 and not p.stdout:
+        # PostgreSQL itself is stopped (an outage test): use the gateway container (BusyBox wget; GET only), which is
+        # on the same backend network.
+        url = "http://%s:%d%s" % (host, port, path)
+        got = stack.compose("exec", "-T", "gateway", "sh", "-c",
+                            "wget -q -O - --timeout=10 --tries=1 '%s' 2>/dev/null; echo; echo @@; "
+                            "wget -S -O /dev/null --timeout=10 --tries=1 '%s' 2>&1 | grep -m1 'HTTP/' ; true" % (url, url),
+                            check_exit=False, timeout=60).stdout
+        body, _, tail = got.partition("\n@@\n")
+        m = re.search(r"HTTP/\d\.\d (\d+)", tail)
+        return (int(m.group(1)) if m else None), body
+    raw = p.stdout
+    head, _, body = re.split(r"(\r?\n)\r?\n", raw, maxsplit=1) if re.search(r"\r?\n\r?\n", raw) else (raw, "", "")
+    m = re.match(r"HTTP/\d\.\d (\d+)", head)
+    return (int(m.group(1)) if m else None), body
+
+
+def backend_ip(stack, container):
+    nets = stack.inspect(container)["NetworkSettings"]["Networks"]
+    return nets[stack.project + "_backend"]["IPAddress"]
+
+
+def ops_targets(stack):
+    """{label: (host, port, path)}: the API through the gateway's internal listener, every worker on its ops port."""
+    targets = {"api": ("netns", SCRAPE_PORT, "/actuator/prometheus")}
+    for c in stack.ps():
+        if c["Service"] in ("outbox-relay", "reconciliation-worker", "recovery-sweeper", "recovery-worker",
+                            "kafka-lag-monitor") and c["State"] == "running":
+            targets[c["Name"][len(stack.project) + 1:]] = (backend_ip(stack, c["Name"]), OPS_PORT, "/metrics")
+    return targets
+
+
+def by_prefix(targets, prefix):
+    return next(v for k, v in targets.items() if k.startswith(prefix))
+
+
+def scrape_one(stack, target):
+    host, port, path = target
+    status, body = inner_http(stack, host, port, path)
+    if status != 200:
+        raise Failure("scrape %s:%d%s -> %s" % (host, port, path, status))
+    return parse_prom(body), body
+
+
+def scrape_all(stack):
+    return {label: scrape_one(stack, t) for label, t in ops_targets(stack).items()}
+
+
+def effects(scraped):
+    """Committed financial effects summed over every scraped process (counters reset when a process restarts)."""
+    total = {}
+    for label, (samples, _) in scraped.items():
+        for name, labels, value in samples:
+            if name == "ledgerflow_financial_effects_committed_total":
+                total[labels["effect"]] = total.get(labels["effect"], 0) + value
+    return total
+
+
+def worker_health(stack, label, kind):
+    host, port, _ = by_prefix(ops_targets(stack), label)
+    return inner_http(stack, host, port, "/health/" + kind)[0]
+
+
+def wait_until(fn, what, limit=120, step=3):
+    t0 = time.monotonic()
+    while True:
+        value = fn()
+        if value:
+            return value
+        if time.monotonic() - t0 > limit:
+            raise Failure("timed out after %ds waiting for: %s" % (limit, what))
+        time.sleep(step)
+
+
+def check_scrape_surface(stack, scenario):
+    """The internal scrape path serves exactly the API's Prometheus endpoint, read-only; the public listener still does
+    not; no worker answers anything but its three routes."""
+    status, body = inner_http(stack, "netns", SCRAPE_PORT, "/actuator/prometheus")
+    check(status == 200 and 'component="api"' in body and "hikaricp_connections" in body
+          and "ledgerflow_api_acknowledgements_total" in body, "API metrics served on the internal scrape listener",
+          (status, body[:200]))
+    for method, path, want in (("GET", "/v1/invoices", 404), ("GET", "/actuator/health", 404),
+                               ("GET", "/actuator/env", 404), ("GET", "/", 404), ("POST", "/actuator/prometheus", 403)):
+        got = inner_http(stack, "netns", SCRAPE_PORT, path, method)[0]
+        check(got == want, "internal scrape listener %s %s -> %d (nothing else is forwarded)" % (method, path, want), got)
+    check(stack.http("GET", "/actuator/prometheus")[0] == 404, "public gateway still refuses /actuator/prometheus")
+    evidence(scenario, "scrape_surface", "ok")
+
+
+def check_cardinality(stack, scenario, scraped, label):
+    """Bounded series, no identifier-like labels or values, nothing secret or financial in any exposition."""
+    report = {}
+    for proc, (samples, body) in scraped.items():
+        names = {n for n, _, _ in samples}
+        labels = {k for _, l, _ in samples for k in l}
+        bad = labels & FORBIDDEN_LABELS
+        check(not bad, "%s: no identifier-like label names" % proc, bad)
+        for label_name, shape in CLASS_NAME_LABELS.items():
+            odd = {l[label_name] for _, l, _ in samples if label_name in l and not shape.match(l[label_name])}
+            check(not odd, "%s: label %s holds class names only" % (proc, label_name), odd)
+        values = {v for _, l, _ in samples for v in l.values()}
+        ids = [v for v in values if UUID.search(v)]
+        check(not ids, "%s: no UUID-valued label" % proc, ids[:3])
+        leaked = [t for t in FORBIDDEN_TEXT if t.lower() in body.lower()]
+        check(not leaked, "%s: no tenant, reference, payload or credential text in the exposition" % proc, leaked)
+        check(len(samples) < 800, "%s: series count bounded (%d)" % (proc, len(samples)), len(samples))
+        uris = {l.get("uri") for n, l, _ in samples if n.startswith("http_server_requests") and l.get("uri")}
+        report[proc] = {"series": len(samples), "families": len(names), "label_names": sorted(labels),
+                        "uris": sorted(uris)}
+    evidence(scenario, "cardinality_" + label, report)
+
+
 # ---- scenarios -----------------------------------------------------------------------------------------------------
 
 def scenario_sync(keep):
@@ -817,8 +970,12 @@ def scenario_sync(keep):
         check_migration_history(stack, sc)
         status, body = stack.http("GET", "/v1/dashboard/summary", tenant="demo-a")
         check(status == 200, "demo tenant seeded and served", status)
+        check_scrape_surface(stack, sc)
+        base = scrape_all(stack)
         expected = submit_workload(stack, "s1", 5)
         check_workload(stack, sc, "s1", expected)
+        check_effect_deltas(stack, sc, base, scrape_all(stack), expected, "s1")
+        check_cardinality(stack, sc, scrape_all(stack), "sync")
         run_audit(stack, sc, "after_workload")
         check_gateway_resilience(stack, sc)
         check_workload(stack, sc, "s1", expected)
@@ -908,6 +1065,256 @@ def scenario_distributed(keep):
         finish(stack, keep, failed)
 
 
+
+def check_effect_deltas(stack, scenario, before, after, expected, tag):
+    """Metric accuracy on a known synthetic workload: the counters' growth equals the exact SQL counts. Valid only when
+    no process restarted in between (a restart resets that process's counters, which is the documented behaviour)."""
+    b, a = effects(before), effects(after)
+    delta = {k: a.get(k, 0) - b.get(k, 0) for k in ("invoice_issued", "payment_received", "allocation")}
+    want = {"invoice_issued": expected["invoices"], "payment_received": expected["payments"],
+            "allocation": expected["allocations"]}
+    evidence(scenario, "effect_deltas_" + tag, {"metric_delta": delta, "sql_expected": want})
+    check(delta == want, "committed-effect counters grew by exactly the SQL counts (%s)" % want, delta)
+    api_b, api_a = before["api"][0], after["api"][0]
+    acks = {k: (metric(api_a, "ledgerflow_api_acknowledgements_total", kind=kind, outcome=o) or 0)
+               - (metric(api_b, "ledgerflow_api_acknowledgements_total", kind=kind, outcome=o) or 0)
+            for k, (kind, o) in {"invoice_created": ("invoice", "created"), "payment_created": ("payment_event", "created"),
+                                 "payment_replayed": ("payment_event", "replayed")}.items()}
+    evidence(scenario, "acknowledgement_deltas_" + tag, acks)
+    check(acks["invoice_created"] == expected["invoices"] and acks["payment_created"] == expected["payments"]
+          and acks["payment_replayed"] == 2,
+          "API acknowledgements counted: new records and the 2 replays/duplicates separately", acks)
+
+
+
+def restart_counts(stack):
+    return {c["Name"][len(stack.project) + 1:]: stack.inspect(c["Name"])["RestartCount"]
+            for c in stack.ps() if c["State"] == "running" and c["Service"] not in ("postgres",)}
+
+
+def check_no_restart_storm(stack, scenario, before, label, stopped):
+    """Every container that was running (except the dependency this test stopped on purpose) is still running with
+    the same RestartCount."""
+    after = restart_counts(stack)
+    before = {k: v for k, v in before.items() if not k.startswith(stopped)}
+    evidence(scenario, "restart_counts_" + label, {"before": before, "after": after})
+    check(all(after.get(k) == v for k, v in before.items()),
+          "no container restarted during the outage (%s): liveness does not depend on dependencies" % label, after)
+
+
+def scenario_observability(keep):
+    """Stage 3D.0 (ADR-0027): the metric contract against a known synthetic workload, idle and unavailable
+    dependencies, a restarting worker and multiple replicas, on the distributed stack."""
+    sc = "observability"
+    stack = Stack("obs", [BASE, DISTRIBUTED], {"LEDGERFLOW_RECON_REPLICAS": "2"})
+    evidence(sc, "project", {"name": stack.project, "http_port": stack.port})
+    failed = True
+    try:
+        evidence(sc, "clean_start_seconds", timed_up(stack))
+        check_scrape_surface(stack, sc)
+        check_exposure(stack, sc)                      # includes: only the namespace holder publishes a host port
+        states = {c["Name"][len(stack.project) + 1:]: c.get("Health") for c in stack.ps() if c["State"] == "running"}
+        evidence(sc, "container_health", states)
+        for name, health in states.items():
+            if name.split("-")[0] != "netns":
+                check(health == "healthy", "%s healthy (workers: liveness check on the ops port)" % name, health)
+        await_members(stack, 2)
+
+        # ---- idle: nothing to do is not unhealthy --------------------------------------------------------------
+        wait_until(lambda: stack.scalar(DRAINED) == 0, "nothing pending at start", 60)
+        t0 = scrape_all(stack)
+        time.sleep(20)
+        t1 = scrape_all(stack)
+        workers = [k for k in t1 if k != "api"]
+        for w in workers:
+            check(worker_health(stack, w, "live") == 200 and worker_health(stack, w, "ready") == 200,
+                  "%s is live and ready while idle" % w)
+        polls = lambda sc_: sum((metric(v[0], "ledgerflow_consumer_polls_total") or 0) for k, v in sc_.items()
+                                if k.startswith("reconciliation-worker"))
+        check(polls(t1) > polls(t0), "idle consumers keep polling (the loop heartbeat proves progress)",
+              (polls(t0), polls(t1)))
+        notes = lambda sc_: sum((metric(v[0], "ledgerflow_notifications_total") or 0) for v in sc_.values())
+        check(notes(t0) == notes(t1) == 0, "no notification counted while idle", (notes(t0), notes(t1)))
+        for w in workers:
+            ages = [v for n, l, v in t1[w][0] if n == "ledgerflow_loop_heartbeat_age_seconds"]
+            check(ages and max(ages) < 60, "%s: every loop beat recently (max age %.1fs)" % (w, max(ages or [-1])), ages)
+        api = t1["api"][0]
+        check(metric(api, "ledgerflow_pipeline_observation_up") == 1.0, "API pipeline observation is up")
+        check(metric(api, "ledgerflow_outbox_pending_rows") == 0.0 and metric(api, "ledgerflow_outbox_oldest_due_seconds") == 0.0,
+              "idle outbox backlog is exactly 0")
+        evidence(sc, "idle", {"workers": workers, "polls_before": polls(t0), "polls_after": polls(t1)})
+
+        # ---- a known workload: every counter equals the SQL counts ---------------------------------------------
+        base = scrape_all(stack)
+        expected = submit_workload(stack, "o1", 4)
+        await_drained(stack, sc, "o1")
+        check_workload(stack, sc, "o1", expected)
+        time.sleep(3)
+        after = scrape_all(stack)
+        check_effect_deltas(stack, sc, base, after, expected, "o1")
+        done = {k: metric(v[0], "ledgerflow_notifications_total", result="completed") for k, v in after.items()
+                if k.startswith("reconciliation-worker")}
+        sql_markers = stack.scalar("SELECT count(*) FROM consumer_processed_events WHERE consumer_group = '%s'" % GROUP)
+        evidence(sc, "notifications_completed", {"by_replica": done, "sql_markers": sql_markers})
+        check(sum(done.values()) == sql_markers - 0, "notifications completed (all replicas) == processed markers in SQL",
+              (done, sql_markers))
+        rounds = sum((metric(v[0], "ledgerflow_outbox_rows_total", result="published") or 0) for k, v in after.items()
+                     if k.startswith("outbox-relay"))
+        sql_published = stack.scalar("SELECT count(*) FROM outbox WHERE status = 'PUBLISHED'")
+        check(rounds == sql_published, "relay published-rows counter == PUBLISHED outbox rows in SQL", (rounds, sql_published))
+
+        # ---- outbox backlog gauge while the relay is stopped ---------------------------------------------------
+        stack.compose("stop", "--timeout", "30", "outbox-relay")
+        for i in range(6):
+            st, b = stack.http("POST", "/v1/invoices", {
+                "source": "billing", "external_ref": "INV-o2-%d" % i, "amount_minor": "5000", "currency": "USD",
+                "issued_at": "2026-01-05T09:00:00Z"}, "demo-a")
+            check_status(st, (201,), "issue invoice while the relay is down", b)
+        pending_sql = stack.scalar("SELECT count(*) FROM outbox WHERE status = 'PENDING'")
+        check(pending_sql == 6, "6 outbox rows pending in SQL", pending_sql)
+
+        def pending_gauge():
+            a = scrape_one(stack, ops_targets(stack)["api"])[0]
+            return a if metric(a, "ledgerflow_outbox_pending_rows") == 6.0 else None
+        a = wait_until(pending_gauge, "the pending gauge to show the 6 pending rows", 60, 4)
+        due = metric(a, "ledgerflow_outbox_oldest_due_seconds")
+        check(0 < due < 120, "oldest-due age is positive and plausible (%.1fs; from transaction start time)" % due, due)
+        evidence(sc, "backlog", {"sql_pending": pending_sql, "gauge": metric(a, "ledgerflow_outbox_pending_rows"),
+                                 "oldest_due_seconds": due})
+        stack.compose("start", "outbox-relay")
+        wait_until(lambda: stack.scalar("SELECT count(*) FROM outbox WHERE status = 'PENDING'") == 0, "relay drains", 90)
+        wait_until(lambda: metric(scrape_one(stack, ops_targets(stack)["api"])[0], "ledgerflow_outbox_pending_rows") == 0.0,
+                   "the pending gauge to return to 0", 60, 4)
+        await_drained(stack, sc, "o2")
+
+        # ---- consumer lag, exactly, while every reconciliation worker is stopped --------------------------------
+        lag_target = lambda: by_prefix(ops_targets(stack), "kafka-lag-monitor")
+
+        def lag_now():
+            return {t: metric(scrape_one(stack, lag_target())[0], "ledgerflow_kafka_consumer_offset_distance", topic=t)
+                    for t in TOPICS}
+        wait_until(lambda: lag_now() == {t: 0.0 for t in TOPICS}, "lag 0 after the drain", 90, 5)
+        since = db_now(stack)
+        stack.compose("stop", "--timeout", "30", "reconciliation-worker")
+        more = submit_workload(stack, "o3", 2)
+        wait_until(lambda: stack.scalar("SELECT count(*) FROM outbox WHERE status <> 'PUBLISHED'") == 0, "all published", 90)
+        want = {t: float(stack.scalar("SELECT count(*) FROM outbox WHERE status = 'PUBLISHED' AND topic = '%s' "
+                                      "AND published_at >= '%s'" % (t, since))) for t in TOPICS}
+        check(all(v > 0 for v in want.values()), "both topics received notifications", want)
+        got = wait_until(lambda: lag_now() if lag_now() == want else None, "lag == SQL count of published rows", 90, 5)
+        evidence(sc, "lag_exact", {"sql": want, "metric": got})
+        stack.compose("up", "-d", "--wait", "--wait-timeout", "300", "--scale", "reconciliation-worker=2")
+        await_members(stack, 2)
+        await_drained(stack, sc, "o3")
+        check_workload(stack, sc, "o3", more)
+        wait_until(lambda: lag_now() == {t: 0.0 for t in TOPICS}, "lag back to 0 once consumed", 90, 5)
+
+        # ---- Kafka unavailable: not live-fatal, honest, no restarts, the API still accepts ------------------
+        before = restart_counts(stack)
+        stack.compose("stop", "--timeout", "30", "kafka")
+        st, b = stack.http("POST", "/v1/invoices", {
+            "source": "billing", "external_ref": "INV-o4-0", "amount_minor": "5000", "currency": "USD",
+            "issued_at": "2026-01-05T09:00:00Z"}, "demo-a")
+        check_status(st, (201,), "the API still records invoices while Kafka is down", b)
+
+        def kafka_seen_down():
+            targets = ops_targets(stack)
+            relay = next(k for k in targets if k.startswith("outbox-relay"))
+            lag = scrape_one(stack, by_prefix(targets, "kafka-lag-monitor"))[0]
+            if metric(lag, "ledgerflow_kafka_lag_observation_up") != 0.0:
+                return None
+            relay_s = scrape_one(stack, targets[relay])[0]
+            return (metric(relay_s, "ledgerflow_dependency_up", dependency="kafka") == 0.0
+                    and worker_health(stack, relay, "ready") == 503)
+        wait_until(kafka_seen_down, "relay readiness 503 and the lag exporter reporting the outage", 150, 5)
+        targets = ops_targets(stack)
+        for w in targets:
+            if w != "api":
+                check(worker_health(stack, w, "live") == 200, "%s stays LIVE during the Kafka outage" % w)
+        lag = scrape_one(stack, by_prefix(targets, "kafka-lag-monitor"))[0]
+        lagv = metric(lag, "ledgerflow_kafka_consumer_offset_distance", topic=TOPICS[0])
+        check(lagv != lagv, "offset distance is NaN (unknown) during the outage, not 0 and not the stale value", lagv)
+        check_no_restart_storm(stack, sc, before, "kafka_outage", "kafka-1")
+        stack.compose("start", "kafka")
+        wait_until(lambda: stack.ps() and all(c.get("Health") in ("healthy", "") for c in stack.ps()
+                                              if c["Service"] == "kafka"), "kafka healthy", 120, 5)
+
+        def recovered():
+            t = ops_targets(stack)
+            relay = next(k for k in t if k.startswith("outbox-relay"))
+            return worker_health(stack, relay, "ready") == 200 and metric(
+                scrape_one(stack, by_prefix(t, "kafka-lag-monitor"))[0], "ledgerflow_kafka_lag_observation_up") == 1.0
+        wait_until(recovered, "relay ready again and lag observation up", 180, 5)
+        await_drained(stack, sc, "o4")
+
+        # ---- PostgreSQL unavailable: workers stay live, not ready, no restart storm; the API reports honestly ----
+        before = restart_counts(stack)
+        stack.compose("stop", "--timeout", "30", "postgres")
+        time.sleep(45)
+
+        def pg_seen_down():
+            t = ops_targets(stack)
+            relay = next(k for k in t if k.startswith("outbox-relay"))
+            api_s = scrape_one(stack, t["api"])[0]
+            return (worker_health(stack, relay, "ready") == 503
+                    and metric(api_s, "ledgerflow_pipeline_observation_up") == 0.0)
+        wait_until(pg_seen_down, "relay not ready and the pipeline observation down", 120, 5)
+        t = ops_targets(stack)
+        for w in t:
+            if w != "api":
+                check(worker_health(stack, w, "live") == 200, "%s stays LIVE during the PostgreSQL outage" % w)
+        api_s = scrape_one(stack, t["api"])[0]
+        pend = metric(api_s, "ledgerflow_outbox_pending_rows")
+        check(pend != pend, "pending-rows gauge is NaN (unknown) while the database is down", pend)
+        check_no_restart_storm(stack, sc, before, "postgres_outage", "postgres-1")
+        stack.compose("start", "postgres")
+        wait_until(lambda: any(c["Service"] == "postgres" and c.get("Health") == "healthy" for c in stack.ps()),
+                   "postgres healthy", 120, 5)
+
+        def pg_back():
+            t2 = ops_targets(stack)
+            return (all(worker_health(stack, w, "ready") == 200 for w in t2 if w != "api")
+                    and metric(scrape_one(stack, t2["api"])[0], "ledgerflow_pipeline_observation_up") == 1.0)
+        wait_until(pg_back, "every worker ready again and the pipeline observation up", 240, 5)
+        await_drained(stack, sc, "after_pg")
+
+        # ---- a restarted worker: counters reset (documented), then exact again; multiple replicas -----------------
+        victim = stack.containers("reconciliation-worker")[0]
+        label = victim[len(stack.project) + 1:]
+        pre = scrape_all(stack)
+        pre_completed = metric(pre[label][0], "ledgerflow_notifications_total", result="completed") if label in pre else None
+        run(["docker", "restart", "--timeout", "40", victim])
+        wait_until(lambda: stack.inspect(victim)["State"].get("Health", {}).get("Status") == "healthy",
+                   "restarted worker healthy", 120, 3)
+        await_members(stack, 2)
+        time.sleep(5)
+        post = scrape_all(stack)
+        post_completed = metric(post[label][0], "ledgerflow_notifications_total", result="completed")
+        evidence(sc, "worker_restart", {"container": label, "completed_before": pre_completed,
+                                        "completed_after_restart": post_completed})
+        check(post_completed == 0.0, "a restarted worker's counters start from zero (per-process counters)", post_completed)
+        expected = submit_workload(stack, "o5", 3)
+        await_drained(stack, sc, "o5")
+        time.sleep(3)
+        check_workload(stack, sc, "o5", expected)
+        check_effect_deltas(stack, sc, post, scrape_all(stack), expected, "o5_after_restart")
+        per_replica = {k: metric(v[0], "ledgerflow_notifications_total", result="completed")
+                       for k, v in scrape_all(stack).items() if k.startswith("reconciliation-worker")}
+        evidence(sc, "per_replica_completed", per_replica)
+        check(len(per_replica) == 2 and all(v is not None for v in per_replica.values()),
+              "each replica exports its own series", per_replica)
+
+        final = scrape_all(stack)
+        check_cardinality(stack, sc, final, "distributed")
+        evidence(sc, "metric_names", {proc: sorted({n for n, _, _ in samples if n.startswith("ledgerflow_")})
+                                      for proc, (samples, _) in final.items()})
+        run_audit(stack, sc, "after_observability")
+        check_guards(stack, sc)
+        failed = False
+    finally:
+        finish(stack, keep, failed)
+
+
 def kafka_topics(stack, *args, check_exit=True):
     return stack.compose("exec", "-T", "kafka", "/opt/kafka/bin/kafka-topics.sh", "--bootstrap-server", "kafka:9092",
                          *args, check_exit=check_exit)
@@ -991,7 +1398,7 @@ def all_test_resources():
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("scenario", nargs="?", default="all", choices=("sync", "distributed", "gates", "all"))
+    ap.add_argument("scenario", nargs="?", default="all", choices=("sync", "distributed", "observability", "gates", "all"))
     ap.add_argument("--keep", action="store_true", help="leave the test project running for inspection")
     ap.add_argument("--out", default=str(DEPLOY / "test" / "out" / ("stacktest-%d.json" % int(time.time()))))
     a = ap.parse_args()
@@ -1016,7 +1423,8 @@ def main():
         REPORT["scenarios"].setdefault("preflight", {})["result"] = "FAIL: %s" % e
         print("  FAIL %s" % e, flush=True)
         failed.append("preflight")
-    for name, fn in (("sync", scenario_sync), ("distributed", scenario_distributed), ("gates", scenario_gates)):
+    for name, fn in (("sync", scenario_sync), ("distributed", scenario_distributed),
+                     ("observability", scenario_observability), ("gates", scenario_gates)):
         if a.scenario in (name, "all"):
             print("== scenario %s" % name, flush=True)
             try:

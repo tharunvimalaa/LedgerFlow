@@ -22,6 +22,21 @@ x-runtime-db: &runtime-db
 x-java: &java
   LEDGERFLOW_JAVA_OPTS: ${LEDGERFLOW_JAVA_OPTS:--XX:MaxRAMPercentage=60 -XX:+ExitOnOutOfMemoryError}
 
+# Operations endpoint of every worker (Stage 3D.0, ADR-0027): /metrics, /health/live, /health/ready, read-only. Bound to
+# all interfaces of the container, which are on the internal `backend` network only (no host port exists for it).
+x-ops: &ops
+  LEDGERFLOW_OPS_PORT: "9400"
+  LEDGERFLOW_OPS_BIND: 0.0.0.0
+
+# The container health is LIVENESS (is the process making progress?), never readiness and never a dependency: a database
+# or Kafka outage must not mark a worker unhealthy, and Docker never restarts a container for being unhealthy anyway.
+x-ops-health: &ops-health
+  test: ["CMD", "/usr/local/bin/ledgerflow", "health", "http://127.0.0.1:9400/health/live"]
+  interval: 10s
+  timeout: 5s
+  retries: 6
+  start_period: 40s
+
 # Services that need the schema and both topics before they start.
 x-needs-schema-and-topics: &needs-schema-and-topics
   migrate: { condition: service_completed_successfully }
@@ -96,10 +111,11 @@ services:
     image: ledgerflow-app:0.1.0-local
     command: ["outbox-relay"]
     environment:
-      <<: [*runtime-db, *java]
+      <<: [*runtime-db, *java, *ops]
       LEDGERFLOW_KAFKA_BOOTSTRAP: kafka:9092
     depends_on: *needs-schema-and-topics
     networks: [backend]
+    healthcheck: *ops-health
     stop_grace_period: 45s
     deploy:
       resources:
@@ -111,12 +127,13 @@ services:
     image: ledgerflow-app:0.1.0-local
     command: ["reconciliation-worker"]
     environment:
-      <<: [*runtime-db, *java]
+      <<: [*runtime-db, *java, *ops]
       LEDGERFLOW_KAFKA_BOOTSTRAP: kafka:9092
       # Every replica in one group (ADR-0022). Names come from the container hostname (entry point).
       LEDGERFLOW_RECON_GROUP: ledgerflow.reconciliation.v1
     depends_on: *needs-schema-and-topics
     networks: [backend]
+    healthcheck: *ops-health
     stop_grace_period: 45s
     deploy:
       replicas: ${LEDGERFLOW_RECON_REPLICAS:-2}
@@ -129,10 +146,11 @@ services:
     image: ledgerflow-app:0.1.0-local
     command: ["recovery-sweeper"]
     environment:
-      <<: [*runtime-db, *java]
+      <<: [*runtime-db, *java, *ops]
     depends_on:
       migrate: { condition: service_completed_successfully }
     networks: [backend]
+    healthcheck: *ops-health
     stop_grace_period: 45s
     deploy:
       resources:
@@ -144,14 +162,37 @@ services:
     image: ledgerflow-app:0.1.0-local
     command: ["recovery-worker"]
     environment:
-      <<: [*runtime-db, *java]
+      <<: [*runtime-db, *java, *ops]
     depends_on:
       migrate: { condition: service_completed_successfully }
     networks: [backend]
+    healthcheck: *ops-health
     stop_grace_period: 45s
     deploy:
       resources:
         limits: { cpus: "1", memory: 320m }
+    logging: *logging
+    restart: unless-stopped
+
+  # Read-only consumer-lag exporter (Stage 3D.0, ADR-0027): the lag monitor of the benchmark harness, serving Prometheus
+  # metrics instead of JSON lines. It never joins the group, commits or writes, so it works, and says so, when every worker
+  # is down. Four bounded admin calls every 15 s.
+  kafka-lag-monitor:
+    image: ledgerflow-app:0.1.0-local
+    command: ["kafka-lag-monitor"]
+    environment:
+      <<: [*java, *ops]
+      LEDGERFLOW_KAFKA_BOOTSTRAP: kafka:9092
+      LEDGERFLOW_LAG_GROUP: ledgerflow.reconciliation.v1
+      LEDGERFLOW_LAG_INTERVAL_MS: "15000"
+      LEDGERFLOW_LAG_TIMEOUT_MS: "5000"
+    depends_on:
+      kafka: { condition: service_healthy }
+    networks: [backend]
+    healthcheck: *ops-health
+    deploy:
+      resources:
+        limits: { cpus: "0.25", memory: 192m }
     logging: *logging
     restart: unless-stopped
 

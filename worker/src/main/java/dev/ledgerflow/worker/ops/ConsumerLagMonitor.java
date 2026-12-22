@@ -146,6 +146,10 @@ public final class ConsumerLagMonitor {
         props.put(CommonClientConfigs.CLIENT_ID_CONFIG, "ledgerflow-lag-monitor");
         props.put(AdminClientConfig.REQUEST_TIMEOUT_MS_CONFIG, (int) config.timeout().toMillis());
         props.put(AdminClientConfig.DEFAULT_API_TIMEOUT_MS_CONFIG, (int) config.timeout().toMillis());
+        // Exporter mode (Stage 3D.0): with LEDGERFLOW_OPS_PORT the same observations are served as Prometheus metrics
+        // and nothing is printed; without it, the original JSON lines (LedgerBench) are unchanged.
+        OpsRuntime ops = OpsRuntime.fromEnvironment("kafka-lag-monitor", System.getenv());
+        boolean exporter = ops.port() > 0;
         try (Admin admin = Admin.create(props)) {
             Thread main = Thread.currentThread();
             Runtime.getRuntime().addShutdownHook(Thread.ofPlatform().unstarted(() -> {
@@ -156,7 +160,45 @@ public final class ConsumerLagMonitor {
                     Thread.currentThread().interrupt();
                 }
             }));
-            run(admin, config, System.out);
+            if (exporter) {
+                org.slf4j.LoggerFactory.getLogger(ConsumerLagMonitor.class)
+                        .info("consumer lag exporter started for group {}", config.group());
+                runExporter(admin, config, ops);
+                ops.health().stopping();
+                org.slf4j.LoggerFactory.getLogger(ConsumerLagMonitor.class).info("consumer lag exporter stopped");
+            } else {
+                run(admin, config, System.out);
+            }
+        } finally {
+            ops.close();
+        }
+    }
+
+    /** Observes until interrupted, feeding {@link LagMetrics}. Never throws for a Kafka failure. */
+    static void runExporter(Admin admin, Config config, OpsRuntime ops) {
+        LagMetrics metrics = new LagMetrics(ops, config.interval(), config.timeout());
+        // One observation is four admin calls, each bounded by the timeout: a silence beyond that is a hang.
+        OpsHealth.Loop loop = ops.loop("lag-observer", config.interval().plus(config.timeout().multipliedBy(5)).plus(OpsGrace.get()));
+        ops.health().started();
+        while (!Thread.currentThread().isInterrupted()) {
+            loop.beat();
+            long started = System.nanoTime();
+            try {
+                metrics.succeeded(sample(admin, config), System.nanoTime() - started);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            } catch (Exception e) {
+                metrics.failed(OpsRuntime.classify(e), System.nanoTime() - started);
+            }
+            long sleep = config.interval().toNanos() - (System.nanoTime() - started);
+            try {
+                if (sleep > 0) {
+                    TimeUnit.NANOSECONDS.sleep(sleep);
+                }
+            } catch (InterruptedException e) {
+                return;
+            }
         }
     }
 

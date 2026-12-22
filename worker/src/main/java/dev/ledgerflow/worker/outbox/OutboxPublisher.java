@@ -54,6 +54,47 @@ public final class OutboxPublisher implements AutoCloseable {
     public record Stats(long batches, long published, long retried, long lost, long unrecorded, long failedBatches) {
     }
 
+    /**
+     * Observation hooks (Stage 3D.0, ADR-0027). Called from the publishing thread, never with a lock held; a hook that
+     * throws is ignored, so observing can never stop or slow publishing beyond its own (non-blocking) work.
+     */
+    public interface Observer {
+        /** The loop went round once (also when idle). */
+        void beat();
+
+        /**
+         * One round finished. {@code outcome}: {@code empty} (nothing was due), {@code worked} (claimed rows) or
+         * {@code failed} (the claim itself failed). {@code nanos} is the wall time of the round, ending when its last
+         * row's database bookkeeping returned: it is publish latency, not end-to-end delivery latency.
+         */
+        void round(String outcome, long nanos);
+    }
+
+    private static final Observer NO_OBSERVER = new Observer() {
+        @Override
+        public void beat() {
+        }
+
+        @Override
+        public void round(String outcome, long nanos) {
+        }
+    };
+
+    private volatile Observer observer = NO_OBSERVER;
+
+    /** Installs the observation hooks; {@code null} removes them. */
+    public void observe(Observer next) {
+        this.observer = next == null ? NO_OBSERVER : next;
+    }
+
+    private void safely(Runnable hook) {
+        try {
+            hook.run();
+        } catch (RuntimeException ignored) {
+            // observing must not affect publishing
+        }
+    }
+
     private final OutboxRepository outbox;
     private final Producer<byte[], byte[]> producer;
     private final PublisherSettings settings;
@@ -214,13 +255,20 @@ public final class OutboxPublisher implements AutoCloseable {
     private void loop() {
         int consecutiveFailures = 0;
         while (running) {
+            safely(observer::beat);
+            long started = System.nanoTime();
             try {
                 BatchReport report = publishBatch();
                 consecutiveFailures = 0;
+                String outcome = report.claimed() == 0 ? "empty" : "worked";
+                long took = System.nanoTime() - started;
+                safely(() -> observer.round(outcome, took));
                 if (report.claimed() < settings.batchSize()) {
                     pause(settings.idleDelay());
                 }
             } catch (RuntimeException e) {
+                long took = System.nanoTime() - started;
+                safely(() -> observer.round("failed", took));
                 failedBatches.incrementAndGet();
                 consecutiveFailures++;
                 Duration delay = settings.backoff(consecutiveFailures);

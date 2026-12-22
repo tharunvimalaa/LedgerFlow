@@ -2,6 +2,82 @@
 
 ## Stage 3: product and observability (started 2026-12-21)
 
+### Stage 3D.0: service instrumentation and operational health (2026-12-25; review corrections 2026-12-26)
+Decision record: [ADR-0027](decisions/0027-service-instrumentation-and-operational-health.md). Conditionally approved; the four corrections below are applied and verified, and the work is committed locally (not pushed).
+Metric contract: [`metrics.md`](metrics.md). Runbook: [`runbooks/observability.md`](runbooks/observability.md). Nothing is
+committed or pushed. The live database (`ledgerflow-postgres`) was not touched: every test ran in disposable
+`ledgerflow-st-*` projects or Testcontainers, and each stack run verified the live container unchanged and no leftover
+container, network or volume. No migration was added (the checksums of V1 to V10 are unchanged). No Grafana, Prometheus
+or dashboard was installed, and no benchmark was run.
+
+#### What was added
+- **Workers** (relay, reconciliation worker, sweeper, recovery worker) and a new **read-only lag exporter** serve
+  `/metrics`, `/health/live` and `/health/ready` on port 9400 of the internal `backend` network, from a small JDK
+  `HttpServer` (three routes, read-only). Existing counters are bound as function counters; loops got heartbeat and timing
+  hooks that are no-ops until installed.
+- **API**: acknowledgement counters (`created` / `replayed` / `conflict`), a committed-effect counter, and a cached, bounded
+  pipeline observer (outbox backlog capped at 10 000, oldest-due age, unresolved recovery state) sampled every 15 s.
+- **Committed effects** are counted by a post-commit hook in the three persistence services, so "the API acknowledged",
+  "a worker completed a notification" and "a financial effect committed" are three separate series.
+- **Gateway**: a second, internal-only listener (9091, private ranges only, `GET /actuator/prometheus` only). The public
+  listener is unchanged and still answers that path with 404. Compose publishes nothing new.
+- **Health**: liveness is progress (every loop beats on idle rounds too), readiness adds start-up, shutdown and
+  fresh dependency evidence. Container healthchecks use liveness, so an outage cannot cause restarts.
+
+#### Verification
+| Check | Result |
+|---|---|
+| `./mvnw -B -o verify` (Docker), after the corrections | BUILD SUCCESS, 19 min 0 s; 0 failures and 0 errors in every unit and integration phase, including `OpsHealthTest` (6), `LagMetricsTest` (5), `OpsRuntimeTest` (10), `CommittedEffectsTest` (3), `CommittedEffectsIT` (4), `OperationalStateIT` (4), `ParkedRecoveryIT` (19, with the new recovery-cap test) and `PortableDeploymentFilesTest` (9) |
+| `python3 -I deploy/test/stacktest.py all`, after the corrections | exit 0; 5 scenarios pass (preflight, sync, distributed, **observability**, gates); 345 checks ok, 0 failed; live database untouched; no leftover resource. Report: [`deployment-results/3d0-stacktest-all.json`](deployment-results/3d0-stacktest-all.json) |
+| `python3 -I deploy/test/uitest.py all` (regression, before the corrections; they changed no gateway or frontend file) | sync 65 passed, distributed 66 passed, 0 unexpected, 0 flaky. The skips (5 and 4) are the designed mode and mobile skips plus the 2 screenshot tests that run only with `--screens`; the Stage 3C record (67 and 68) was taken with screenshots on |
+
+#### Metric accuracy against a known synthetic workload (observability scenario, 2 replicas, from the report)
+| Measured by metrics | SQL | Result |
+|---|---|---|
+| Effect counters grew by invoice_issued 9, payment_received 9, allocation 8 (summed over API and workers) | 9 invoices, 9 payments, 8 allocations | exact |
+| API acknowledgements: 9 invoices created, 9 payments created, 2 payments replayed | the workload's 2 replay/duplicate deliveries | exact |
+| `notifications_total{completed}` over both replicas: 7 + 12 = 19 | 19 processed markers | exact |
+| `outbox_rows_total{published}` summed | `PUBLISHED` outbox rows | exact |
+| Outbox backlog gauge while the relay was stopped: 6, oldest due 14.7 s | 6 `PENDING` rows | exact count; the age is transaction-start based |
+| Kafka offset distance while the workers were stopped: invoice 5, payment 6 | 5 and 6 published rows since the stop | equal in this controlled case (a proxy, see corrections) |
+| After a worker restart: its `completed` counter was 0; a new workload (7 invoices, 7 payments, 6 allocations) counted exactly | the same SQL counts | exact |
+
+Idle: 6 worker processes live and ready, consumers still polling (52 to 136 polls in 20 s across both replicas), 0
+notifications counted. **Outages**: with Kafka stopped, every worker stayed live and the relay became not ready, lag was
+`NaN` (not 0), the API still accepted an invoice (201), and no container restarted; with PostgreSQL stopped, workers
+stayed live and became not ready, the API's pipeline gauges were `NaN`, no container restarted; everything recovered and
+drained. Cardinality: no identifier-like label name, no UUID-valued label, and no tenant, reference, payload or credential
+text in any process's exposition; at most 800 series per process (checked).
+
+#### Review corrections (conditional approval, 2026-12-26)
+| # | Correction | What changed | Tests |
+|---|---|---|---|
+| 1 | Committed-effect counters | Documented everywhere (`CommittedEffects`, `metrics.md` rule 1, ADR-0027 decision 1, runbook) as best-effort post-commit telemetry: a crash after the commit and before the increment, or before a scrape, loses the count; a restart resets it; a metric total may be lower than the database, never higher; money is never computed from it. The earlier "exact" wording is now qualified as "in a controlled run, no crash". | docs only (the existing SQL comparisons stand, under those conditions) |
+| 2 | Readiness | A dependency never observed, failed, or last seen successful more than a bounded limit ago (3 probe intervals plus 10 s; the lag exporter 3 intervals plus its timeout) is not ready (`UNKNOWN`, `DOWN`, `STALE`). `ledgerflow_dependency_up` is `NaN` while unknown or stale. Liveness still ignores every dependency state. | `OpsHealthTest` (startup, stale, recovery from stale and from down, one stale among several, bounded limit, liveness independent of unknown, down and stale), `OpsRuntimeTest`, `LagMetricsTest` (stale becomes unready) |
+| 3 | Bounded database observations | Every `OperationalState` count (outbox pending and each of the three recovery statuses) stops at a cap (10 000, configurable 1 to 1 000 000) with an explicit `*_capped` indicator (`ledgerflow_recovery_state_capped{status}` is new). Removed the claims of index-only scans, constant cost and zero overhead: no plan was inspected or timed under a large backlog. The observer now exports its own duration, `ledgerflow_pipeline_observation_seconds`. | `OperationalStateIT` (caps and flags, invalid caps, writes nothing), `ParkedRecoveryIT.operationalStateCountsUnresolvedRecoveryWithExplicitCaps` |
+| 4 | Kafka lag | Renamed `ledgerflow_kafka_consumer_lag_records` to `ledgerflow_kafka_consumer_offset_distance` and described it as a backlog proxy, not a record count. A topic's distance is `NaN`, never a clamped 0, if any partition's committed offset is beyond the log end (regression), stamped for another incarnation, unstamped or halted; new gauges `partitions_unverified` and `partitions_offset_regressed`. | `LagMetricsTest` (trusted group, regression, other stamp, no stamp, halted, failed then restored, stale) and the stack scenario's outage check |
+
+Not changed: financial logic, migrations, the live database, and anything for 3D.1.
+
+#### Defects found by the tests and fixed
+- The lag exporter and the API observer kept reporting the last good value after a failed observation (still inside the
+  freshness window). They now report `NaN` as soon as the latest attempt fails, with the age gauge showing how stale.
+- A metric label named `event` collided with the identifier-label rule; renamed `condition`.
+- The lag exporter logged no clean-stop line, unlike every other service; added.
+- A first cut of the pipeline observer counted parked notifications not yet enrolled with an anti-join that cannot be
+  bounded without a new index. Removed rather than adding a migration.
+- The review found the remaining unbounded count (recovery states), the not-ready-only-when-DOWN readiness rule and
+  the clamped lag; see the corrections above.
+
+#### Limitations
+- Counters are per process and reset on restart (by design; use `rate`/`increase`). The cluster total is a sum.
+- No global "payments awaiting reconciliation" gauge (no cheap, honest source without a new index); the sweeper's last pass
+  and the Kafka lag stand in. The API's pipeline gauges describe the shared database, so with several API replicas take `max`.
+- A 9091 request from any container on the compose networks is allowed (private ranges): fine for this local stack, not an
+  authenticated boundary. Docker never restarts an unhealthy container, and nothing here adds an auto-healer.
+- Metrics were exercised on the arm64 stack only; the amd64 emulated run was not repeated for this stage.
+- Not done, on purpose: Prometheus, Grafana, dashboards and alert rules (Stage 3D.1); no benchmark.
+
 ### Stage 3C: operations console (2026-12-23; review corrections 2026-12-24), accepted
 Decision record: [ADR-0026](decisions/0026-operations-console.md) (accepted). Architecture:
 [`architecture.md`](architecture.md#stage-3c-the-operations-console-accepted). Committed locally, not pushed. The live

@@ -100,7 +100,26 @@ class PortableDeploymentFilesTest {
         assertThat(serviceBlock(base, "api")).contains("<<: [*runtime-db, *java]");
         assertThat(serviceBlock(distributed, "kafka-init")).contains("<<: *java");
         for (String service : new String[] {"outbox-relay", "reconciliation-worker", "recovery-sweeper", "recovery-worker"}) {
-            assertThat(serviceBlock(distributed, service)).as(service).contains("<<: [*runtime-db, *java]");
+            assertThat(serviceBlock(distributed, service)).as(service).contains("<<: [*runtime-db, *java, *ops]");
+        }
+        assertThat(serviceBlock(distributed, "kafka-lag-monitor")).contains("<<: [*java, *ops]");
+    }
+
+    /**
+     * Stage 3D.0 (ADR-0027): every worker exposes its operations endpoint on the internal network only, and its container
+     * healthcheck is LIVENESS (never readiness): a dependency outage must not mark a worker unhealthy.
+     */
+    @Test
+    void workersExposeOperationsOnlyOnTheInternalNetworkAndCheckLivenessNotReadiness() throws IOException {
+        String distributed = read("deploy", "compose.distributed.yaml");
+        assertThat(distributed).contains("x-ops: &ops\n  LEDGERFLOW_OPS_PORT: \"9400\"\n  LEDGERFLOW_OPS_BIND: 0.0.0.0\n")
+                .contains("test: [\"CMD\", \"/usr/local/bin/ledgerflow\", \"health\", \"http://127.0.0.1:9400/health/live\"]")
+                .doesNotContain("9400/health/ready");
+        for (String service : new String[] {"outbox-relay", "reconciliation-worker", "recovery-sweeper", "recovery-worker",
+                "kafka-lag-monitor"}) {
+            String block = serviceBlock(distributed, service);
+            assertThat(block).as(service).contains("healthcheck: *ops-health").contains("networks: [backend]")
+                    .doesNotContain("ports:").doesNotContain("network_mode");
         }
     }
 
@@ -109,8 +128,26 @@ class PortableDeploymentFilesTest {
         String nginx = read("deploy", "gateway", "nginx.conf");
         assertThat(nginx).contains("\"~^(127\\.0\\.0\\.1|localhost|\\[::1\\])(:[0-9]{1,5})?$\" 1;")
                 .contains("if ($ledgerflow_host_ok = 0)").contains("if ($ledgerflow_origin_ok = 0)")
-                .contains("if ($ledgerflow_site_ok = 0)").contains("server 127.0.0.1:8081;")
-                .doesNotContain("/actuator/prometheus {");
+                .contains("if ($ledgerflow_site_ok = 0)").contains("server 127.0.0.1:8081;");
+        // Stage 3D.0: the PUBLIC listener (everything before the internal one) still never forwards the metrics path.
+        int internal = nginx.indexOf("listen 9091;");
+        assertThat(internal).isPositive();
+        String publicServer = nginx.substring(0, internal);
+        assertThat(publicServer).contains("listen 8080;").doesNotContain("/actuator/prometheus {")
+                .doesNotContain("location = /actuator/prometheus");
+        // The internal listener allows private ranges only and forwards exactly one read-only path.
+        String internalServer = nginx.substring(internal);
+        assertThat(internalServer).contains("allow 127.0.0.0/8;").contains("allow 10.0.0.0/8;")
+                .contains("allow 172.16.0.0/12;").contains("allow 192.168.0.0/16;").contains("deny all;")
+                .contains("location = /actuator/prometheus {").contains("limit_except GET { deny all; }")
+                .doesNotContain("/v1/").doesNotContain("proxy_pass http://ledgerflow_api;\n        }\n\n        location /v1");
+        assertThat(internalServer.split("proxy_pass", -1).length - 1).as("exactly one proxied path").isEqualTo(1);
+    }
+
+    @Test
+    void theInternalScrapeListenerIsNeverPublishedToTheHost() throws IOException {
+        String base = read("deploy", "compose.yaml");
+        assertThat(base).doesNotContain("9091").contains("\"127.0.0.1:${LEDGERFLOW_HTTP_PORT:-18080}:8080\"");
     }
 
     @Test

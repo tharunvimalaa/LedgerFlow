@@ -174,6 +174,9 @@ final class ReconciliationConsumer implements Runnable {
     private final Map<String, Optional<UUID>> lookups = new HashMap<>();
     /** True while the poll thread is (or is about to be) blocked in {@code poll}: only then is it woken. */
     private volatile boolean pollingNow;
+    /** Liveness marker (Stage 3D.0): called each time the poll loop goes round, idle or not. */
+    private volatile Runnable heartbeat = () -> {
+    };
     private volatile boolean running = true;
     private volatile boolean stopRequested;
     private volatile ThreadPoolExecutor executor;
@@ -221,6 +224,16 @@ final class ReconciliationConsumer implements Runnable {
         return e == null || e.isTerminated();
     }
 
+    /** Installs the liveness heartbeat; it must be cheap and must not throw. */
+    void heartbeat(Runnable beat) {
+        this.heartbeat = Objects.requireNonNull(beat);
+    }
+
+    /** Partitions this consumer currently owns. */
+    int ownedPartitions() {
+        return owned.size();
+    }
+
     /** The current ownership state of a partition (tests). */
     Optional<PartitionProgress> progress(TopicPartition tp) {
         return Optional.ofNullable(owned.get(tp));
@@ -233,6 +246,7 @@ final class ReconciliationConsumer implements Runnable {
             executor = newExecutor();
             consumer.subscribe(TOPICS, new Listener());
             while (true) {
+                heartbeat.run();                              // an idle round counts: idle is not hung
                 metadataSpent = 0;
                 lookups.clear();
                 applyCompletions();
@@ -296,12 +310,15 @@ final class ReconciliationConsumer implements Runnable {
     /** On an executor thread: process the record, report the completion, wake the poll thread. */
     private void runTask(Task t) {
         Completion c;
+        long started = System.nanoTime();
         try {
             faults.duringRecord(name, t.record());
             NotificationProcessor.Result result = handler.process(t.delivery());
+            stats.processed(result, System.nanoTime() - started);      // after the call returned, i.e. after its commit
             faults.afterRecord(name, t.record(), result);
             c = new Completion(t, result, null, null);
         } catch (RuntimeException e) {
+            stats.report("failed", System.nanoTime() - started);
             c = new Completion(t, null, e, null);
         } catch (Throwable e) {
             c = new Completion(t, null, null, e);

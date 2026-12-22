@@ -1,6 +1,6 @@
 # LedgerFlow architecture
 
-Status: Stage 3C (operations console) accepted after review corrections; Stage 2 and 3A to 3B accepted. This describes the target shape and what exists today. The blueprint
+Status: Stage 3D.0 (service instrumentation and health) at review; Stage 3C (operations console) accepted after review corrections; Stage 2 and 3A to 3B accepted. This describes the target shape and what exists today. The blueprint
 (`LedgerFlow-Blueprint.md`, sections 3 to 5) is the detailed source.
 
 ## Shape: modular monolith first
@@ -34,6 +34,27 @@ flowchart TD
 
 Correctness never depends on the broker: duplicate prevention lives in PostgreSQL unique keys and
 atomic writes (outbox + idempotent consumer). Kafka delivery is at-least-once.
+
+## Stage 3D.0: instrumentation and operational health (at review)
+
+Decision: [ADR-0027](decisions/0027-service-instrumentation-and-operational-health.md). Contract: [`metrics.md`](metrics.md).
+Runbook: [`runbooks/observability.md`](runbooks/observability.md).
+
+```
+ API (Spring Actuator + Micrometer)          workers: relay, reconciliation ×N, sweeper, recovery, lag exporter
+   /actuator/prometheus  ◄─ gateway :9091        /metrics /health/live /health/ready  on :9400 (backend network only)
+   (internal listener, GET only,                 loops beat every round; probes on their own thread
+    private ranges; public :8080 → 404)          counters bound from the existing stats; post-commit effect hook
+   pipeline observer, every 15 s, capped         Kafka offset distance: read-only admin calls, independent of workers
+   index-only reads → gauges (a scrape reads memory)
+```
+
+- **Three kinds of "done"**: the API acknowledged (recorded), a worker completed a notification, a financial effect
+  committed. Separate metrics, tested against SQL counts for a known workload.
+- **Liveness is progress, readiness is ability**: a dependency outage makes workers not ready, never unhealthy and never
+  restarted; an idle worker is live and ready.
+- **Unknown is `NaN`, not zero**; readiness needs fresh dependency evidence (unknown or stale is not ready); Kafka lag is an offset-distance backlog proxy and `NaN` when a committed offset is untrustworthy; outbox ages are transaction-start based and say so; committed-effect counters are best-effort post-commit telemetry; money never flows through metrics.
+- Added no migration, no new infrastructure beyond one read-only exporter container, and nothing published to the host.
 
 ## Stage 3C: the operations console (accepted)
 

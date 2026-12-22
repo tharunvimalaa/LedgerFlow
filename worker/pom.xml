@@ -33,6 +33,12 @@
             <groupId>com.zaxxer</groupId>
             <artifactId>HikariCP</artifactId>
         </dependency>
+        <!-- Stage 3D.0 (ADR-0027): the same Micrometer the API uses, with its Prometheus text format. The version is managed
+             by the Spring Boot parent. The worker serves it with the JDK's built-in HTTP server (no web framework). -->
+        <dependency>
+            <groupId>io.micrometer</groupId>
+            <artifactId>micrometer-registry-prometheus</artifactId>
+        </dependency>
         <dependency>
             <groupId>org.postgresql</groupId>
             <artifactId>postgresql</artifactId>

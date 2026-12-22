@@ -1,5 +1,6 @@
 package dev.ledgerflow.worker.sweeper;
 
+import dev.ledgerflow.worker.ops.OpsRuntime;
 import dev.ledgerflow.worker.outbox.LogSafety;
 import java.util.Optional;
 import org.slf4j.Logger;
@@ -35,20 +36,27 @@ public final class RecoverySweeperMain {
         SLF4JBridgeHandler.install();
         RecoverySweeper.Config config;
         RecoverySweeper sweeper;
+        OpsRuntime ops = OpsRuntime.fromEnvironment("recovery-sweeper", System.getenv());
         try {
             config = RecoverySweeper.Config.fromEnvironment(System.getenv());
             LOG.info("starting recovery sweeper: {}", config);
+            ops.bindCommittedEffects();
             sweeper = RecoverySweeper.start(config);
+            sweeper.bindMetrics(ops);
+            ops.health().started();
         } catch (RuntimeException e) {               // one redacted line, not a stack trace with driver details
             LOG.error("recovery sweeper did not start: {}", LogSafety.describe(e));
             System.exit(EXIT_START_FAILED);
             return;
         }
         Runtime.getRuntime().addShutdownHook(Thread.ofPlatform().unstarted(() -> {
+            ops.health().stopping();                  // not ready any more, still live until the process exits
             try {
                 sweeper.close();
             } catch (RuntimeException e) {
                 LOG.error("recovery sweeper {} did not stop cleanly: {}", config.name(), LogSafety.describe(e));
+            } finally {
+                ops.close();
             }
         }));
         int status = supervise(sweeper);

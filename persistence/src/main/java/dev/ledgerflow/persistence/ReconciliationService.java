@@ -127,12 +127,16 @@ public class ReconciliationService {
         requireNoTransaction();
         for (int attempt = 1; ; attempt++) {
             try {
-                return tx.execute(status -> {
+                ReconciliationOutcome committed = tx.execute(status -> {
                     ReconciliationOutcome outcome = reconcileInTransaction(tenant, paymentId);
                     beforeCommit.run(outcome);
                     faults.at(Point.HOOK_RAN, paymentId);
                     return outcome;
                 });
+                if (committed instanceof ReconciliationOutcome.Matched) {
+                    CommittedEffects.committed(CommittedEffects.Effect.ALLOCATION);   // after the commit
+                }
+                return committed;
             } catch (RuntimeException e) {
                 if (attempt >= MAX_ATTEMPTS || !TransientFailures.isRetryable(e)) {
                     throw e;

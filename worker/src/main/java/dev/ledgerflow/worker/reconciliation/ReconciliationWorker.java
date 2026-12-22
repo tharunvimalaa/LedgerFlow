@@ -6,6 +6,9 @@ import dev.ledgerflow.events.EventType;
 import dev.ledgerflow.events.TopicProvisioner;
 import dev.ledgerflow.persistence.NotificationProcessor;
 import dev.ledgerflow.worker.outbox.DatabaseSettings;
+import dev.ledgerflow.worker.ops.OpsGrace;
+import dev.ledgerflow.worker.ops.OpsHealth;
+import dev.ledgerflow.worker.ops.OpsRuntime;
 import dev.ledgerflow.worker.outbox.LogSafety;
 import java.time.Clock;
 import java.time.Duration;
@@ -16,6 +19,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
@@ -281,6 +285,77 @@ public final class ReconciliationWorker implements AutoCloseable {
 
     public WorkerStats stats() {
         return stats;
+    }
+
+    /**
+     * Exposes this replica's metrics and health (Stage 3D.0, ADR-0027). Call once, after {@link #start}. Every replica
+     * exports its own series; the scraper's {@code instance} label tells them apart, and cluster totals are sums.
+     *
+     * <p>Semantics. {@code notifications_total{result}} counts handler returns: {@code completed} (work done, marker
+     * committed), {@code already_complete} (a redelivery found its marker), {@code quarantined} (permanently invalid,
+     * evidence committed), {@code parked} (retries used up, parking committed, no financial effect). A notification
+     * counted here is NOT proof of an allocation: see {@code financial_effects_committed_total}. {@code
+     * notification_failures_total} counts handler calls that threw; each is retried and none is acknowledged.
+     * The processing timer spans the handler call including its commit; it excludes time buffered before dispatch and
+     * excludes the API's own work, so it is not end-to-end latency.
+     */
+    public void bindMetrics(OpsRuntime ops) {
+        io.micrometer.core.instrument.MeterRegistry r = ops.registry();
+        ConsumerSettings s = config.settings();
+        Duration silence = s.pollTimeout().plus(s.requestTimeout().multipliedBy(3)).plus(OpsGrace.get());
+        for (int i = 0; i < consumers.size(); i++) {
+            OpsHealth.Loop loop = ops.loop("consumer-" + i, silence);
+            consumers.get(i).heartbeat(loop::beat);
+            Thread thread = threads.get(i);
+            ops.health().thread("consumer-" + i, thread::isAlive);
+        }
+        java.util.Map<String, io.micrometer.core.instrument.Timer> timers = new java.util.HashMap<>();
+        for (String result : new String[]{"completed", "already_complete", "quarantined", "parked", "failed"}) {
+            timers.put(result, ops.timer("ledgerflow.notification.processing.seconds",
+                    io.micrometer.core.instrument.Tags.of("result", result),
+                    "Duration of one notification handler call, including its database commit"));
+        }
+        stats.observe((result, nanos) -> timers.get(result).record(nanos, TimeUnit.NANOSECONDS));
+        counter(r, "ledgerflow.notifications", "Notification handler outcomes", "result", "completed", stats.completed);
+        counter(r, "ledgerflow.notifications", "Notification handler outcomes", "result", "already_complete", stats.alreadyComplete);
+        counter(r, "ledgerflow.notifications", "Notification handler outcomes", "result", "quarantined", stats.quarantined);
+        counter(r, "ledgerflow.notifications", "Notification handler outcomes", "result", "parked", stats.parked);
+        counter(r, "ledgerflow.notification.failures", "Handler calls that threw (retried, never acknowledged)", null, null, stats.failures);
+        counter(r, "ledgerflow.consumer.polls", "Kafka polls made (idle polls included)", null, null, stats.polls);
+        counter(r, "ledgerflow.consumer.paused.polls", "Polls made with every assigned partition paused (backpressure)", null, null, stats.pausedPolls);
+        counter(r, "ledgerflow.consumer.dispatched", "Records handed to a database executor", null, null, stats.dispatched);
+        counter(r, "ledgerflow.consumer.commits", "Offset commits", "result", "success", stats.commits);
+        counter(r, "ledgerflow.consumer.commits", "Offset commits", "result", "failure", stats.commitFailures);
+        counter(r, "ledgerflow.consumer.stale.completions", "Completions discarded because ownership had ended", null, null, stats.staleCompletions);
+        counter(r, "ledgerflow.consumer.abandoned", "Records left in flight when ownership ended", null, null, stats.abandoned);
+        counter(r, "ledgerflow.consumer.refetched", "Fetched records not retained (memory bound), fetched again later", null, null, stats.refetched);
+        counter(r, "ledgerflow.consumer.crashes", "Consumer loops that ended unexpectedly", null, null, stats.crashes);
+        counter(r, "ledgerflow.consumer.partitions.ended", "Partition ownerships ended", "kind", "revoked", stats.revoked);
+        counter(r, "ledgerflow.consumer.partitions.ended", "Partition ownerships ended", "kind", "lost", stats.lost);
+        counter(r, "ledgerflow.consumer.topic.identity", "Topic-incarnation events (ADR-0017)", "condition", "unavailable", stats.identityUnavailable);
+        counter(r, "ledgerflow.consumer.topic.identity", "Topic-incarnation events (ADR-0017)", "condition", "changed", stats.identityChanges);
+        counter(r, "ledgerflow.consumer.topic.identity", "Topic-incarnation events (ADR-0017)", "condition", "unstamped_offset", stats.unstampedOffsets);
+        counter(r, "ledgerflow.consumer.topic.identity", "Topic-incarnation events (ADR-0017)", "condition", "halted", stats.halted);
+        io.micrometer.core.instrument.Gauge.builder("ledgerflow.consumer.partitions.assigned", consumers,
+                cs -> cs.stream().mapToInt(ReconciliationConsumer::ownedPartitions).sum())
+                .description("Partitions this replica currently owns (0 on a replica beyond the partition count is normal)").register(r);
+        io.micrometer.core.instrument.Gauge.builder("ledgerflow.consumer.records.held.max", stats.maxBuffered, AtomicLong::get)
+                .description("High-water mark since start: records held in memory (buffered plus in flight)").register(r);
+        io.micrometer.core.instrument.Gauge.builder("ledgerflow.consumer.records.in.flight.max", stats.maxInFlight, AtomicLong::get)
+                .description("High-water mark since start: records being processed at once").register(r);
+        ops.bindPool(dataSource);
+        ops.probeDatabase(config.jdbcUrl(), config.dbUser(), config.dbPassword(), Duration.ofSeconds(10));
+        ops.probeKafka(config.kafkaBootstrap(), Duration.ofSeconds(15));
+    }
+
+    private static void counter(io.micrometer.core.instrument.MeterRegistry r, String name, String help, String tag,
+                                String value, AtomicLong source) {
+        io.micrometer.core.instrument.FunctionCounter.Builder<AtomicLong> b =
+                io.micrometer.core.instrument.FunctionCounter.builder(name, source, AtomicLong::get).description(help);
+        if (tag != null) {
+            b.tag(tag, value);
+        }
+        b.register(r);
     }
 
     /** True while every consumer thread is alive. */

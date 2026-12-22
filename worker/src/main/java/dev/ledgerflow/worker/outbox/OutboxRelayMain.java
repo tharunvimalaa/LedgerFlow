@@ -1,5 +1,6 @@
 package dev.ledgerflow.worker.outbox;
 
+import dev.ledgerflow.worker.ops.OpsRuntime;
 import java.util.concurrent.CountDownLatch;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -23,10 +24,13 @@ public final class OutboxRelayMain {
         SLF4JBridgeHandler.install();
         OutboxRelay.Config config;
         OutboxRelay relay;
+        OpsRuntime ops = OpsRuntime.fromEnvironment("outbox-relay", System.getenv());
         try {
             config = OutboxRelay.Config.fromEnvironment(System.getenv());
             LOG.info("starting outbox relay: {}", config);
             relay = OutboxRelay.start(config);
+            relay.bindMetrics(ops);
+            ops.health().started();
         } catch (RuntimeException e) {               // one redacted line, not a stack trace with driver details
             LOG.error("outbox relay did not start: {}", LogSafety.describe(e));
             System.exit(1);
@@ -34,11 +38,13 @@ public final class OutboxRelayMain {
         }
         CountDownLatch stopped = new CountDownLatch(1);
         Runtime.getRuntime().addShutdownHook(Thread.ofPlatform().unstarted(() -> {
+            ops.health().stopping();                  // not ready any more, still live until the process exits
             try {
                 relay.close();
             } catch (RuntimeException e) {
                 LOG.error("outbox relay {} did not stop cleanly: {}", config.name(), LogSafety.describe(e));
             } finally {
+                ops.close();
                 stopped.countDown();
             }
         }));

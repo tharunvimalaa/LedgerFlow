@@ -9,6 +9,7 @@ import dev.ledgerflow.api.invoice.InvoiceDtos.PaymentFailureView;
 import dev.ledgerflow.api.invoice.InvoiceDtos.TimelineEntryView;
 import dev.ledgerflow.api.invoice.InvoiceDtos.TimelinePage;
 import dev.ledgerflow.api.invoice.InvoiceDtos.WakeUpView;
+import dev.ledgerflow.api.ops.ApiMetrics;
 import dev.ledgerflow.api.web.ApiException;
 import dev.ledgerflow.api.web.ApiPatterns;
 import dev.ledgerflow.api.web.ErrorCode;
@@ -73,8 +74,11 @@ public class InvoiceController {
     private final InvoiceIssuanceService issuance;
     private final InvoiceRepository invoices;
     private final InvoiceTimelineQuery timeline;
+    private final ApiMetrics metrics;
 
-    InvoiceController(InvoiceIssuanceService issuance, InvoiceRepository invoices, InvoiceTimelineQuery timeline) {
+    InvoiceController(InvoiceIssuanceService issuance, InvoiceRepository invoices, InvoiceTimelineQuery timeline,
+                      ApiMetrics metrics) {
+        this.metrics = Objects.requireNonNull(metrics);
         this.issuance = Objects.requireNonNull(issuance);
         this.invoices = Objects.requireNonNull(invoices);
         this.timeline = Objects.requireNonNull(timeline);
@@ -91,6 +95,7 @@ public class InvoiceController {
         InvoiceSubmission submission = toSubmission(tenant, body);
         InvoiceIssuanceService.Result result = issuance.issue(submission);
         if (result.outcome() == InvoiceIssuanceService.Outcome.CONFLICT) {
+            metrics.acknowledged(ApiMetrics.Kind.INVOICE, ApiMetrics.Outcome.CONFLICT);
             Map<String, Object> members = new LinkedHashMap<>();
             members.put("conflicting_fields", conflictingFields(result.invoice(), submission));
             members.put("existing_invoice", InvoiceView.of(result.invoice()));
@@ -101,6 +106,8 @@ public class InvoiceController {
         // The outcome is committed and fixed. Re-reading the invoice (to include wake-up allocations) is
         // enrichment only: if it fails or finds nothing, the outcome is still reported, with the snapshot the
         // issuance saw and an explicit marker. Never an error, which would hide a committed result.
+        metrics.acknowledged(ApiMetrics.Kind.INVOICE, result.outcome() == InvoiceIssuanceService.Outcome.CREATED
+                ? ApiMetrics.Outcome.CREATED : ApiMetrics.Outcome.REPLAYED);
         Invoice current = reread(tenant, result.invoice().id());
         Links links = Links.of(result.invoice().id());
         IssueInvoiceResponse response = new IssueInvoiceResponse(result.outcome().name(), result.journalId(),

@@ -3,6 +3,9 @@ package dev.ledgerflow.worker.sweeper;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import dev.ledgerflow.persistence.RecoverySweep;
+import dev.ledgerflow.worker.ops.OpsGrace;
+import dev.ledgerflow.worker.ops.OpsHealth;
+import dev.ledgerflow.worker.ops.OpsRuntime;
 import dev.ledgerflow.worker.outbox.DatabaseSettings;
 import dev.ledgerflow.worker.outbox.LogSafety;
 import java.sql.Connection;
@@ -150,6 +153,71 @@ public final class RecoverySweeper implements AutoCloseable {
     private final AtomicInteger consecutiveFailures = new AtomicInteger();
     private volatile Thread thread;
     private boolean closed;                                  // guarded by this
+    private volatile Runnable beat = () -> {
+    };
+    private volatile java.util.function.BiConsumer<PassOutcome, Long> passObserver = (outcome, nanos) -> {
+    };
+
+    private static void safely(Runnable hook) {
+        try {
+            hook.run();
+        } catch (RuntimeException ignored) {
+            // observing must not affect the sweep
+        }
+    }
+
+    /**
+     * Exposes this sweeper's metrics and health (Stage 3D.0, ADR-0027). Call once, after {@link #start}.
+     *
+     * <p>Semantics. A <em>pass</em> is one attempt to take the sweep lock and evaluate pending payments. {@code
+     * passes_total{outcome}}: {@code ran} (held the lock), {@code skipped_locked} (another sweeper held it: normal when
+     * sweepers are replicated), {@code failed} (the pass failed as a whole). {@code payments_total{result}}:
+     * {@code examined} payments looked at, {@code evaluated} whose evaluation committed (any outcome, including
+     * "unchanged"), {@code failed} individual payment failures. {@code last_pass_more_work} is 1 when the last pass
+     * stopped at its limits with work remaining: a bounded observation of backlog, not a count of it.
+     */
+    public void bindMetrics(OpsRuntime ops) {
+        io.micrometer.core.instrument.MeterRegistry r = ops.registry();
+        SweeperSettings s = config.settings();
+        Duration silence = (s.interval().compareTo(s.backoffMax()) > 0 ? s.interval() : s.backoffMax()).plus(OpsGrace.get());
+        OpsHealth.Loop loop = ops.loop("sweeper", silence);
+        beat = loop::beat;
+        ops.health().thread("sweeper", () -> thread != null && thread.isAlive() && failure.get() == null);
+        java.util.Map<PassOutcome, io.micrometer.core.instrument.Timer> timers = new java.util.EnumMap<>(PassOutcome.class);
+        for (PassOutcome o : PassOutcome.values()) {
+            timers.put(o, ops.timer("ledgerflow.sweeper.pass.seconds",
+                    io.micrometer.core.instrument.Tags.of("outcome", o.name().toLowerCase(java.util.Locale.ROOT)),
+                    "Duration of one sweep attempt, including taking the lock and every payment's transaction"));
+        }
+        passObserver = (outcome, nanos) -> timers.get(outcome).record(nanos, java.util.concurrent.TimeUnit.NANOSECONDS);
+        pass(r, "ran", stats.passes);
+        pass(r, "skipped_locked", stats.skippedPasses);
+        pass(r, "failed", stats.failedPasses);
+        payments(r, "examined", stats.examined);
+        payments(r, "evaluated", stats.evaluated);
+        payments(r, "failed", stats.paymentFailures);
+        io.micrometer.core.instrument.Gauge.builder("ledgerflow.sweeper.last.pass.examined", stats,
+                st -> st.lastPass() == null ? Double.NaN : st.lastPass().examined())
+                .description("Payments examined by the last pass that ran; NaN before the first").register(r);
+        io.micrometer.core.instrument.Gauge.builder("ledgerflow.sweeper.last.pass.more.work", stats,
+                st -> st.lastPass() == null ? Double.NaN : st.lastPass().moreWork() ? 1 : 0)
+                .description("1 if the last pass stopped at its limits with pending work remaining").register(r);
+        io.micrometer.core.instrument.Gauge.builder("ledgerflow.sweeper.last.pass.seconds", stats,
+                st -> st.lastPass() == null ? Double.NaN : st.lastPass().elapsed().toMillis() / 1000.0)
+                .description("Duration of the last pass that ran; NaN before the first").register(r);
+        ops.bindPool(dataSource);
+        ops.probeDatabase(config.jdbcUrl(), config.dbUser(), config.dbPassword(), Duration.ofSeconds(10));
+    }
+
+    private void pass(io.micrometer.core.instrument.MeterRegistry r, String outcome, java.util.concurrent.atomic.AtomicLong v) {
+        io.micrometer.core.instrument.FunctionCounter.builder("ledgerflow.sweeper.passes", v, java.util.concurrent.atomic.AtomicLong::get)
+                .tag("outcome", outcome).description("Sweep attempts by outcome").register(r);
+    }
+
+    private void payments(io.micrometer.core.instrument.MeterRegistry r, String result, java.util.concurrent.atomic.AtomicLong v) {
+        io.micrometer.core.instrument.FunctionCounter.builder("ledgerflow.sweeper.payments", v, java.util.concurrent.atomic.AtomicLong::get)
+                .tag("result", result).description("Payments handled by sweep passes").register(r);
+    }
 
     private RecoverySweeper(Config config, HikariDataSource dataSource, RecoverySweep sweep, Faults faults) {
         this.config = config;
@@ -243,7 +311,11 @@ public final class RecoverySweeper implements AutoCloseable {
             long attempt = 0;
             while (!stopping()) {
                 faults.beforePass(++attempt);
+                safely(() -> beat.run());                    // an idle round counts: idle is not hung
+                long started = System.nanoTime();
                 PassOutcome outcome = runOnce();
+                long took = System.nanoTime() - started;
+                safely(() -> passObserver.accept(outcome, took));
                 Duration delay = switch (outcome) {
                     case RAN_MORE_WORK -> config.settings().backlogDelay();
                     case RAN_IDLE, SKIPPED_LOCKED -> config.settings().interval();

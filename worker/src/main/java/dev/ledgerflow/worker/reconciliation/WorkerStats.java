@@ -30,6 +30,42 @@ public final class WorkerStats {
                            long maxBuffered, long maxInFlight, long refetched, long parked) {
     }
 
+    /**
+     * Observation hook (Stage 3D.0, ADR-0027): one call per notification handled by a database executor thread.
+     * {@code result} is {@code completed}, {@code already_complete}, {@code quarantined}, {@code parked} or {@code
+     * failed} (the handler threw: the record is retried, never acknowledged). {@code nanos} spans the whole call,
+     * including the database transaction and its commit: when the call returned normally, the effect had committed.
+     * It does not include time spent buffered before dispatch. A hook that throws is ignored.
+     */
+    public interface ProcessingObserver {
+        void processed(String result, long nanos);
+    }
+
+    private volatile ProcessingObserver observer = (result, nanos) -> {
+    };
+
+    public void observe(ProcessingObserver next) {
+        this.observer = next == null ? (result, nanos) -> {
+        } : next;
+    }
+
+    void processed(NotificationProcessor.Result result, long nanos) {
+        report(switch (result) {
+            case NotificationProcessor.Completed _ -> "completed";
+            case NotificationProcessor.AlreadyComplete _ -> "already_complete";
+            case NotificationProcessor.Quarantined _ -> "quarantined";
+            case NotificationProcessor.Parked _ -> "parked";
+        }, nanos);
+    }
+
+    void report(String result, long nanos) {
+        try {
+            observer.processed(result, nanos);
+        } catch (RuntimeException ignored) {
+            // observing must not affect processing
+        }
+    }
+
     final AtomicLong polls = new AtomicLong();
     final AtomicLong completed = new AtomicLong();
     final AtomicLong alreadyComplete = new AtomicLong();

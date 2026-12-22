@@ -10,6 +10,7 @@ import dev.ledgerflow.api.payment.PaymentEventDtos.ReconciliationView;
 import dev.ledgerflow.api.payment.PaymentEventDtos.RecordedIngestionView;
 import dev.ledgerflow.api.payment.PaymentEventDtos.ReviewItemSummary;
 import dev.ledgerflow.api.payment.PaymentEventDtos.SubmittedView;
+import dev.ledgerflow.api.ops.ApiMetrics;
 import dev.ledgerflow.api.web.ApiException;
 import dev.ledgerflow.api.web.ErrorCode;
 import dev.ledgerflow.api.web.JsonValues;
@@ -72,8 +73,11 @@ public class PaymentEventController {
     private final PaymentIntake intake;
     private final PaymentRepository payments;
     private final PaymentEventQuery events;
+    private final ApiMetrics metrics;
 
-    PaymentEventController(PaymentIntake intake, PaymentRepository payments, PaymentEventQuery events) {
+    PaymentEventController(PaymentIntake intake, PaymentRepository payments, PaymentEventQuery events,
+                           ApiMetrics metrics) {
+        this.metrics = Objects.requireNonNull(metrics);
         this.intake = Objects.requireNonNull(intake);
         this.payments = Objects.requireNonNull(payments);
         this.events = Objects.requireNonNull(events);
@@ -96,6 +100,7 @@ public class PaymentEventController {
 
         switch (ingested.outcome()) {
             case PAYMENT_CONFLICT -> {
+                metrics.acknowledged(ApiMetrics.Kind.PAYMENT_EVENT, ApiMetrics.Outcome.CONFLICT);
                 Map<String, Object> members = new LinkedHashMap<>();
                 members.put("ingestion", ingestion);
                 members.put("status_url", statusUrl);
@@ -105,6 +110,7 @@ public class PaymentEventController {
                         members);
             }
             case EVENT_CONFLICT -> {
+                metrics.acknowledged(ApiMetrics.Kind.PAYMENT_EVENT, ApiMetrics.Outcome.CONFLICT);
                 Map<String, Object> members = new LinkedHashMap<>();
                 members.put("ingestion", ingestion);
                 members.put("original_status_url", statusUrl);
@@ -112,9 +118,9 @@ public class PaymentEventController {
                         + submission.eventId() + " was already received with a different payload; the original"
                         + " delivery stands, and this attempt was recorded only as conflict evidence", members);
             }
-            case ACCEPTED, DUPLICATE_PAYMENT -> {
-                // fall through to 202
-            }
+            case ACCEPTED, DUPLICATE_PAYMENT -> metrics.acknowledged(ApiMetrics.Kind.PAYMENT_EVENT,
+                    ingested.outcome() == IngestionResult.Outcome.ACCEPTED && !ingested.replayed()
+                            ? ApiMetrics.Outcome.CREATED : ApiMetrics.Outcome.REPLAYED);
         }
         // Both transactions are done and the delivery is durable. Reading the payment back is enrichment only:
         // if it fails, 202 and the status URL are still returned, and the state is reported as unavailable

@@ -246,6 +246,29 @@ class ParkedRecoveryIT extends PostgresTestSupport {
 
     // ---- recovery from the stored bytes ------------------------------------------------------------------------
 
+    /** Stage 3D.0: the recovery-state counts of OperationalState stop at their cap and flag it. */
+    @Test
+    void operationalStateCountsUnresolvedRecoveryWithExplicitCaps() {
+        TenantId t = newTenant();
+        invoice(t, "inv-1", 1000);
+        String g = group();
+        for (int i = 0; i < 3; i++) {
+            parkedPayment(g, t, payment(t, "pay-cap-" + i, "inv-1", 100));
+        }
+        assertThat(recoveries.enroll(g, 10)).isEqualTo(3);
+        OperationalState.Observation all = new OperationalState(TXM, JDBC, g).observe();
+        assertThat(all.recoveryScheduled()).isEqualTo(3);
+        assertThat(all.recoveryScheduledCapped()).isFalse();
+        assertThat(all.recoveryLeased()).isZero();
+        assertThat(all.recoveryManualReview()).isZero();
+        OperationalState.Observation two = new OperationalState(TXM, JDBC, g, 2).observe();
+        assertThat(two.recoveryScheduled()).isEqualTo(2);
+        assertThat(two.recoveryScheduledCapped()).isTrue();
+        assertThat(two.recoveryLeasedCapped()).isFalse();
+        // Another group's rows are never counted.
+        assertThat(new OperationalState(TXM, JDBC, group()).observe().recoveryScheduled()).isZero();
+    }
+
     @Test
     void aParkedNotificationIsRecoveredFromItsStoredBytesAndV9EvidenceIsKept() {
         TenantId t = newTenant();

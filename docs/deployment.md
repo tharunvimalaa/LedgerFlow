@@ -27,6 +27,21 @@ workload, checks results against SQL, and verifies that the live database contai
                            (distributed)    (distributed)           recovery-sweeper, recovery-worker (distributed)
 ```
 
+### Metrics and health (Stage 3D.0)
+Every service exports Prometheus metrics, and every worker exposes liveness and readiness, on internal-only paths
+([ADR-0027](decisions/0027-service-instrumentation-and-operational-health.md), contract in [`metrics.md`](metrics.md),
+how to read them in [`runbooks/observability.md`](runbooks/observability.md)). Nothing new is published to the host.
+
+- The API's `/actuator/prometheus` is served by a **second gateway listener, port 9091**, in the shared network
+  namespace: reachable only from containers on the compose networks (private address ranges), forwarding that one `GET`
+  path. The public port still answers it with 404, and the API still listens on loopback only.
+- Each worker (`outbox-relay`, `reconciliation-worker`, `recovery-sweeper`, `recovery-worker`) and the new
+  `kafka-lag-monitor` (read-only consumer-lag exporter, distributed overlay) serve `/metrics`, `/health/live` and
+  `/health/ready` on port 9400 of the internal `backend` network. Their container healthcheck is **liveness**, which
+  ignores dependencies: stopping PostgreSQL or Kafka makes workers not ready (as does a dependency never observed or
+  stale) but neither unhealthy nor restarted.
+- Not installed: Prometheus, Grafana, alert rules (Stage 3D.1).
+
 | Configuration | Files | Processing |
 |---|---|---|
 | Synchronous (default) | `deploy/compose.yaml` | reconciles inside the request (Stage 1 path) |
@@ -201,7 +216,7 @@ keeps at most 3 × 10 MB.
 
 ```sh
 docker compose -f deploy/compose.yaml build            # the images under test
-python3 -I deploy/test/stacktest.py all                # preflight, sync, distributed, gates: 274 s native arm64, 720 s emulated amd64
+python3 -I deploy/test/stacktest.py all                # preflight, sync, distributed, observability, gates: 274 s native arm64, 720 s emulated amd64
 ```
 
 Every scenario runs in its own compose project `ledgerflow-st-<random>`, on a random free loopback port in 20000 to
@@ -224,6 +239,7 @@ The JSON report goes to `deploy/test/out/` (git-ignored).
 | `preflight` | the env-file isolation above |
 | `sync` | clean start; the migration gate; exposure (only `netns` publishes, on 127.0.0.1; gateway and API in its namespace; the API port closed from the Docker network; backend internal); `LEDGERFLOW_JAVA_OPTS` (an override) in every Java container's environment and JVM command line; the gateway's Host and Origin rules (12 cases, including a cross-origin POST that stores nothing); the benchmark's durability, role and trigger guards; migration checksums; a workload with a replay, a duplicate delivery and a cross-tenant reference; the 14 `LedgerAudit` checks; gateway and API restarts and recreation, and the holder-restart recovery command; graceful stop (exit codes, clean-stop log lines); identical state after `stop`/`start` and after `down`/`up`; a failed migration blocking the API |
 | `distributed` | as above where it applies (with the default `LEDGERFLOW_JAVA_OPTS`), plus `kafka-init`'s verification; 3 replicas, then `--scale` to 1, then 4, then a graceful stop and a restart with 2. Each phase waits for a settled group (every member owns partitions, disjoint, all 16, identical in two samples), drains a workload, checks that the assignment did not change and that every replica completed work. Kafka topic ids and database rows are unchanged across the restart |
+| `observability` | (Stage 3D.0, distributed, 2 replicas) the internal scrape surface (only the API's Prometheus path is forwarded, read-only; the public port still 404s); all containers healthy; idle workers live, ready and still polling; counters equal the SQL counts for a known workload (invoices, payments, allocations, acknowledgements, notifications, published rows); the outbox backlog gauge equals the SQL count while the relay is stopped; the Kafka offset distance (a backlog proxy) equals the SQL count of published rows while the workers are stopped, in this controlled case; a Kafka outage and a PostgreSQL outage (workers stay live, become not ready, no container restarts, unknown values are `NaN`, the API keeps accepting while Kafka is down, everything recovers); a restarted worker's counters start from 0 and totals stay exact; a scan of every exposition for identifier-like labels and for tenant, reference, payload and credential text. The `sync` scenario also checks the scrape surface and counter accuracy |
 | `gates` | a pre-existing topic with 4 partitions, then one with a wrong `retention.ms`: each time `up` fails, `kafka-init` exits 1 naming the difference, the relay and the workers are not started, and the wrong topic is left unchanged. After the wrong topic is removed, the stack starts |
 
 Stage 3A evidence: [`progress.md`](progress.md), Stage 3A, and the reports in [`deployment-results/`](deployment-results/)

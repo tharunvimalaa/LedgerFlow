@@ -1,6 +1,7 @@
 #!/bin/sh
 # LedgerFlow application image entry point (Stage 3A, ADR-0024). One image, one role per container:
 #   api | migrate | provision-topics | outbox-relay | reconciliation-worker | recovery-sweeper | recovery-worker
+#   | kafka-lag-monitor (read-only consumer-lag exporter, Stage 3D.0)
 # `exec` makes the JVM PID 1, so `docker stop` (SIGTERM) reaches the JVM's shutdown hooks directly.
 set -eu
 
@@ -39,9 +40,11 @@ case "$role" in
   recovery-worker)
     export LEDGERFLOW_RECOVERY_NAME="${LEDGERFLOW_RECOVERY_NAME:-recovery-$host}"
     worker dev.ledgerflow.worker.recovery.RecoveryWorkerMain ;;
+  kafka-lag-monitor)
+    worker dev.ledgerflow.worker.ops.ConsumerLagMonitor ;;
   health)
     exec java -Xmx16m -XX:TieredStopAtLevel=1 -XX:-UsePerfData -cp "$jars/tools" HealthProbe "$@" ;;
   *)
-    echo "usage: ledgerflow api|migrate|provision-topics|outbox-relay|reconciliation-worker|recovery-sweeper|recovery-worker|health URL" >&2
+    echo "usage: ledgerflow api|migrate|provision-topics|outbox-relay|reconciliation-worker|recovery-sweeper|recovery-worker|kafka-lag-monitor|health URL" >&2
     exit 64 ;;
 esac

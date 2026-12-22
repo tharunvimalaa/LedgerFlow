@@ -5,6 +5,9 @@ import com.zaxxer.hikari.HikariDataSource;
 import dev.ledgerflow.events.EventType;
 import dev.ledgerflow.events.TopicProvisioner;
 import dev.ledgerflow.persistence.OutboxRepository;
+import dev.ledgerflow.worker.ops.OpsGrace;
+import dev.ledgerflow.worker.ops.OpsHealth;
+import dev.ledgerflow.worker.ops.OpsRuntime;
 import java.time.Duration;
 import java.util.Map;
 import java.util.Objects;
@@ -176,6 +179,59 @@ public final class OutboxRelay implements AutoCloseable {
 
     public OutboxPublisher.Stats stats() {
         return publisher.stats();
+    }
+
+    /**
+     * Exposes this relay's metrics and health (Stage 3D.0, ADR-0027). Safe to call once, after {@link #start}.
+     *
+     * <p>Semantics. {@code published} counts rows that Kafka acknowledged ({@code acks=all}) AND whose
+     * {@code PUBLISHED} bookkeeping committed here; {@code retried} rows given back with a backoff after a failed or
+     * unknown send; {@code lease_lost} rows whose lease another publisher had taken (nothing changed); {@code
+     * unrecorded} rows whose database bookkeeping failed (the row stays leased and is published again: a duplicate
+     * is possible, never a loss). The round timer measures claim to last bookkeeping, not delivery to a consumer.
+     */
+    public void bindMetrics(OpsRuntime ops) {
+        io.micrometer.core.instrument.MeterRegistry r = ops.registry();
+        PublisherSettings s = config.settings();
+        // The longest a healthy round can stay silent: a full lease of work, or the longest backoff, plus grace.
+        Duration silence = (s.lease().compareTo(s.backoffMax()) > 0 ? s.lease() : s.backoffMax())
+                .plus(s.idleDelay()).plus(OpsGrace.get());
+        OpsHealth.Loop loop = ops.loop("publisher", silence);
+        ops.health().thread("publisher", publisher::isRunning);
+        java.util.Map<String, io.micrometer.core.instrument.Timer> rounds = new java.util.HashMap<>();
+        for (String outcome : new String[]{"empty", "worked", "failed"}) {
+            rounds.put(outcome, ops.timer("ledgerflow.outbox.round.seconds",
+                    io.micrometer.core.instrument.Tags.of("outcome", outcome), "Duration of one publishing round"));
+        }
+        publisher.observe(new OutboxPublisher.Observer() {
+            @Override
+            public void beat() {
+                loop.beat();
+            }
+
+            @Override
+            public void round(String outcome, long nanos) {
+                rounds.get(outcome).record(nanos, java.util.concurrent.TimeUnit.NANOSECONDS);
+            }
+        });
+        count(r, "ledgerflow.outbox.rounds", "Publishing rounds completed (including empty ones)", publisher, p -> p.stats().batches());
+        count(r, "ledgerflow.outbox.round.failures", "Rounds whose claim failed as a whole (database unreachable and the like)", publisher, p -> p.stats().failedBatches());
+        for (String result : new String[]{"published", "retried", "lease_lost", "unrecorded"}) {
+            io.micrometer.core.instrument.FunctionCounter.builder("ledgerflow.outbox.rows", publisher, p -> switch (result) {
+                case "published" -> p.stats().published();
+                case "retried" -> p.stats().retried();
+                case "lease_lost" -> p.stats().lost();
+                default -> p.stats().unrecorded();
+            }).tag("result", result).description("Outbox rows by what this relay did with them").register(r);
+        }
+        ops.bindPool(dataSource);
+        ops.probeDatabase(config.jdbcUrl(), config.dbUser(), config.dbPassword(), Duration.ofSeconds(10));
+        ops.probeKafka(config.kafkaBootstrap(), Duration.ofSeconds(15));
+    }
+
+    private static <T> void count(io.micrometer.core.instrument.MeterRegistry r, String name, String help, T source,
+                                  java.util.function.ToDoubleFunction<T> value) {
+        io.micrometer.core.instrument.FunctionCounter.builder(name, source, value).description(help).register(r);
     }
 
     public OutboxRepository.Summary summary() {

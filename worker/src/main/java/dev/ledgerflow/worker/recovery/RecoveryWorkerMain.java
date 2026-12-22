@@ -1,5 +1,6 @@
 package dev.ledgerflow.worker.recovery;
 
+import dev.ledgerflow.worker.ops.OpsRuntime;
 import dev.ledgerflow.worker.outbox.LogSafety;
 import java.util.Optional;
 import org.slf4j.Logger;
@@ -34,20 +35,27 @@ public final class RecoveryWorkerMain {
         SLF4JBridgeHandler.install();
         RecoveryWorker.Config config;
         RecoveryWorker worker;
+        OpsRuntime ops = OpsRuntime.fromEnvironment("recovery-worker", System.getenv());
         try {
             config = RecoveryWorker.Config.fromEnvironment(System.getenv());
             LOG.info("starting recovery worker: {}", config);
+            ops.bindCommittedEffects();
             worker = RecoveryWorker.start(config);
+            worker.bindMetrics(ops);
+            ops.health().started();
         } catch (RuntimeException e) {               // one redacted line, not a stack trace with driver details
             LOG.error("recovery worker did not start: {}", LogSafety.describe(e));
             System.exit(EXIT_START_FAILED);
             return;
         }
         Runtime.getRuntime().addShutdownHook(Thread.ofPlatform().unstarted(() -> {
+            ops.health().stopping();                  // not ready any more, still live until the process exits
             try {
                 worker.close();
             } catch (RuntimeException e) {
                 LOG.error("recovery worker {} did not stop cleanly: {}", config.name(), LogSafety.describe(e));
+            } finally {
+                ops.close();
             }
         }));
         int status = supervise(worker);
