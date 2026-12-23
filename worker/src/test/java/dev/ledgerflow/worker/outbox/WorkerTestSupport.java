@@ -255,7 +255,10 @@ public abstract class WorkerTestSupport {
             while (partitions.stream().anyMatch(p -> consumer.position(p) < end.get(p))) {
                 assertThat(System.nanoTime() - deadline).as("reading to the end offsets").isNegative();
                 for (ConsumerRecord<byte[], byte[]> r : consumer.poll(Duration.ofMillis(200))) {
+                    // Other ITs share this broker and write records without a key (offset and topic-recreation tests);
+                    // such a record belongs to no tenant, so it is not ours. Which test ran first must not matter.
                     if (r.offset() < end.get(new TopicPartition(r.topic(), r.partition()))
+                            && r.key() != null
                             && new String(r.key(), java.nio.charset.StandardCharsets.UTF_8).startsWith(prefix)) {
                         out.add(r);
                     }

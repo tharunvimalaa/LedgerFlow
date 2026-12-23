@@ -454,6 +454,9 @@ class ReplicaScalingIT extends CrashTestSupport {
             while (tps.stream().anyMatch(tp -> c.position(tp) < end.get(tp))) {
                 assertThat(System.nanoTime() - deadline).as("reading to the end offsets").isNegative();
                 for (ConsumerRecord<byte[], byte[]> r : c.poll(Duration.ofMillis(200))) {
+                    if (r.key() == null) {
+                        continue;   // a keyless record written by another IT on the shared broker belongs to no tenant
+                    }
                     String key = new String(r.key(), StandardCharsets.UTF_8);
                     if (r.offset() < end.get(new TopicPartition(r.topic(), r.partition()))
                             && prefixes.stream().anyMatch(key::startsWith)) {

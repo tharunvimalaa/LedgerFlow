@@ -381,7 +381,7 @@ abstract class CrashTestSupport extends WorkerTestSupport {
             while (tps.stream().anyMatch(tp -> c.position(tp) < end.get(tp))) {
                 assertThat(System.nanoTime() - deadline).as("reading to the end offsets").isNegative();
                 for (ConsumerRecord<byte[], byte[]> r : c.poll(Duration.ofMillis(200))) {
-                    if (r.offset() < end.get(new TopicPartition(r.topic(), r.partition()))
+                    if (r.key() != null && r.offset() < end.get(new TopicPartition(r.topic(), r.partition()))
                             && new String(r.key(), StandardCharsets.UTF_8).startsWith(prefix)) {
                         EventType type = List.of(EventType.values()).stream().filter(t -> t.topic().equals(r.topic()))
                                 .findFirst().orElseThrow();

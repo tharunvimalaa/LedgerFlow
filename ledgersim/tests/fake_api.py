@@ -49,6 +49,10 @@ class FakeApi:
 
         class Handler(BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
+            # The handler writes the status line and headers, then the body, as two small writes. With Nagle's algorithm on
+            # Linux the second write waits for the client's delayed ACK (about 40 ms per request), which made a 3,000-request
+            # replay test take minutes on GitHub's runners and in a Linux container; macOS loopback does not do this.
+            disable_nagle_algorithm = True
 
             def log_message(self, *a):
                 pass
