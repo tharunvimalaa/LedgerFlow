@@ -257,6 +257,19 @@ topic-id lookups. The 2C.0 eight-argument `ConsumerSettings` constructor remains
   so the partition proceeds; an infrastructure failure still blocks its partition, deliberately.)
 - Pending commits wait for quiescence or 1 s, so a crash can redeliver up to about one second of handled records per
   partition (more if commits fail). This is harmless and replaces 2D.0's once-per-poll commit. Not measured.
+- **Fairness limit of the global bound (found while fixing a CI flake, 2026-12-23).** A dispatched record leaves its
+  partition's buffer, so a partition with a blocked record is paused at `maxPollRecords` buffered only after its next
+  fetch. Two consecutive fetches of one partition can therefore hold `2 * maxPollRecords - 1` buffered plus one in
+  flight; when that plus `maxPollRecords` exceeds `maxBufferedRecords` (for example 5, 5 and 12), every partition is
+  paused and a partition whose first records have not been fetched yet waits until the blocked record completes.
+  Nothing is lost or reordered, memory stays bounded, and the consumer resumes and drains every partition once the
+  record completes (test `aPartitionThatFillsTheBufferWithConsecutiveFetchesDelaysOthersOnlyUntilItsRecordCompletes`).
+  The delay lasts as long as the blocked record: a business failure is parked after its budget, but an infrastructure
+  failure blocks its partition deliberately (above), and the others wait with it. One blocked
+  partition cannot cause it when `maxBufferedRecords >= 3 * maxPollRecords` (two fetches plus one in flight, then one
+  more poll, still fit); several blocked partitions, up to `processingThreads`, multiply that need. The scheduler was
+  deliberately not changed: settings validation (`maxBufferedRecords >= maxPollRecords`) still allows a smaller
+  bound, and a stricter rule or a per-partition cap is a Stage 4 decision, not a release-gate change.
 - `requestTimeout` bounds each request, not the broker. A coordinator that never answers makes commits fail and
   retry; nothing is skipped.
 - Not measured: throughput, latency, the cost of `wakeup()` per completion, the effect of `processingThreads` on lock

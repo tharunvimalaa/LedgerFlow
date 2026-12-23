@@ -2,6 +2,18 @@
 
 ## Stage 3: product and observability (started 2026-12-21)
 
+### First GitHub CI run (2026-12-22/23): findings and fixes
+All test-code defects; no production code changed. The Python job exceeded its 15-minute limit because the LedgerSim fake API
+did not disable Nagle's algorithm (about 40 ms per request on Linux; 41 s after the fix). `OutboxPublisherIT` failed on keyless
+records written by other ITs to the shared broker (reproduced locally with reverse failsafe order, fixed in three readers).
+`ParkedRecoveryIT.infrastructureFailuresNeverUseTheBusinessBudget` assumed one attempt per pass with a 10 ms backoff (now `claimBatch` 1).
+`ConsumerSchedulingTest.backpressureKeeps...` failed once in CI and could not be reproduced in about 470 runs; the likely cause is two
+consecutive five-record fetches of one partition filling the twelve-record bound before the second partition received a record
+(the test supplied 60 records for P0 up front and the mock's fetch rotation depends on the poll count). The test now supplies one
+record per partition first and waits for both gates; a new test demonstrates the consecutive-fetch case deterministically and that the
+scheduler resumes and drains once the blocked record completes. The fairness limit is recorded in ADR-0018; the scheduler is unchanged.
+Whether this was the actual cause of the CI failure is not proven.
+
 ### Stage 3E: demo experience and portfolio readiness (2026-12-28), conditionally approved; corrections applied, at the final review gate
 Decision record: [ADR-0029](decisions/0029-demo-dataset-and-reproducible-demonstration.md) (accepted). Walkthrough: [`demo.md`](demo.md). Release review and licence
 recommendation: [`release-readiness.md`](release-readiness.md). **Nothing is committed, pushed or deployed; no remote exists.** (The MIT `LICENSE` was added in the final corrections below.) No production code,

@@ -262,11 +262,13 @@ class ConsumerSchedulingTest {
     @Test
     void backpressureKeepsMemoryAndTasksBoundedAndTheConsumerPollsWithEveryPartitionPaused()
             throws InterruptedException {
-        for (TopicPartition tp : List.of(P0, P1)) {
-            for (long o = 0; o < 60; o++) {
-                mock.append(tp, o);
-            }
-        }
+        // Deterministic set-up: one record per target partition first, so both threads are certainly blocked (one on
+        // P0, one on P1) before the rest of the workload exists. Supplying 60 records for P0 up front let two
+        // consecutive five-record fetches of P0 fill the twelve-record bound before P1 received its first record,
+        // depending on which partition the mock's rotating fetch started with (see
+        // aPartitionThatFillsTheBufferWithConsecutiveFetchesDelaysOthersOnlyUntilItsRecordCompletes).
+        mock.append(P0, 0);
+        mock.append(P1, 0);
         mock.maxPollRecords = 5;
         Gate g0 = gate(P0, 0, false);
         Gate g1 = gate(P1, 0, false);
@@ -275,6 +277,11 @@ class ConsumerSchedulingTest {
                 Duration.ofMillis(100)), P0, P1, P2, P3);
         g0.awaitReached();
         g1.awaitReached();                                      // both threads are now blocked
+        for (TopicPartition tp : List.of(P0, P1)) {
+            for (long o = 1; o < 60; o++) {
+                mock.append(tp, o);
+            }
+        }
         for (TopicPartition tp : List.of(P2, P3)) {
             for (long o = 0; o < 60; o++) {
                 mock.append(tp, o);
@@ -305,6 +312,53 @@ class ConsumerSchedulingTest {
             assertThat(deliveries).filteredOn(d -> d.partition() == tp.partition()).extracting(Delivery::offset)
                     .as("sequential within %s", tp).isSorted().doesNotHaveDuplicates().hasSize(60);
         }
+    }
+
+    /**
+     * The scenario behind a CI flake, made deterministic: only P0 has records at first, so it is fetched twice in a row.
+     * Its dispatched head leaves the buffer, so P0 (4 buffered, 1 in flight) is not yet at maxPollRecords and is
+     * fetched again: 9 buffered + 1 in flight = 10, and 10 + maxPollRecords (5) > maxBufferedRecords (12) pauses every
+     * partition. A partition that receives its first record only now cannot be fetched while P0's record is blocked.
+     * That is a fairness limit of the global bound, not a loss: nothing is dropped or reordered, memory stays bounded,
+     * and when the blocked record completes the consumer resumes and drains every partition in order.
+     */
+    @Test
+    void aPartitionThatFillsTheBufferWithConsecutiveFetchesDelaysOthersOnlyUntilItsRecordCompletes()
+            throws InterruptedException {
+        for (long o = 0; o < 60; o++) {
+            mock.append(P0, o);
+        }
+        mock.maxPollRecords = 5;
+        Gate g0 = gate(P0, 0, false);
+        start(settings(5, 2, 12, Duration.ofMillis(1), Duration.ofMillis(20), Duration.ofSeconds(1),
+                Duration.ofMillis(100)), P0, P1);
+        g0.awaitReached();
+        await("P0 has been fetched twice in a row and every partition is paused", Duration.ofSeconds(10),
+                () -> consumer.progress(P0).orElseThrow().buffered() == 9 && mock.paused().containsAll(List.of(P0, P1)));
+
+        mock.append(P1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9);          // P1's first records arrive after the bound is full
+        long dispatchedBefore = stats.snapshot().dispatched();
+        long pausedBefore = stats.snapshot().pausedPolls();
+        polls(100);
+        WorkerStats.Snapshot s = stats.snapshot();
+        assertThat(s.dispatched()).as("P1 is delayed while P0's record is blocked").isEqualTo(dispatchedBefore);
+        assertThat(deliveriesOf(P1, 0)).isZero();
+        assertThat(s.pausedPolls() - pausedBefore).as("it keeps polling, with every partition paused")
+                .isGreaterThanOrEqualTo(90);
+        assertThat(s.maxBuffered()).as("memory stays bounded").isLessThanOrEqualTo(12);
+        assertThat(mock.committedOffset(P1)).isLessThanOrEqualTo(0);
+
+        g0.open.countDown();                                    // the blocked record completes
+        await("both partitions drained", Duration.ofSeconds(30),
+                () -> mock.committedOffset(P0) == 60 && mock.committedOffset(P1) == 10);
+        s = stats.snapshot();
+        assertThat(s.completed()).isEqualTo(70);
+        assertThat(s.maxBuffered()).isLessThanOrEqualTo(12);
+        assertThat(s.lost() + s.revoked()).isZero();
+        assertThat(deliveries).filteredOn(d -> d.partition() == 0).extracting(Delivery::offset)
+                .isSorted().doesNotHaveDuplicates().hasSize(60);
+        assertThat(deliveries).filteredOn(d -> d.partition() == 1).extracting(Delivery::offset)
+                .isSorted().doesNotHaveDuplicates().hasSize(10);
     }
 
     @Test
