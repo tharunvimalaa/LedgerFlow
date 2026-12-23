@@ -1,0 +1,39 @@
+name: pages
+
+# Publishes docs/demo-site, the static demonstration. It is captured output from a real run of LedgerFlow, not a live
+# backend: nothing here talks to an API. This workflow is manual only (never on push) and does nothing until the
+# repository owner enables GitHub Pages (Settings > Pages > Source: GitHub Actions) and starts it by hand.
+# GitHub Pages for a private repository needs a paid plan; do not enable it if that would incur cost.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Only static files are published
+        run: |
+          test -f docs/demo-site/index.html
+          grep -q "captured" docs/demo-site/index.html
+          ! grep -RIlE "<script" docs/demo-site/index.html
+          touch docs/demo-site/.nojekyll
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs/demo-site
+      - id: deployment
+        uses: actions/deploy-pages@v4
