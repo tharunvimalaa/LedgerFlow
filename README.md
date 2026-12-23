@@ -18,12 +18,20 @@ Built with Java 25, Spring Boot, PostgreSQL, Kafka, React, TypeScript and Docker
 
 | Metric | Measured result |
 |---|---:|
-| Synthetic event deliveries | 3,486,000 |
-| Committed financial effects | 4,993,468 |
+| Synthetic event deliveries tested | 3.49 million (3,486,000) |
+| Committed financial effects | 4.99 million (4,993,468) |
 | Expected conflicts handled | 53,267 |
 | Unexpected failures / mismatches / financial audit findings | 0 / 0 / 0 |
-| Java tests, latest full local run | 978 passed |
+| Valid benchmark trials | 26 |
+| Committed financial effects per second | 358 at 250 requests/s offered (not a maximum; capacity was not measured) |
+| Median API acknowledgement, distributed mode | 3.98 ms at 200 requests/s offered (synchronous 5.26 ms; no p50 difference at 250/s) |
+| Crash-recovery scenarios verified | 6 |
+| Worker replica counts tested | 1 to 4 (3 and 4 replicas: one trial each) |
+| Monitoring alert rules | 31 |
+| Automated tests | 1,100+ across Java, Python and frontend (Java: 978 in the latest full local run) |
 | Demo validation | 247 checks passed |
+
+**Financial effects:** one financial effect per business operation, even though Kafka delivery is at-least-once. Idempotency is enforced by database unique keys and atomic writes, not by Kafka.
 
 Event and effect totals aggregate **26 valid trials on repeated synthetic workloads**, not unique production records. See the [results archive](docs/benchmark-results/2h1/) and [testing evidence](docs/progress.md).
 
