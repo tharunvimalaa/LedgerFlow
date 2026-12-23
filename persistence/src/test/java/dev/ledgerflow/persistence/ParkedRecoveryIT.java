@@ -409,8 +409,12 @@ class ParkedRecoveryIT extends PostgresTestSupport {
         String g = group();
         UUID id = parkedPayment(g, t, pay);
         AtomicBoolean down = new AtomicBoolean(true);
-        ParkedRecovery r = recovery(g, failing(pay.paymentId(),
-                () -> new DataAccessResourceFailureException("connection lost"), down), 2);
+        // One claim per pass. With the 10 ms test backoff a failed attempt is due again almost at once, and a pass keeps
+        // claiming what is due, so on a slow runner (GitHub Actions) one pass made two attempts and the exact
+        // one-attempt-per-pass counts below did not hold. The behaviour is right; the test must not depend on speed.
+        ParkedRecovery r = new ParkedRecovery(processor(g, failing(pay.paymentId(),
+                () -> new DataAccessResourceFailureException("connection lost"), down)), JDBC,
+                new ParkedRecovery.Limits(100, 1, LEASE, 2, Duration.ofMillis(10), Duration.ofMillis(20)));
         for (int i = 0; i < 5; i++) {
             awaitDue(id);
             assertThat(pass(r).items()).singleElement().extracting(ParkedRecovery.ItemReport::outcome)
