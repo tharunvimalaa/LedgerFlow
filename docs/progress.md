@@ -2,6 +2,14 @@
 
 ## Stage 3: product and observability (started 2026-12-21)
 
+### Public release v0.1.0 (2026-12-23)
+- Repository made public under the MIT license, full history preserved (no rewrite, no force-push): https://github.com/tharunvimalaa/LedgerFlow
+- Static demonstration deployed with GitHub Pages from the manual `pages` workflow (captured application output, no live backend, no script): https://tharunvimalaa.github.io/LedgerFlow/
+- Release: https://github.com/tharunvimalaa/LedgerFlow/releases/tag/v0.1.0
+- Verified without authentication: repository page, README (the Mermaid diagram and the hero image are present in the served page), LICENSE, every `docs/` link and image the README references (HTTP 200), the Pages site and all of its images.
+- Last CI before release: run 51284206887 on `b0ba8f6`, both jobs green (Maven and LedgerSim, no rerun).
+- No paid service, no backend hosting, no performance or production change. Stage 4 is not started. Open for Stage 4: the Kafka `MESSAGE_TOO_LARGE` warning and the ADR-0018 fairness limit.
+
 ### First GitHub CI run (2026-12-22/23): findings and fixes
 All test-code defects; no production code changed. The Python job exceeded its 15-minute limit because the LedgerSim fake API
 did not disable Nagle's algorithm (about 40 ms per request on Linux; 41 s after the fix). `OutboxPublisherIT` failed on keyless
