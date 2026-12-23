@@ -1,5 +1,7 @@
 # LedgerFlow
 
+[![ci](https://github.com/tharunvimalaa/LedgerFlow/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/tharunvimalaa/LedgerFlow/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE) [![Release](https://img.shields.io/github/v/release/tharunvimalaa/LedgerFlow)](https://github.com/tharunvimalaa/LedgerFlow/releases/latest)
+
 **A fault-tolerant, event-driven financial reconciliation engine.**
 
 LedgerFlow matches invoice and payment events, posts balanced double-entry journals, and surfaces discrepancies for review. It pairs a transactional PostgreSQL ledger with an optional Kafka processing pipeline, horizontally scalable reconciliation workers, and automatic recovery.
@@ -10,7 +12,7 @@ Built with Java 25, Spring Boot, PostgreSQL, Kafka, React, TypeScript and Docker
 
 ![LedgerFlow operations console](docs/demo-site/img/desktop-01-overview-demo-a.jpg)
 
-[Demo walkthrough](docs/demo.md) · [Architecture](docs/architecture.md) · [Benchmark report](docs/benchmark-report-2h1.md) · [API reference](docs/api/README.md)
+[Live static demo](https://tharunvimalaa.github.io/LedgerFlow/) · [Demo walkthrough](docs/demo.md) · [Architecture](docs/architecture.md) · [Benchmark report](docs/benchmark-report-2h1.md) · [API reference](docs/api/README.md)
 
 ## Results
 
@@ -74,7 +76,7 @@ Use the same overlay files you started with. [Reset instructions](docs/demo.md#s
 | ![Invoice timeline](docs/demo-site/img/desktop-03-invoice-timeline.jpg) | ![Journal explorer](docs/demo-site/img/desktop-08-journal-explorer.jpg) |
 | ![Processing backlog](docs/demo-site/img/desktop-operations-backlog.jpg) | ![Grafana during a worker outage](docs/demo-site/img/desktop-grafana-overview-backlog.jpg) |
 
-The console reads live API data. Optional Prometheus/Grafana dashboards expose worker health, offset distance, backlog and resource metrics. [Captured static demo](docs/demo-site/index.html) (not a running backend).
+The console reads live API data. Optional Prometheus/Grafana dashboards expose worker health, offset distance, backlog and resource metrics. [Captured static demo](https://tharunvimalaa.github.io/LedgerFlow/) (not a running backend).
 
 ## Benchmarks
 
