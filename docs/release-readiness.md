@@ -25,7 +25,7 @@ Method: every commit's tree was searched (one `git grep` per commit), every path
 | Machine-specific paths and personal data in file content | None (`/Users/…`, `/home/…`, `C:\Users`, the email address and the author's account name do not occur in any file in any commit). |
 | Risky files ever added (keys, certificates, `.env`, backups, dumps, archives, jars, classes, CSV, JSONL, databases, `node_modules`, `target/`, logs, `.DS_Store`) | Only `.env.example` and `deploy/.env.example`. The demo fixture JSONL is added by this stage and is not in history yet. |
 | Large blobs | The largest is 436 KB (a benchmark result JSON). `.git` is 17 MB. |
-| Commit messages | No secrets or paths. They carry `Co-Authored-By: Claude …` trailers, which are part of the history to be preserved. |
+| Commit messages | No secrets or paths. |
 | Author metadata | All 28 commits have author and committer `thxrun <messagetotharunvimal@gmail.com>`. The owner explicitly approved publishing this name and email address and asked that history be preserved, so **no history was rewritten or amended** and none should be. |
 
 No finding required action. Limits of this review: it is a pattern and path search, not a replacement for a dedicated scanner; a scanner such as gitleaks run once more before the first push is cheap insurance, but was not installed here and nothing was installed.
@@ -52,7 +52,7 @@ Maven dependencies keep their own licences; no dependency licence audit was perf
 
 ## 6. Proposed public release procedure (each step needs your explicit approval; none was done)
 
-1. Review this stage's diff and commit it locally (one commit, trailer as usual). Optionally run a secret scanner over the repository once more.
+1. Review this stage's diff and commit it locally (one commit). Optionally run a secret scanner over the repository once more.
 2. Create an empty GitHub repository under your account (name and visibility are your choice; start private).
 3. Add it as `origin`, push `main` with the complete history (no force, no rewrite).
 4. Check the rendered README on GitHub: the Mermaid diagram, the images under `docs/demo-site/img/`, and the relative links.
