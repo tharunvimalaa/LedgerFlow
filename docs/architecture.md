@@ -1,7 +1,7 @@
 # LedgerFlow architecture
 
-Status: Stage 3D.1 (optional Prometheus, Grafana, dashboards, alert rules) accepted; Stage 3D.0 (service instrumentation and health) accepted; Stage 3C (operations console) accepted after review corrections; Stage 2 and 3A to 3B accepted. This describes the target shape and what exists today. The blueprint
-(`LedgerFlow-Blueprint.md`, sections 3 to 5) is the detailed source.
+Status: Stage 3D.1 (optional Prometheus, Grafana, dashboards, alert rules) accepted; Stage 3D.0 (service instrumentation and health) accepted; Stage 3C (operations console) accepted after review corrections; Stage 2 and 3A to 3B accepted. This describes the target shape and what exists today. The accepted decisions in
+[`decisions/`](decisions/) and the stage log in [`progress.md`](progress.md) are the detailed source.
 
 ## Shape: modular monolith first
 

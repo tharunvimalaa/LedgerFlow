@@ -1,6 +1,6 @@
 # LedgerFlow: working rules for Claude Code
 
-Source of truth: `LedgerFlow-Blueprint.md`. Progress log: `docs/progress.md`. Decisions: `docs/decisions/`.
+Source of truth: the accepted ADRs in `docs/decisions/`. Progress log: `docs/progress.md`. Decisions: `docs/decisions/`.
 
 ## Scope
 - Synthetic data only. Local-only prototype; not a real-money processor or compliance product.

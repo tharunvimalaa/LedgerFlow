@@ -5,7 +5,7 @@ Everything shown is produced by the real application: the demo dataset is sent t
 invoice, payment, allocation and journal is created by the application itself. Nothing is inserted into a database by hand.
 
 There is also a [static, captured version](demo-site/index.html) of this walkthrough (a page, not a running backend), and a
-[short recruiter version](#the-two-minute-version) below.
+[short version](#the-two-minute-version) below.
 
 ## 1. Start it
 

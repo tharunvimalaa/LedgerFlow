@@ -120,7 +120,7 @@ python3 -m unittest discover -s benchmarks/tests
 | API and event contracts | [OpenAPI](docs/api/openapi.yaml) · [Data contracts](docs/data-contracts.md) |
 | Workload generator and benchmarks | [LedgerSim](ledgersim/README.md) · [LedgerBench](benchmarks/README.md) |
 | Operations and failure experiments | [Runbooks](docs/runbooks/) · [Monitoring](docs/monitoring.md) |
-| Full development history | [Blueprint](LedgerFlow-Blueprint.md) · [Progress](docs/progress.md) |
+| Full development history | [Progress log](docs/progress.md) · [ADRs](docs/decisions/) |
 
 ## Limits and roadmap
 
